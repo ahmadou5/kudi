@@ -520,20 +520,20 @@ export default function KYCScreen() {
           {virtualAcc ? (
             <View style={[styles.nubanCard, { backgroundColor: palette.primary, borderColor: palette.primary }]}>
               <View style={styles.nubanCardHeader}>
-                <Text style={styles.nubanProviderLabel}>{virtualAcc.bankName}</Text>
-                <View style={styles.activePill}>
-                  <Text style={styles.activePillText}>ACTIVE</Text>
+                <Text style={[styles.nubanProviderLabel, { color: palette.bg }]}>{virtualAcc.bankName}</Text>
+                <View style={[styles.activePill, { backgroundColor: hexToRgba(palette.bg, 0.14) }]}>
+                  <Text style={[styles.activePillText, { color: palette.bg }]}>ACTIVE</Text>
                 </View>
               </View>
               <View style={styles.nubanBody}>
-                <Text style={styles.nubanLabel}>ACCOUNT NUMBER</Text>
+                <Text style={[styles.nubanLabel, { color: hexToRgba(palette.bg, 0.7) }]}>ACCOUNT NUMBER</Text>
                 <View style={styles.nubanRow}>
-                  <Text style={styles.nubanNumber}>{virtualAcc.accountNumber}</Text>
-                  <Pressable onPress={() => copyToClipboard(virtualAcc.accountNumber, 'Account Number')} style={styles.copyBtn}>
-                    <Copy size={18} color="#FFFFFF" />
+                  <Text style={[styles.nubanNumber, { color: palette.bg }]}>{virtualAcc.accountNumber}</Text>
+                  <Pressable onPress={() => copyToClipboard(virtualAcc.accountNumber, 'Account Number')} style={[styles.copyBtn, { backgroundColor: hexToRgba(palette.bg, 0.12) }]}>
+                    <Copy size={18} color={palette.bg} />
                   </Pressable>
                 </View>
-                <Text style={styles.accountNameLabel}>Beneficiary: {virtualAcc.accountName || user?.fullName || 'Kudi User'}</Text>
+                <Text style={[styles.accountNameLabel, { color: hexToRgba(palette.bg, 0.8) }]}>Beneficiary: {virtualAcc.accountName || user?.fullName || 'Kudi User'}</Text>
               </View>
             </View>
           ) : (
@@ -926,7 +926,7 @@ export default function KYCScreen() {
                 pressed && { opacity: 0.85 },
               ]}
             >
-              <Text style={styles.secondaryActionText}>Back</Text>
+              <Text style={[styles.secondaryActionText, { color: palette.text }]}>Back</Text>
             </Pressable>
           </View>
         </EnterSection>
@@ -1022,8 +1022,12 @@ export default function KYCScreen() {
               pressed && consent && !quickSubmitting ? { opacity: 0.9 } : null,
             ]}
           >
-            {quickSubmitting ? <RefreshCw size={18} color="#FFF" /> : <ShieldCheck size={18} color="#FFF" />}
-            <Text style={styles.primaryActionText}>
+            {quickSubmitting ? (
+              <RefreshCw size={18} color={consent ? palette.bg : palette.text} />
+            ) : (
+              <ShieldCheck size={18} color={consent ? palette.bg : palette.text} />
+            )}
+            <Text style={[styles.primaryActionText, { color: consent ? palette.bg : palette.text }]}>
               {quickSubmitting ? 'Verifying\u2026' : 'Verify with BVN / NIN (Tier 1)'}
             </Text>
           </Pressable>
@@ -1038,8 +1042,8 @@ export default function KYCScreen() {
             ]}
           >
             {startingSession ? <RefreshCw size={18} color={palette.text} /> : <ShieldCheck size={18} color={palette.text} />}
-            <Text style={styles.secondaryActionText}>
-              {startingSession ? 'Opening secure screen\u2026' : 'Full Verification (Tier 2 — Hosted Selfie)'}
+            <Text style={[styles.secondaryActionText, { color: palette.text }]}>
+              {startingSession ? 'Opening secure screen\u2026' : 'Full Verification (Tier 2)'}
             </Text>
           </Pressable>
 
@@ -1209,33 +1213,33 @@ const styles = StyleSheet.create({
   headerSpacer: { width: 42 },
   introBlock: { gap: 10 },
   introTitle: { ...Typography.title1, letterSpacing: -0.5 },
-  introSub: { fontSize: Typography.md, lineHeight: 22 },
+  introSub: { fontFamily: Typography.family.sans, fontSize: 14, lineHeight: 20 },
   steps: { marginTop: 8 },
   stepRow: { flexDirection: 'row', gap: 14, alignItems: 'flex-start', paddingVertical: 13 },
   stepDivider: { borderTopWidth: StyleSheet.hairlineWidth },
   stepNum: { width: 22, fontSize: Typography.md, fontFamily: Typography.currencySub.fontFamily },
   stepCopy: { flex: 1, gap: 3 },
   stepTitle: { fontSize: Typography.md, fontFamily: Typography.currencySub.fontFamily },
-  stepBody: { fontSize: Typography.xs, lineHeight: 17 },
+  stepBody: { fontFamily: Typography.family.sans, fontSize: Typography.xs, lineHeight: 17 },
   actionsBlock: { gap: 12 },
-  trustLine: { fontSize: 11, lineHeight: 15, textAlign: 'center', paddingHorizontal: 8 },
-  input: { height: 52, borderRadius: 14, borderWidth: 1, paddingHorizontal: 16, fontSize: Typography.md },
+  trustLine: { fontFamily: Typography.family.sans, fontSize: 11, lineHeight: 15, textAlign: 'center', paddingHorizontal: 8 },
+  input: { height: 52, borderRadius: 14, borderWidth: 1, paddingHorizontal: 16, fontFamily: Typography.family.mono, fontSize: Typography.md },
   consentRow: { borderRadius: 14, paddingVertical: 12, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   checkbox: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
   consentCopy: { flex: 1, gap: 2 },
   consentTitle: { fontSize: Typography.xs, fontFamily: Typography.currencySub.fontFamily },
-  consentBody: { fontSize: 11, lineHeight: 15 },
-  primaryAction: { minHeight: 54, borderRadius: 16, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
-  primaryActionText: { color: '#FFF', fontSize: Typography.md, fontFamily: Typography.currencySub.fontFamily, textAlign: 'center' },
-  secondaryAction: { minHeight: 52, borderRadius: 16, borderWidth: 1, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 20 },
-  secondaryActionText: { fontSize: Typography.md, fontFamily: Typography.currencySub.fontFamily, textAlign: 'center' },
+  consentBody: { fontFamily: Typography.family.sans, fontSize: 11, lineHeight: 15 },
+  primaryAction: { minHeight: 54, borderRadius: 16, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  primaryActionText: { color: '#FFF', fontSize: 13.5, fontFamily: Typography.currencySub.fontFamily, textAlign: 'center' },
+  secondaryAction: { minHeight: 52, borderRadius: 16, borderWidth: 1, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  secondaryActionText: { fontSize: 13.5, fontFamily: Typography.currencySub.fontFamily, textAlign: 'center' },
   tertiaryAction: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   tertiaryActionText: { fontSize: Typography.sm, fontFamily: Typography.currencySub.fontFamily },
   verifiedCard: { borderRadius: 28, borderWidth: 1, padding: Spacing.xl, gap: Spacing.lg, alignItems: 'center', width: '100%' },
   verifiedBadgeGlow: { width: 96, height: 96, borderRadius: 48, borderWidth: 2, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
   pendingBadgeWrap: { width: 88, height: 88, borderRadius: 44, borderWidth: 2, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
   verifiedTitle: { fontSize: 24, fontFamily: Typography.currencySub.fontFamily, textAlign: 'center', letterSpacing: -0.5 },
-  verifiedSub: { fontSize: Typography.sm, lineHeight: 22, textAlign: 'center' },
+  verifiedSub: { fontFamily: Typography.family.sans, fontSize: Typography.sm, lineHeight: 21, textAlign: 'center' },
   nubanCard: { width: '100%', borderRadius: 20, borderWidth: 1, padding: Spacing.lg, gap: Spacing.md },
   nubanCardHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   nubanProviderLabel: { fontSize: Typography.sm, fontFamily: Typography.currencySub.fontFamily },

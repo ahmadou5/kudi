@@ -5,6 +5,7 @@ import { useAppPalette } from '../lib/theme';
 import { Typography } from '../constants/typography';
 import { Spacing } from '../constants/spacing';
 import { useAppModal } from './ui/AppModal';
+import { KudiLogo } from './ui/KudiLogo';
 
 export function AppVersionFooter() {
   const palette = useAppPalette();
@@ -35,6 +36,7 @@ export function AppVersionFooter() {
 
   return (
     <View style={styles.container}>
+      <KudiLogo size={26} style={{ marginBottom: 6 }} />
       <Text style={[styles.metaText, { color: palette.textSecondary }]}>
         {`APP VERSION: ${nativeVersion} (${nativeBuild})`}
       </Text>

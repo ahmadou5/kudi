@@ -299,7 +299,7 @@ const styles = StyleSheet.create({
     gap: 8
   },
   deleteBtn: {
-    marginTop: 200,
+    marginTop: 28,
     height: 54,
     borderRadius: 20,
     borderWidth: 1,

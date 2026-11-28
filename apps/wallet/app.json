@@ -4,9 +4,12 @@
     "slug": "kudi",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./assets/images/kudi-icon.png",
     "scheme": "kudi",
     "userInterfaceStyle": "automatic",
     "splash": {
+      "image": "./assets/images/kudi-adaptive-icon.png",
+      "resizeMode": "contain",
       "backgroundColor": "#090A0F"
     },
     "ios": {
@@ -18,6 +21,10 @@
     },
     "android": {
       "package": "com.kudi.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/kudi-adaptive-icon.png",
+        "backgroundColor": "#090A0F"
+      },
       "softwareKeyboardLayoutMode": "resize"
     },
     "web": {

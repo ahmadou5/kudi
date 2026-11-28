@@ -457,25 +457,26 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
             />{' '}
             <Text style={[Typography.title2, { color: palette.textSecondary }]}>USDC</Text>
           </Text>
-          {/** To do */}
-          <Text style={[Typography.title3, styles.subBalance, { color: palette.success, fontWeight: 600, lineHeight: 30 }]}>
-            ₦<AnimatedAmount
-              value={ngnEquivalent}
-              format={formatNaira}
-              color={palette.success}
-              style={[Typography.title3, { fontWeight: 600, lineHeight: 30 }]}
-            />{' '}
-            NGN{' '}
-            <Text style={[Typography.display, { color: palette.textSecondary, fontSize: 13, lineHeight: 20 }]}>
-              (1 USDC = ₦<AnimatedAmount
+          <View style={styles.subBalanceBlock}>
+            <Text style={[Typography.title3, { color: palette.success, fontWeight: '600', lineHeight: 24 }]} numberOfLines={1} adjustsFontSizeToFit>
+              ₦<AnimatedAmount
+                value={ngnEquivalent}
+                format={formatNaira}
+                color={palette.success}
+                style={[Typography.title3, { fontWeight: '600', lineHeight: 24 }]}
+              />{' '}
+              NGN
+            </Text>
+            <Text style={[Typography.footnote, { color: palette.textSecondary, fontSize: 12, lineHeight: 16 }]}>
+              1 USDC = ₦<AnimatedAmount
                 value={rateNGN}
                 format={(n) => n.toFixed(2)}
                 flash={false}
                 color={palette.textSecondary}
-                style={[Typography.display, { fontSize: 13, lineHeight: 20 }]}
-              />)
+                style={[Typography.footnote, { fontSize: 12, lineHeight: 16 }]}
+              />
             </Text>
-          </Text>
+          </View>
 
           <View style={styles.actionRow}>
             <TouchableOpacity
@@ -1280,8 +1281,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
     position: 'relative',
-    height: 196,
+    minHeight: 206,
     justifyContent: 'space-between'
+  },
+  subBalanceBlock: {
+    marginBottom: 10,
+    gap: 2
   },
   glowOverlay: {
     ...StyleSheet.absoluteFill,

@@ -23,6 +23,7 @@ import { Home, CreditCard, Clock, LucideIcon, Settings, BarChart3 } from 'lucide
 // falls back to a plain View everywhere else (older iOS, Android, web) — no Platform
 // branching needed on our end.
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette, hexToRgba } from '../lib/theme';
 import { Typography } from '../constants/typography';
 import { haptics } from '../lib/haptics';
@@ -188,6 +189,7 @@ export function FloatingTabBar({
     containerStyle
 }: FloatingTabBarProps) {
     const palette = useAppPalette();
+    const insets = useSafeAreaInsets();
     const reducedMotion = useReducedMotion();
 
     // ── Liquid pill shared values ─────────────────────────────────────────────
@@ -320,8 +322,13 @@ export function FloatingTabBar({
     // Glass tint derives from the active accent so custom themes recolor the bar
     const glassTint = hexToRgba(palette.primary, isDark ? 0.18 : 0.12);
 
+    const bottomOffset =
+        Platform.OS === 'ios'
+            ? Math.max(insets.bottom, 20)
+            : Math.max(insets.bottom + 12, 20);
+
     return (
-        <View style={[styles.floatingContainer, { bottom: Platform.OS === 'ios' ? 28 : 20 }]}>
+        <View style={[styles.floatingContainer, { bottom: bottomOffset }]}>
             {/* Shadow lives on its own wrapper — overflow:'hidden' on the glass surface below
                 would otherwise clip its own shadow away on iOS */}
             <View
@@ -353,7 +360,7 @@ export function FloatingTabBar({
                         pointerEvents="none"
                         style={[
                             styles.topEdgeHighlight,
-                            { backgroundColor: hexToRgba(palette.text, isDark ? 0.09 : 0.6) }
+                            { backgroundColor: hexToRgba('#FFFFFF', isDark ? 0.09 : 0.7) }
                         ]}
                     />
 

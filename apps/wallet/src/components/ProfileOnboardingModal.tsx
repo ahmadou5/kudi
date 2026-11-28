@@ -244,14 +244,14 @@ export function ProfileOnboardingModal() {
                   }}
                 />
 
-                <Text style={[Typography.caption, { color: palette.textSecondary, fontSize: 11, fontWeight: '700' }]}>
+                <Text style={[Typography.caption, { color: palette.textSecondary, fontSize: 11 }]}>
                   {step}/4
                 </Text>
               </View>
 
               {errorMsg ? (
                   <View style={[styles.errorBox, { backgroundColor: hexToRgba(palette.error, 0.12), borderColor: hexToRgba(palette.error, 0.3) }]}>
-                    <Text style={[Typography.caption, { color: palette.error, fontWeight: '600' }]}>{errorMsg}</Text>
+                    <Text style={[Typography.subhead, { color: palette.error }]}>{errorMsg}</Text>
                   </View>
                 ) : null}
 
@@ -261,15 +261,15 @@ export function ProfileOnboardingModal() {
                     <View style={[styles.stepIconBadge, { backgroundColor: hexToRgba(palette.primary, 0.15) }]}>
                       <User size={26} color={palette.primary} />
                     </View>
-                    <Text style={[Typography.title1, styles.titleText, { color: palette.text }]}>
+                    <Text style={[Typography.title2, styles.titleText, { color: palette.text }]}>
                       What's your name?
                     </Text>
-                    <Text style={[Typography.caption, styles.subtitleText, { color: palette.textSecondary }]}>
+                    <Text style={[Typography.subhead, styles.subtitleText, { color: palette.textSecondary }]}>
                       Enter your official name to set up your Kudi profile.
                     </Text>
 
                     <View style={styles.fieldContainer}>
-                      <Text style={[Typography.caption, styles.fieldLabel, { color: palette.textSecondary, fontWeight: '700' }]}>
+                      <Text style={[Typography.caption, styles.fieldLabel, { color: palette.textSecondary }]}>
                         FIRST NAME
                       </Text>
                       <View style={[styles.inputWrapper, { backgroundColor: palette.bg, borderColor: palette.border }]}>
@@ -285,7 +285,7 @@ export function ProfileOnboardingModal() {
                     </View>
 
                     <View style={styles.fieldContainer}>
-                      <Text style={[Typography.caption, styles.fieldLabel, { color: palette.textSecondary, fontWeight: '700' }]}>
+                      <Text style={[Typography.caption, styles.fieldLabel, { color: palette.textSecondary }]}>
                         LAST NAME
                       </Text>
                       <View style={[styles.inputWrapper, { backgroundColor: palette.bg, borderColor: palette.border }]}>
@@ -317,15 +317,15 @@ export function ProfileOnboardingModal() {
                     <View style={[styles.stepIconBadge, { backgroundColor: hexToRgba(palette.primary, 0.15) }]}>
                       <AtSign size={26} color={palette.primary} />
                     </View>
-                    <Text style={[Typography.title1, styles.titleText, { color: palette.text }]}>
+                    <Text style={[Typography.title2, styles.titleText, { color: palette.text }]}>
                       Choose your Username
                     </Text>
-                    <Text style={[Typography.caption, styles.subtitleText, { color: palette.textSecondary }]}>
-                      Your unique `@handle` lets anyone search and send funds to you with zero transaction fees.
+                    <Text style={[Typography.subhead, styles.subtitleText, { color: palette.textSecondary }]}>
+                      Your unique @handle lets anyone search and send funds to you with zero transaction fees.
                     </Text>
 
                     <View style={styles.fieldContainer}>
-                      <Text style={[Typography.caption, styles.fieldLabel, { color: palette.textSecondary, fontWeight: '700' }]}>
+                      <Text style={[Typography.caption, styles.fieldLabel, { color: palette.textSecondary }]}>
                         KUDI HANDLE
                       </Text>
                       <View style={[styles.inputWrapper, { backgroundColor: palette.bg, borderColor: palette.border }]}>
@@ -335,7 +335,7 @@ export function ProfileOnboardingModal() {
                           onChangeText={(val) => setUsername(val.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
                           placeholder="username"
                           placeholderTextColor={palette.textSecondary + '80'}
-                          style={[Typography.body, styles.textInput, { color: palette.text, fontWeight: '600' }]}
+                          style={[Typography.body, styles.textInput, { color: palette.text }]}
                           autoCapitalize="none"
                           autoCorrect={false}
                         />
@@ -364,7 +364,7 @@ export function ProfileOnboardingModal() {
                                 }
                               ]}
                             >
-                              <Text style={[Typography.caption, { color: username === sug ? palette.primary : palette.text, fontWeight: '700' }]}>
+                              <Text style={[Typography.bodyBold, { color: username === sug ? palette.primary : palette.text, fontSize: 12 }]}>
                                 @{sug}
                               </Text>
                             </TouchableOpacity>
@@ -390,15 +390,15 @@ export function ProfileOnboardingModal() {
                     <View style={[styles.stepIconBadge, { backgroundColor: hexToRgba(palette.primary, 0.15) }]}>
                       <Calendar size={26} color={palette.primary} />
                     </View>
-                    <Text style={[Typography.title1, styles.titleText, { color: palette.text }]}>
+                    <Text style={[Typography.title2, styles.titleText, { color: palette.text }]}>
                       Date of Birth
                     </Text>
-                    <Text style={[Typography.caption, styles.subtitleText, { color: palette.textSecondary }]}>
+                    <Text style={[Typography.subhead, styles.subtitleText, { color: palette.textSecondary }]}>
                       Required to unlock higher transaction tiers and financial compliance.
                     </Text>
 
                     <View style={styles.fieldContainer}>
-                      <Text style={[Typography.caption, styles.fieldLabel, { color: palette.textSecondary, fontWeight: '700' }]}>
+                      <Text style={[Typography.caption, styles.fieldLabel, { color: palette.textSecondary }]}>
                         SELECT DATE OF BIRTH
                       </Text>
                       <TouchableOpacity
@@ -410,7 +410,7 @@ export function ProfileOnboardingModal() {
                         <Text style={[Typography.bodyBold, { color: dob ? palette.text : palette.textSecondary + '80', flex: 1, marginLeft: 8 }]}>
                           {formatDisplayDob(dob)}
                         </Text>
-                        <Text style={[Typography.caption, { color: palette.primary, fontWeight: '700' }]}>Change</Text>
+                        <Text style={[Typography.bodyBold, { color: palette.primary, fontSize: 12 }]}>Change</Text>
                       </TouchableOpacity>
                     </View>
 
@@ -445,10 +445,10 @@ export function ProfileOnboardingModal() {
                       </TouchableOpacity>
                     </View>
 
-                    <Text style={[Typography.title1, styles.titleText, { color: palette.text }]}>
+                    <Text style={[Typography.title2, styles.titleText, { color: palette.text }]}>
                       Choose an Avatar
                     </Text>
-                    <Text style={[Typography.caption, styles.subtitleText, { color: palette.textSecondary }]}>
+                    <Text style={[Typography.subhead, styles.subtitleText, { color: palette.textSecondary }]}>
                       Pick a generated character or upload your own photo.
                     </Text>
 
@@ -558,7 +558,6 @@ const styles = StyleSheet.create({
   },
   titleText: {
     fontSize: 22,
-    fontWeight: '700',
     textAlign: 'center'
   },
   subtitleText: {
@@ -692,7 +691,6 @@ const styles = StyleSheet.create({
     elevation: 4
   },
   actionBtnText: {
-    fontSize: 16,
-    fontWeight: '700'
+    fontSize: 15
   }
 });

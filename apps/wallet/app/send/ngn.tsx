@@ -699,6 +699,7 @@ export default function SendNgnScreen() {
         banks={banks}
         banksLoading={banksLoading}
         selectedBankCode={bankCode || undefined}
+        accountNumber={cleanAccount}
         onSelect={(b) => setBankCode(b.code)}
       />
 

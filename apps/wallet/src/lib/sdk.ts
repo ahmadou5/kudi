@@ -1,6 +1,6 @@
 import { KudiSDK } from '@kudi/sdk';
 
-const PRODUCTION_API_URL = 'https://kudi-api-production.up.railway.app';
+const PRODUCTION_API_URL = 'https://kudiapi-production-3eb6bd8f.up.railway.app';
 
 function getApiBaseUrl(): string {
   const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();
@@ -14,9 +14,9 @@ function getApiBaseUrl(): string {
 }
 
 export const API_BASE_URL = getApiBaseUrl();
-console.log('[Kudi SDK] Target API_BASE_URL:', PRODUCTION_API_URL);
+console.log('[Kudi SDK] Target API_BASE_URL:', API_BASE_URL);
 
 // Export single shared SDK instance across the app
 export const sdk = new KudiSDK({
-  baseUrl: PRODUCTION_API_URL
+  baseUrl: API_BASE_URL
 });

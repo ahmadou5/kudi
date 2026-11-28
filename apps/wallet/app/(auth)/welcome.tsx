@@ -9,14 +9,21 @@ import {
   ActivityIndicator,
   Pressable,
   Animated,
-  Easing
+  Easing,
+  KeyboardAvoidingView,
+  ScrollView,
+  Platform,
+  Keyboard
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Wifi, ArrowLeft, AlertCircle, Mail, XCircle, ArrowRight, CheckCircle2, Gift } from 'lucide-react-native';
 import { Typography } from '../../src/constants/typography';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { useAuthStore, AuthState } from '../../src/store/auth.store';
-import { useLoginWithEmail } from '@privy-io/expo';
+import { useLoginWithEmail, usePrivy } from '@privy-io/expo';
+import { KudiLogo } from '../../src/components/ui/KudiLogo';
+import { useGlobalAlert } from '../../src/components/ui/AppModal';
 
 function AnimatedStackedCards() {
   const palette = useAppPalette();
@@ -84,11 +91,18 @@ function AnimatedStackedCards() {
           }
         ]}
       >
+        <View style={styles.blackShineOverlay} />
         <View style={styles.cardPatternCircle} />
         <View style={styles.cardPatternCircle2} />
         <View style={styles.cardHeader}>
-          <View style={[styles.emvChip, styles.goldChip]} />
-          <Wifi size={16} color={hexToRgba(palette.text, 0.55)} style={{ transform: [{ rotate: '90deg' }] }} />
+          <View style={styles.chipRow}>
+            <View style={[styles.emvChip, styles.goldChip]}>
+              <View style={styles.chipLineH} />
+              <View style={styles.chipLineV} />
+            </View>
+            <Wifi size={15} color="rgba(255, 255, 255, 0.55)" style={{ transform: [{ rotate: '90deg' }] }} />
+          </View>
+          <KudiLogo size={28} mode="static" surface="dark" />
         </View>
         <View style={styles.cardFooter}>
           <Text style={styles.blackCardNumber}>•••• •••• •••• 9012</Text>
@@ -96,7 +110,7 @@ function AnimatedStackedCards() {
         </View>
       </Animated.View>
 
-      {/* Top Silver Card (On top, covering ~80% of black card) */}
+      {/* Top White / Silver Card (On top, covering ~80% of black card) */}
       <Animated.View
         style={[
           styles.cardBase,
@@ -113,8 +127,14 @@ function AnimatedStackedCards() {
         <View style={styles.silverPatternCircle} />
         <View style={styles.silverPatternCircle2} />
         <View style={styles.cardHeader}>
-          <View style={[styles.emvChip, styles.silverChip]} />
-          <Wifi size={16} color={hexToRgba(palette.text, 0.55)} style={{ transform: [{ rotate: '90deg' }] }} />
+          <View style={styles.chipRow}>
+            <View style={[styles.emvChip, styles.silverChip]}>
+              <View style={styles.chipLineHLight} />
+              <View style={styles.chipLineVLight} />
+            </View>
+            <Wifi size={15} color="rgba(15, 23, 42, 0.45)" style={{ transform: [{ rotate: '90deg' }] }} />
+          </View>
+          <KudiLogo size={28} mode="static" surface="light" />
         </View>
         <View style={styles.cardFooter}>
           <Text style={styles.silverCardNumber}>•••• •••• •••• 5678</Text>
@@ -127,6 +147,7 @@ function AnimatedStackedCards() {
 
 export default function WelcomeScreen() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const sendPrivyOTP = useAuthStore((s: AuthState) => s.sendPrivyOTP);
   const verifyPrivyOTP = useAuthStore((s: AuthState) => s.verifyPrivyOTP);
   const loginWithPrivy = useAuthStore((s: AuthState) => s.loginWithPrivy);
@@ -134,6 +155,8 @@ export default function WelcomeScreen() {
   const isUnlocked = useAuthStore((s: AuthState) => s.isUnlocked);
 
   const privyLogin = useLoginWithEmail();
+  const { user: privyUser, logout: privyLogout } = usePrivy();
+  const { showAlert } = useGlobalAlert();
 
   const [step, setStep] = useState<'email' | 'otp'>('email');
   const [email, setEmail] = useState('');
@@ -142,10 +165,33 @@ export default function WelcomeScreen() {
   const [referralCode, setReferralCode] = useState('');
   const [referralFocused, setReferralFocused] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resendTimer, setResendTimer] = useState(0);
 
+  const showError = (title: string, description: string, opts?: { primaryText?: string; onPrimaryPress?: () => void }) => {
+    Keyboard.dismiss();
+    showAlert({
+      title,
+      description,
+      type: 'error',
+      primaryText: opts?.primaryText || 'Try Again',
+      onPrimaryPress: opts?.onPrimaryPress
+    });
+  };
+
   const otpInputRef = useRef<TextInput>(null);
+  const scrollViewRef = useRef<ScrollView>(null);
+
+  const scrollToInputs = () => {
+    setTimeout(() => {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }, 80);
+  };
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const sub = Keyboard.addListener(showEvent, scrollToInputs);
+    return () => sub.remove();
+  }, []);
 
   // Auto-redirect if already authenticated (prevent showing email screen again on relaunch)
   useEffect(() => {
@@ -170,11 +216,10 @@ export default function WelcomeScreen() {
   }, [resendTimer]);
 
   const handleSendOTP = async () => {
-    setErrorMsg(null);
     const targetEmail = email.trim().toLowerCase();
 
     if (!targetEmail || !targetEmail.includes('@') || !targetEmail.includes('.')) {
-      setErrorMsg('Please enter a valid email address');
+      showError('Invalid Email', 'Please enter a valid email address.');
       return;
     }
 
@@ -182,6 +227,9 @@ export default function WelcomeScreen() {
     console.log(`[Privy Native SDK] Sending Email OTP code to ${targetEmail}...`);
 
     try {
+      if (privyUser && privyLogout) {
+        await privyLogout().catch(() => {});
+      }
       if (privyLogin?.sendCode) {
         await privyLogin.sendCode({ email: targetEmail });
         setIsLoading(false);
@@ -213,11 +261,10 @@ export default function WelcomeScreen() {
   };
 
   const handleVerifyOTP = async (codeToVerify?: string) => {
-    setErrorMsg(null);
     const code = (codeToVerify || otpCode).trim();
 
     if (!code || code.length < 4) {
-      setErrorMsg('Please enter the full 6-digit verification code');
+      showError('Incomplete Code', 'Please enter the full 6-digit verification code.');
       return;
     }
 
@@ -225,13 +272,17 @@ export default function WelcomeScreen() {
     console.log(`[Privy Native SDK] Verifying OTP code for ${email}...`);
 
     try {
+      const targetEmail = email.trim().toLowerCase();
+      if (privyUser && privyLogout) {
+        await privyLogout().catch(() => {});
+      }
       if (privyLogin?.loginWithCode) {
-        const user = await privyLogin.loginWithCode({ code });
-        const privyUserId = user?.id || `privy_usr_${email.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const user = await privyLogin.loginWithCode({ code, email: targetEmail });
+        const privyUserId = user?.id || `privy_usr_${targetEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
 
         const authRes = await loginWithPrivy({
           privyUserId,
-          email: email.trim().toLowerCase(),
+          email: targetEmail,
           referralCode: referralCode || undefined
         });
 
@@ -240,9 +291,34 @@ export default function WelcomeScreen() {
           router.replace('/(tabs)');
           return;
         }
+        showError('Sign-In Failed', authRes.error || 'Authentication failed. Please try again.');
+        return;
       }
     } catch (err: any) {
-      console.warn('[Privy SDK Verification Warning]', err?.message);
+      const msg = typeof err?.message === 'string' ? err.message : '';
+      console.warn('[Privy SDK Verification Warning]', msg);
+      // If Privy still reports already logged in, exchange the existing Privy session with our backend
+      if (msg.toLowerCase().includes('already logged in') && privyUser?.id) {
+        const authRes = await loginWithPrivy({
+          privyUserId: privyUser.id,
+          email: email.trim().toLowerCase(),
+          referralCode: referralCode || undefined
+        });
+        setIsLoading(false);
+        if (authRes.success) {
+          router.replace('/(tabs)');
+          return;
+        }
+        showError('Sign-In Failed', authRes.error || 'Authentication failed. Please try again.');
+        return;
+      }
+      // If Privy explicitly rejected the code, surface that error instead of falling back
+      if (msg.toLowerCase().includes('invalid') || msg.toLowerCase().includes('expired')) {
+        setIsLoading(false);
+        setOtpCode('');
+        showError('Invalid Code', 'Invalid or expired verification code. Please check your email or request a new code.');
+        return;
+      }
     }
 
     const res = await verifyPrivyOTP(email, code, referralCode || undefined);
@@ -252,14 +328,14 @@ export default function WelcomeScreen() {
       console.log('[Auth] Privy Email OTP authentication successful. Navigating to main dashboard...');
       router.replace('/(tabs)');
     } else {
-      setErrorMsg(res.error || 'Invalid verification code. Please check and try again.');
+      setOtpCode('');
+      showError('Verification Failed', res.error || 'Invalid verification code. Please check and try again.');
     }
   };
 
   const handleOtpChange = (val: string) => {
     const cleaned = val.replace(/[^0-9]/g, '').slice(0, 6);
     setOtpCode(cleaned);
-    if (errorMsg) setErrorMsg(null);
 
     // Auto-verify when 6th digit is entered
     if (cleaned.length === 6 && !isLoading) {
@@ -268,7 +344,6 @@ export default function WelcomeScreen() {
   };
 
   const handleDemoSkip = async () => {
-    setErrorMsg(null);
     setIsLoading(true);
     const demoEmail = `demo_${Date.now()}@kudi.app`;
     const privyUserId = `privy_usr_demo_${Date.now()}`;
@@ -283,19 +358,35 @@ export default function WelcomeScreen() {
     if (res.success) {
       router.replace('/(tabs)');
     } else {
-      setErrorMsg('Demo sign in failed');
+      showError('Demo Sign-In Failed', 'Unable to sign in right now. Please try again.');
     }
   };
 
   return (
-    <View style={[styles.screen, { backgroundColor: palette.bg }]}>
+    <KeyboardAvoidingView
+      style={[styles.keyboardContainer, { backgroundColor: palette.bg }]}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 12}
+    >
+      <ScrollView
+        ref={scrollViewRef}
+        contentContainerStyle={[
+          styles.screen,
+          {
+            paddingTop: Math.max(insets.top, 20),
+            paddingBottom: Math.max(insets.bottom, 24)
+          }
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+      >
       {/* Top Bar */}
       <View style={styles.topBar}>
         {step === 'otp' ? (
           <TouchableOpacity
             onPress={() => {
               setStep('email');
-              setErrorMsg(null);
               setOtpCode('');
             }}
             style={[styles.backPill, { backgroundColor: palette.card, borderColor: palette.border }]}
@@ -309,6 +400,10 @@ export default function WelcomeScreen() {
 
       {/* Main Headline & Hero Visual */}
       <View style={styles.content}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+          <KudiLogo size={36} mode="assemble" />
+          <Text style={[Typography.title2, { color: palette.text, letterSpacing: 4 }]}>KUDI</Text>
+        </View>
         <Text style={[Typography.display, styles.title, { color: palette.text }]}>
           The Money,{"\n"}is yours
         </Text>
@@ -322,15 +417,6 @@ export default function WelcomeScreen() {
 
       {/* Auth Section — Email OTP */}
       <View style={styles.authSection}>
-        {errorMsg && (
-          <View style={[styles.errorBanner, { backgroundColor: hexToRgba(palette.error, 0.1) }]}>
-            <AlertCircle size={16} color={palette.error} />
-            <Text style={[Typography.caption, { color: palette.error, flex: 1 }]}>
-              {errorMsg}
-            </Text>
-          </View>
-        )}
-
         {step === 'email' ? (
           <View style={{ gap: 12 }}>
             <Text style={[Typography.caption, { color: palette.textSecondary, textAlign: 'center' }]}>
@@ -359,9 +445,11 @@ export default function WelcomeScreen() {
                 value={email}
                 onChangeText={(val) => {
                   setEmail(val);
-                  if (errorMsg) setErrorMsg(null);
                 }}
-                onFocus={() => setIsFocused(true)}
+                onFocus={() => {
+                  setIsFocused(true);
+                  scrollToInputs();
+                }}
                 onBlur={() => setIsFocused(false)}
                 keyboardType="email-address"
                 autoCapitalize="none"
@@ -398,7 +486,10 @@ export default function WelcomeScreen() {
                 onChangeText={(val) =>
                   setReferralCode(val.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12))
                 }
-                onFocus={() => setReferralFocused(true)}
+                onFocus={() => {
+                  setReferralFocused(true);
+                  scrollToInputs();
+                }}
                 onBlur={() => setReferralFocused(false)}
                 autoCapitalize="characters"
                 autoCorrect={false}
@@ -481,6 +572,7 @@ export default function WelcomeScreen() {
                 onChangeText={handleOtpChange}
                 keyboardType="number-pad"
                 maxLength={6}
+                onFocus={scrollToInputs}
                 style={styles.hiddenTextInput}
                 caretHidden
                 autoFocus
@@ -525,7 +617,7 @@ export default function WelcomeScreen() {
                 </TouchableOpacity>
               )}
               <Text style={[Typography.caption, { color: palette.textSecondary }]}>•</Text>
-              <TouchableOpacity onPress={() => { setStep('email'); setErrorMsg(null); setOtpCode(''); }}>
+              <TouchableOpacity onPress={() => { setStep('email'); setOtpCode(''); }}>
                 <Text style={[Typography.caption, { color: palette.textSecondary, textDecorationLine: 'underline' }]}>
                   Change email
                 </Text>
@@ -534,12 +626,14 @@ export default function WelcomeScreen() {
           </View>
         )}
       </View>
-    </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 24, paddingVertical: 20, justifyContent: 'space-between' },
+  keyboardContainer: { flex: 1 },
+  screen: { flexGrow: 1, paddingHorizontal: 24, justifyContent: 'space-between' },
   topBar: { flexDirection: 'row', justifyContent: 'flex-end', paddingTop: 16 },
   skipPill: { paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
   backPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, borderWidth: 1 },
@@ -568,17 +662,29 @@ const styles = StyleSheet.create({
     overflow: 'hidden'
   },
   silverCard: {
-    backgroundColor: '#E2E8F0',
+    backgroundColor: '#F1F5F9',
     borderColor: '#FFFFFF',
     borderWidth: 1.5,
     zIndex: 2
   },
   blackCard: {
-    backgroundColor: '#0F172A',
-    borderColor: '#334155',
+    backgroundColor: '#0B0E14',
+    borderColor: '#263042',
     borderWidth: 1.5,
     position: 'absolute',
     zIndex: 1
+  },
+  blackShineOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: '52%',
+    backgroundColor: 'rgba(255, 255, 255, 0.045)',
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    transform: [{ skewY: '-8deg' }],
+    marginTop: -15
   },
   silverShineOverlay: {
     position: 'absolute',
@@ -586,7 +692,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: '55%',
-    backgroundColor: 'rgba(255, 255, 255, 0.45)',
+    backgroundColor: 'rgba(255, 255, 255, 0.58)',
     borderTopLeftRadius: 18,
     borderTopRightRadius: 18,
     transform: [{ skewY: '-8deg' }],
@@ -637,11 +743,51 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center'
   },
+  chipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8
+  },
   emvChip: {
     width: 38,
     height: 26,
     borderRadius: 6,
-    borderWidth: 1
+    borderWidth: 1,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  chipLineH: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 1,
+    backgroundColor: 'rgba(120, 53, 15, 0.35)'
+  },
+  chipLineV: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 12,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: 'rgba(120, 53, 15, 0.35)'
+  },
+  chipLineHLight: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    height: 1,
+    backgroundColor: 'rgba(100, 116, 139, 0.35)'
+  },
+  chipLineVLight: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 12,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: 'rgba(100, 116, 139, 0.35)'
   },
   silverChip: {
     backgroundColor: '#CBD5E1',
