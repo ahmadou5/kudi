@@ -69,31 +69,31 @@ export function ActivityEmptyState({
 
 const styles = StyleSheet.create({
   card: {
-    flex: 1,
-    minHeight: 300,
+    minHeight: 215,
     borderRadius: 20,
     borderWidth: 1,
-    paddingHorizontal: 20,
-    paddingTop: 26,
-    paddingBottom: 22,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 18,
     marginBottom: 16,
     alignItems: 'center',
     justifyContent: 'center'
   },
   title: {
-    marginTop: 20,
+    marginTop: 12,
     textAlign: 'center'
   },
   body: {
-    marginTop: 6,
+    marginTop: 5,
     maxWidth: 260,
     textAlign: 'center'
   },
   actions: {
+    width: '100%',
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 10,
-    marginTop: 22
+    marginTop: 16
   },
   primaryBtn: {
     flex: 1,

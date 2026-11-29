@@ -1,0 +1,39 @@
+1
+00:00:01,000 --> 00:00:02,800
+Step inside KUDI.
+
+2
+00:00:03,200 --> 00:00:06,600
+Live fiat rates, always transparent.
+
+3
+00:00:07,000 --> 00:00:09,800
+See your true value at once.
+
+4
+00:00:10,200 --> 00:00:13,600
+Multi-chain assets in one view.
+
+5
+00:00:14,000 --> 00:00:16,800
+Hold stablecoins without the clutter.
+
+6
+00:00:17,200 --> 00:00:19,600
+Switch themes without breaking flow.
+
+7
+00:00:19,900 --> 00:00:22,600
+Calm Emerald Dark for night.
+
+8
+00:00:22,900 --> 00:00:25,700
+Crisp Indigo Light for day.
+
+9
+00:00:26,200 --> 00:00:30,600
+PIN protection and clear security controls.
+
+10
+00:00:31,100 --> 00:00:33,800
+KUDI. Calm control over fiat.

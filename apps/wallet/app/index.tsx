@@ -1,8 +1,9 @@
 import React, { useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { router } from 'expo-router';
 import { useAuthStore, AuthState } from '../src/store/auth.store';
 import { useAppPalette } from '../src/lib/theme';
+import { KudiLogo } from '../src/components/ui/KudiLogo';
 
 import { registerPushToken } from '../src/lib/notifications';
 
@@ -33,7 +34,7 @@ export default function IndexScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: palette.bg }]}>
-      <ActivityIndicator size="large" color={palette.primary} />
+      <KudiLogo size={72} mode="loader" />
     </View>
   );
 }

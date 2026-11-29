@@ -1,0 +1,51 @@
+1
+00:00:01,000 --> 00:00:02,800
+Two ways to send.
+
+2
+00:00:03,200 --> 00:00:07,200
+First, send crypto across chains.
+
+3
+00:00:07,600 --> 00:00:11,200
+Pick your asset and destination address.
+
+4
+00:00:11,600 --> 00:00:15,200
+Review every detail with zero guesswork.
+
+5
+00:00:15,600 --> 00:00:18,200
+Approve smoothly with biometrics.
+
+6
+00:00:18,600 --> 00:00:21,600
+Confirmed on-chain in moments.
+
+7
+00:00:22,200 --> 00:00:26,200
+Or send directly in fiat.
+
+8
+00:00:26,600 --> 00:00:29,300
+Choose any supported local bank.
+
+9
+00:00:29,700 --> 00:00:32,200
+Select GTBank and enter account.
+
+10
+00:00:32,600 --> 00:00:34,800
+Recipient verified: Adaeze O.
+
+11
+00:00:35,100 --> 00:00:37,000
+Check the live fiat rate.
+
+12
+00:00:37,300 --> 00:00:39,800
+Enter PIN. Fiat sent instantly.
+
+13
+00:00:40,200 --> 00:00:43,800
+Crypto or fiat. Always effortless.

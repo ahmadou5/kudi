@@ -611,6 +611,7 @@ export default function SpendTab() {
           onClose={() => setBankPickerOpen(false)}
           banks={NIGERIAN_BANKS}
           selectedBankCode={bankCode}
+          accountNumber={accountNumber}
           onSelect={(b) => {
             setBankCode(b.code);
             setAccountNumber('');

@@ -25,6 +25,7 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const queryClient = new QueryClient();
 const PRIVY_APP_ID = process.env.EXPO_PUBLIC_PRIVY_APP_ID || 'cmtqc3mw8007e0cjxtcsip65e';
+const PRIVY_CLIENT_ID = process.env.EXPO_PUBLIC_PRIVY_CLIENT_ID || 'client-WY6d7bumUviAdiKw67Rrr6AgPhAdW31F6a48vndbCeTBK';
 
 export default function RootLayout() {
   const [loaded, error] = useFonts({
@@ -101,7 +102,7 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <PrivyProvider appId={PRIVY_APP_ID}>
+        <PrivyProvider appId={PRIVY_APP_ID} clientId={PRIVY_CLIENT_ID}>
           <QueryClientProvider client={queryClient}>
             <ThemeProvider value={buildNavigationTheme(palette)}>
               <AppModalProvider>

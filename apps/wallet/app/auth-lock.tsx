@@ -8,6 +8,8 @@ import { usePreferencesStore, PreferencesState } from '../src/store/preferences.
 import { CustomNumericKeypad } from '../src/components/ui/CustomNumericKeypad';
 import { authenticateBiometric, getBiometricAvailability } from '../src/lib/localAuthentication';
 import { Avatar, userAvatarSeed } from '../src/components/Avatar';
+import { KudiLogo } from '../src/components/ui/KudiLogo';
+import { Typography } from '../src/constants/typography';
 
 export default function AuthLockScreen() {
   const palette = useAppPalette();
@@ -92,6 +94,8 @@ export default function AuthLockScreen() {
           </View>
         </TouchableOpacity>
 
+        <KudiLogo size={28} mode="assemble" />
+
         <TouchableOpacity
           style={[styles.helpPill, { backgroundColor: palette.card, borderColor: palette.border }]}
           activeOpacity={0.7}
@@ -161,16 +165,16 @@ const styles = StyleSheet.create({
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 20 },
   topAction: { minHeight: 40, justifyContent: 'center' },
   logoutRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  logoutText: { fontSize: 14, fontWeight: '700' },
+  logoutText: { ...Typography.bodyBold, fontSize: 13 },
   helpPill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 20, borderWidth: 1 },
-  helpText: { fontSize: 13, fontWeight: '700' },
+  helpText: { ...Typography.bodyBold, fontSize: 13 },
   content: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   avatar: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', marginBottom: 4, overflow: 'hidden' },
-  heading: { fontSize: 30, fontWeight: '900', textAlign: 'center', letterSpacing: -0.5 },
-  subtitle: { fontSize: 14, textAlign: 'center' },
+  heading: { ...Typography.title1, textAlign: 'center', letterSpacing: -0.5 },
+  subtitle: { ...Typography.subhead, textAlign: 'center' },
   dotsRow: { flexDirection: 'row', gap: 14, marginVertical: 8 },
   dot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2 },
-  error: { fontSize: 13, fontWeight: '700' },
+  error: { ...Typography.footnote, textAlign: 'center' },
   keypadContainer: { width: '100%', maxWidth: 360, marginTop: 10 },
-  forgot: { fontSize: 14, fontWeight: '700' }
+  forgot: { ...Typography.bodyBold, fontSize: 13 }
 });

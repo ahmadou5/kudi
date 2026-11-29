@@ -193,7 +193,7 @@ export function AppModalProvider({ children }: { children: ReactNode }) {
   );
 }
 
-function useGlobalAlert() {
+export function useGlobalAlert() {
   const context = useContext(AppModalContext);
   if (!context) {
     throw new Error('useGlobalAlert must be used within an AppModalProvider');

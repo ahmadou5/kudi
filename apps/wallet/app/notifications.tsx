@@ -212,134 +212,134 @@ export default function NotificationsFeedScreen() {
 
         <EnterSection index={2}>
           {loading ? (
-          <View style={[styles.stateCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-            <ActivityIndicator size="large" color={palette.primary} />
-            <Text style={[Typography.bodyBold, { color: palette.text, marginTop: 12 }]}>
-              Loading notifications
-            </Text>
-            <Text style={[Typography.subhead, { color: palette.textSecondary }]}>
-              Fetching your latest wallet activity...
-            </Text>
-          </View>
-        ) : filteredList.length > 0 ? (
-          <View style={[styles.groupCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-            {filteredList.map((item, index) => {
-              const ItemIcon = getIconForType(item.type);
-              return (
-                <React.Fragment key={item.id}>
-                  {index > 0 && <View style={[styles.divider, { backgroundColor: palette.border }]} />}
-                  <Pressable
-                    onPress={() => handleMarkOneRead(item)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${item.title}. ${item.body}`}
-                    style={({ pressed }) => [
-                      styles.row,
-                      !item.read && { backgroundColor: hexToRgba(palette.primary, 0.06) },
-                      pressed && { backgroundColor: hexToRgba(palette.text, 0.05) }
-                    ]}
-                  >
-                    <View style={[styles.iconTile, { backgroundColor: tileTint }]}>
-                      <ItemIcon size={19} color={palette.textSecondary} strokeWidth={1.9} />
-                    </View>
+            <View style={[styles.stateCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+              <ActivityIndicator size="large" color={palette.primary} />
+              <Text style={[Typography.bodyBold, { color: palette.text, marginTop: 12 }]}>
+                Loading notifications
+              </Text>
+              <Text style={[Typography.subhead, { color: palette.textSecondary }]}>
+                Fetching your latest wallet activity...
+              </Text>
+            </View>
+          ) : filteredList.length > 0 ? (
+            <View style={[styles.groupCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+              {filteredList.map((item, index) => {
+                const ItemIcon = getIconForType(item.type);
+                return (
+                  <React.Fragment key={item.id}>
+                    {index > 0 && <View style={[styles.divider, { backgroundColor: palette.border }]} />}
+                    <Pressable
+                      onPress={() => handleMarkOneRead(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${item.title}. ${item.body}`}
+                      style={({ pressed }) => [
+                        styles.row,
+                        !item.read && { backgroundColor: hexToRgba(palette.primary, 0.06) },
+                        pressed && { backgroundColor: hexToRgba(palette.text, 0.05) }
+                      ]}
+                    >
+                      <View style={[styles.iconTile, { backgroundColor: tileTint }]}>
+                        <ItemIcon size={19} color={palette.textSecondary} strokeWidth={1.9} />
+                      </View>
 
-                    <View style={styles.rowCopy}>
-                      <View style={styles.rowTitleRow}>
+                      <View style={styles.rowCopy}>
+                        <View style={styles.rowTitleRow}>
+                          <Text
+                            style={[styles.rowTitle, { color: palette.text }]}
+                            numberOfLines={1}
+                          >
+                            {item.title}
+                          </Text>
+                          {!item.read && (
+                            <View style={[styles.unreadDot, { backgroundColor: palette.primary }]} />
+                          )}
+                        </View>
                         <Text
-                          style={[styles.rowTitle, { color: palette.text }]}
-                          numberOfLines={1}
+                          style={[styles.rowSubtitle, { color: mutedColor }]}
+                          numberOfLines={2}
                         >
-                          {item.title}
+                          {item.body}
                         </Text>
-                        {!item.read && (
-                          <View style={[styles.unreadDot, { backgroundColor: palette.primary }]} />
-                        )}
+                        <View style={styles.timeRow}>
+                          <Clock size={11} color={faintColor} />
+                          <Text style={[styles.timeText, { color: faintColor }]}>
+                            {formatRelativeTime(item.createdAt)}
+                          </Text>
+                        </View>
                       </View>
-                      <Text
-                        style={[styles.rowSubtitle, { color: mutedColor }]}
-                        numberOfLines={2}
-                      >
-                        {item.body}
-                      </Text>
-                      <View style={styles.timeRow}>
-                        <Clock size={11} color={faintColor} />
-                        <Text style={[styles.timeText, { color: faintColor }]}>
-                          {formatRelativeTime(item.createdAt)}
-                        </Text>
-                      </View>
-                    </View>
-                  </Pressable>
-                </React.Fragment>
-              );
-            })}
-          </View>
-        ) : (
-          <View style={styles.emptyWrap}>
-            <View
-              style={[
-                styles.emptyCard,
-                { backgroundColor: palette.card, borderColor: palette.border }
-              ]}
-            >
-              <NotificationEmptyVisual />
-
-              <Text style={[Typography.title3, styles.emptyTitle, { color: palette.text }]}>
-                No notifications
-              </Text>
-              <Text
-                style={[Typography.subhead, styles.emptyBody, { color: hexToRgba(palette.text, 0.55) }]}
+                    </Pressable>
+                  </React.Fragment>
+                );
+              })}
+            </View>
+          ) : (
+            <View style={styles.emptyWrap}>
+              <View
+                style={[
+                  styles.emptyCard,
+                  { backgroundColor: palette.card, borderColor: palette.border }
+                ]}
               >
-                {notifications.length > 0
-                  ? 'Nothing here right now — the rest of your activity is under All activity.'
-                  : 'Incoming deposits, transfers, and system alerts will appear here.'}
-              </Text>
+                <NotificationEmptyVisual />
 
-              <View style={styles.emptyActions}>
-                {notifications.length > 0 && (
+                <Text style={[Typography.title3, styles.emptyTitle, { color: palette.text }]}>
+                  No notifications
+                </Text>
+                <Text
+                  style={[Typography.subhead, styles.emptyBody, { color: hexToRgba(palette.text, 0.55) }]}
+                >
+                  {notifications.length > 0
+                    ? 'Nothing here right now — the rest of your activity is under All activity.'
+                    : 'Incoming deposits, transfers, and system alerts will appear here.'}
+                </Text>
+
+                <View style={styles.emptyActions}>
+                  {notifications.length > 0 && (
+                    <Pressable
+                      onPress={() => {
+                        haptics.tap();
+                        setFilter(filters[0].key);
+                      }}
+                      accessibilityRole="button"
+                      style={({ pressed }) => [
+                        styles.primaryBtn,
+                        { backgroundColor: palette.text, borderColor: palette.border },
+                        pressed && { opacity: 0.85 }
+                      ]}
+                    >
+                      <Text style={[Typography.bodyBold, { color: palette.bg }]}>
+                        Show {filters[0].title.toLowerCase()}
+                      </Text>
+                    </Pressable>
+                  )}
+
                   <Pressable
                     onPress={() => {
                       haptics.tap();
-                      setFilter(filters[0].key);
+                      void onRefresh();
                     }}
                     accessibilityRole="button"
                     style={({ pressed }) => [
-                      styles.primaryBtn,
-                      { backgroundColor: palette.text, borderColor: palette.border },
-                      pressed && { opacity: 0.85 }
+                      notifications.length > 0 ? styles.secondaryBtn : styles.primaryBtn,
+                      notifications.length > 0
+                        ? { backgroundColor: palette.card, borderColor: palette.border }
+                        : { backgroundColor: palette.text, borderColor: palette.border },
+                      pressed && { opacity: 0.7 }
                     ]}
                   >
-                    <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                      Show {filters[0].title.toLowerCase()}
+                    <Text
+                      style={[
+                        Typography.bodyBold,
+                        { color: notifications.length > 0 ? palette.text : palette.bg }
+                      ]}
+                    >
+                      Refresh
                     </Text>
                   </Pressable>
-                )}
-
-                <Pressable
-                  onPress={() => {
-                    haptics.tap();
-                    void onRefresh();
-                  }}
-                  accessibilityRole="button"
-                  style={({ pressed }) => [
-                    notifications.length > 0 ? styles.secondaryBtn : styles.primaryBtn,
-                    notifications.length > 0
-                      ? { backgroundColor: palette.card, borderColor: palette.border }
-                      : { backgroundColor: palette.text, borderColor: palette.border },
-                    pressed && { opacity: 0.7 }
-                  ]}
-                >
-                  <Text
-                    style={[
-                      Typography.bodyBold,
-                      { color: notifications.length > 0 ? palette.text : palette.bg }
-                    ]}
-                  >
-                    Refresh
-                  </Text>
-                </Pressable>
+                </View>
               </View>
             </View>
-          </View>
-        )}
+          )}
         </EnterSection>
       </ScrollView>
 

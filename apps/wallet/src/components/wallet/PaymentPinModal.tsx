@@ -213,6 +213,7 @@ const styles = StyleSheet.create({
   subtitle: {
     marginTop: 2,
     fontSize: Typography.sm,
+    fontFamily: Typography.family.sans,
   },
   closeButton: {
     borderRadius: 999,
@@ -241,6 +242,7 @@ const styles = StyleSheet.create({
   },
   reviewMeta: {
     fontSize: Typography.xs,
+    fontFamily: Typography.family.sans,
   },
   reviewAmountBox: {
     marginTop: 6,
