@@ -25,6 +25,7 @@ import redisPlugin from './plugins/redis';
 import swaggerPlugin from './plugins/swagger';
 import prismaPlugin from './plugins/prisma';
 import { prisma } from './lib/prisma';
+import { ensureRuntimeSchema } from './lib/ensureRuntimeSchema';
 import { initSentry } from './lib/sentry';
 import { RateService } from './services/rateService';
 import { LedgerService } from './services/ledgerService';
@@ -217,20 +218,6 @@ async function main() {
   await server.register(swaggerPlugin);
   await server.register(prismaPlugin);
 
-  // Restore persisted primary payment rail from database
-  try {
-    const primaryConfig = await prisma.providerConfiguration.findFirst({
-      where: { enabled: true },
-      orderBy: { priority: 'asc' }
-    });
-    if (primaryConfig?.provider) {
-      paymentRegistry.setActiveProvider(primaryConfig.provider as any);
-      server.log.info(`[Startup] Loaded primary payment rail from DB: ${primaryConfig.provider.toUpperCase()}`);
-    }
-  } catch (err: any) {
-    server.log.warn(`[Startup] Could not load provider configuration from DB: ${err?.message || err}`);
-  }
-
   // Maintenance mode gatekeeper
   server.addHook('preHandler', async (request, reply) => {
     if (maintenanceService.isBypassedUrl(request.url)) {
@@ -289,6 +276,29 @@ async function main() {
   });
 
   await server.listen({ port, host: '0.0.0.0' });
+
+  // Run non-blocking post-listen database bootstrap so Railway healthcheck binds immediately.
+  void (async () => {
+    try {
+      await ensureRuntimeSchema(prisma, server.log);
+      await ledgerService.syncFromDatabase();
+    } catch (err: any) {
+      server.log.warn(`[Startup] Runtime schema bootstrap warning: ${err?.message || err}`);
+    }
+
+    try {
+      const primaryConfig = await prisma.providerConfiguration.findFirst({
+        where: { enabled: true },
+        orderBy: { priority: 'asc' }
+      });
+      if (primaryConfig?.provider) {
+        paymentRegistry.setActiveProvider(primaryConfig.provider as any);
+        server.log.info(`[Startup] Loaded primary payment rail from DB: ${primaryConfig.provider.toUpperCase()}`);
+      }
+    } catch (err: any) {
+      server.log.warn(`[Startup] Could not load provider configuration from DB: ${err?.message || err}`);
+    }
+  })();
 
   rateService.onRateUpdate((rateState) => {
     io.emit('rate:updated', rateState);
