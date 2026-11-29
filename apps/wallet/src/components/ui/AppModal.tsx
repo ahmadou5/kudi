@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, ReactNode } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { XCircle, CheckCircle2, AlertTriangle, Info } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Spacing } from '../../constants/spacing';
 import { Typography } from '../../constants/typography';
@@ -75,6 +76,7 @@ type Props = {
 
 export function AppModal({ config, onClose }: Props) {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
 
   const iconBg =
     config.type === 'error'   ? `${palette.error}1A` :
@@ -101,7 +103,11 @@ export function AppModal({ config, onClose }: Props) {
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.card, borderColor: palette.border },
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+              paddingBottom: Math.max(insets.bottom + 16, Spacing.xxl || 36),
+            },
           ]}
         >
           {/* Icon */}

@@ -22,6 +22,7 @@ import {
   Smile
 } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette, hexToRgba, readableInk } from '../lib/theme';
 import { Typography } from '../constants/typography';
 import { useAuthStore, AuthState } from '../store/auth.store';
@@ -34,6 +35,7 @@ import { haptics } from '../lib/haptics';
 
 export function ProfileOnboardingModal() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((s: AuthState) => s.user);
   const isAuthenticated = useAuthStore((s: AuthState) => s.isAuthenticated);
   const updateProfile = useAuthStore((s: AuthState) => s.updateProfile);
@@ -220,7 +222,7 @@ export function ProfileOnboardingModal() {
         snapPoints={['90%']}
         dismissible={false}
         scrollable
-        contentContainerStyle={styles.scrollForm}
+        contentContainerStyle={[styles.scrollForm, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}
         keyboardBehavior="extend"
         keyboardBlurBehavior="restore"
         android_keyboardInputMode="adjustResize"

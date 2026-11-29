@@ -86,7 +86,7 @@ export default function TransactionDetailsScreen() {
     // transaction that never happened.
     if (Object.keys(params).length === 0) {
         return (
-            <View style={[styles.container, { backgroundColor: palette.bg, paddingTop: insets.top }]}>
+            <View style={[styles.container, { backgroundColor: palette.bg, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
                 <View style={[styles.header, { borderBottomColor: palette.border }]}>
                     <Pressable
                         onPress={() => {
@@ -204,7 +204,7 @@ export default function TransactionDetailsScreen() {
             : palette.error;
 
     return (
-        <View style={[styles.container, { backgroundColor: palette.bg, paddingTop: insets.top }]}>
+        <View style={[styles.container, { backgroundColor: palette.bg, paddingTop: insets.top, paddingBottom: insets.bottom }]}>
             {/* Top Header Bar */}
             <View style={[styles.header]}>
                 <Pressable
@@ -398,7 +398,7 @@ export default function TransactionDetailsScreen() {
             {
                 !!explorerUrl && (
                     <EnterSection index={3}>
-                        <View style={[styles.explorerWrap, { paddingBottom: insets.bottom + 16 }]}>
+                        <View style={[styles.explorerWrap, { paddingBottom: 16 }]}>
                             <AnimatedPressable
                                 onPress={handleOpenExplorer}
                                 onPressIn={() => {

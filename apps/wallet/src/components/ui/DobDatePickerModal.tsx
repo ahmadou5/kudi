@@ -7,6 +7,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Spacing } from '../../constants/spacing';
 import { Typography } from '../../constants/typography';
 import { hexToRgba, useAppPalette } from '../../lib/theme';
@@ -40,6 +41,7 @@ export function DobDatePickerModal({
   initialValue,
 }: DobDatePickerModalProps) {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const currentYear = new Date().getFullYear();
   const maxYear = currentYear - 18; // Must be 18+
 
@@ -96,7 +98,16 @@ export function DobDatePickerModal({
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
         <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-        <View style={[styles.sheet, { backgroundColor: palette.card, borderColor: palette.border }]}>
+        <View
+          style={[
+            styles.sheet,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+              paddingBottom: Math.max(insets.bottom + 16, 40),
+            },
+          ]}
+        >
 
           {/* Header */}
           <View style={[styles.header, { borderBottomColor: palette.border }]}>

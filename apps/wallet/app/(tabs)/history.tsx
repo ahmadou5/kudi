@@ -1,6 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View, ScrollView, RefreshControl } from 'react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
 import { ActivityEmptyState } from '../../src/components/ActivityEmptyState';
@@ -29,6 +30,7 @@ function ActivitySkeleton({ palette }: { palette: any }) {
 export default function HistoryTab() {
   const requestDeposit = useDepositRequestStore((s) => s.requestDeposit);
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const { data: apiTxs, isLoading, refetch, isRefetching } = useTransactions(50);
   const { userId, rateNGN } = useKudiWallet();
 
@@ -37,7 +39,7 @@ export default function HistoryTab() {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: palette.bg }]}
-      contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, paddingTop: 12, paddingBottom: 110 }}
+      contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 16, paddingTop: 12, paddingBottom: insets.bottom + 110 }}
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl

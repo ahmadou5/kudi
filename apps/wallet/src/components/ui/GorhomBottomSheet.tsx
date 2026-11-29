@@ -7,6 +7,7 @@ import BottomSheet, {
   BottomSheetBackdropProps
 } from '@gorhom/bottom-sheet';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette, hexToRgba } from '../../lib/theme';
 import { haptics } from '../../lib/haptics';
 import { CardBackgroundPattern } from './CardBackgroundPattern';
@@ -39,8 +40,15 @@ export const GorhomBottomSheet: React.FC<GorhomBottomSheetProps> = ({
   android_keyboardInputMode
 }) => {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const isDark = palette.text === '#FFFFFF';
   const bottomSheetRef = useRef<BottomSheet>(null);
+  const flattenedContentStyle = StyleSheet.flatten(contentContainerStyle) as ViewStyle | undefined;
+  const basePaddingBottom =
+    typeof flattenedContentStyle?.paddingBottom === 'number'
+      ? flattenedContentStyle.paddingBottom
+      : 24;
+  const safePaddingBottom = Math.max(insets.bottom + 16, basePaddingBottom);
 
   // Dynamic Snap points (e.g. 52% collapsed resting, 88% expanded)
   const snapPoints = useMemo(() => customSnapPoints || ['52%', '88%'], [customSnapPoints]);
@@ -114,13 +122,23 @@ export const GorhomBottomSheet: React.FC<GorhomBottomSheetProps> = ({
           />
           {scrollable ? (
             <BottomSheetScrollView
-              contentContainerStyle={[styles.contentContainer, contentContainerStyle]}
+              contentContainerStyle={[
+                styles.contentContainer,
+                contentContainerStyle,
+                { paddingBottom: safePaddingBottom }
+              ]}
               showsVerticalScrollIndicator={false}
             >
               {children}
             </BottomSheetScrollView>
           ) : (
-            <BottomSheetView style={[styles.contentContainer, contentContainerStyle]}>
+            <BottomSheetView
+              style={[
+                styles.contentContainer,
+                contentContainerStyle,
+                { paddingBottom: safePaddingBottom }
+              ]}
+            >
               {children}
             </BottomSheetView>
           )}

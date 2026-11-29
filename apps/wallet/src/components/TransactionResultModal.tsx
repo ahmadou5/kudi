@@ -256,7 +256,7 @@ export function TransactionResultModal({
         </View>
 
         {/* Actions pinned to the bottom */}
-        <Animated.View style={[styles.buttons, { paddingBottom: insets.bottom + 16 }, buttonsStyle]}>
+        <Animated.View style={[styles.buttons, { paddingBottom: Math.max(insets.bottom + 16, 24) }, buttonsStyle]}>
           <PressableScale
             onPress={onClose}
             accessibilityLabel="Done"

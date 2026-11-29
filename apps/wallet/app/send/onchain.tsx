@@ -13,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
 import { AlertTriangle, ArrowLeftRight, ClipboardPaste, Inbox, ScanLine, Trash2 } from 'lucide-react-native';
 import { useAppPalette, hexToRgba, mixColors } from '../../src/lib/theme';
@@ -151,6 +152,7 @@ function ChainSelector({ value, onChange }: { value: Chain; onChange: (c: Chain)
 
 export default function SendOnchainScreen() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const modal = useAppModal();
   const { bioReady, authorize } = useSendAuth();
   const params = useLocalSearchParams<{ address?: string; chain?: string }>();
@@ -635,7 +637,7 @@ export default function SendOnchainScreen() {
             </EnterSection>
           </View>
 
-          <View style={styles.bottom}>
+          <View style={[styles.bottom, { paddingBottom: Math.max(insets.bottom + 16, 18) }]}>
             <AmountKeypad onDigit={handleDigit} onDot={handleDot} onBackspace={handleBackspace} />
             <TouchableOpacity
               disabled={!canContinueAmount}
@@ -653,7 +655,7 @@ export default function SendOnchainScreen() {
         // ───────────── STEP 2 · RECIPIENT ─────────────
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView
-            contentContainerStyle={styles.recipientContent}
+            contentContainerStyle={[styles.recipientContent, { paddingBottom: insets.bottom + 40 }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >

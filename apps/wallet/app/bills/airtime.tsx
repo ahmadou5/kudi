@@ -13,6 +13,7 @@ import {
   Image
 } from 'react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ArrowLeft } from 'lucide-react-native';
 import { useAppPalette } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
@@ -30,6 +31,7 @@ const NETWORKS = [
 
 export default function AirtimeBillScreen() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore(s => s.user);
   const modal = useAppModal();
 
@@ -89,7 +91,11 @@ export default function AirtimeBillScreen() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
         style={[styles.container, { backgroundColor: palette.bg }]}
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 40, paddingBottom: 40 }}
+        contentContainerStyle={{
+          paddingHorizontal: 20,
+          paddingTop: Math.max(insets.top + 12, 40),
+          paddingBottom: insets.bottom + 40
+        }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >

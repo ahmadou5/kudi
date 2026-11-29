@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -92,6 +93,7 @@ function InsightsSkeleton() {
 
 export default function InsightsTab() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const [range, setRange] = useState<RangeId>('30d');
   const { data: apiTxs, isLoading, refetch, isRefetching } = useTransactions(200);
   const { userId, rateNGN } = useKudiWallet();
@@ -117,7 +119,7 @@ export default function InsightsTab() {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: palette.bg }]}
-      contentContainerStyle={{ paddingHorizontal: Spacing.md, paddingTop: 12, paddingBottom: 110 }}
+      contentContainerStyle={{ paddingHorizontal: Spacing.md, paddingTop: 12, paddingBottom: insets.bottom + 110 }}
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl

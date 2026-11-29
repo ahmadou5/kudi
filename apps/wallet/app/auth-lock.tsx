@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { LogOut, HelpCircle } from 'lucide-react-native';
 import { useAppPalette } from '../src/lib/theme';
@@ -13,6 +14,7 @@ import { Typography } from '../src/constants/typography';
 
 export default function AuthLockScreen() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((s: AuthState) => s.user);
   const isAuthenticated = useAuthStore((s: AuthState) => s.isAuthenticated);
   const isUnlocked = useAuthStore((s: AuthState) => s.isUnlocked);
@@ -84,7 +86,16 @@ export default function AuthLockScreen() {
   };
 
   return (
-    <View style={[styles.screen, { backgroundColor: palette.bg }]}>
+    <View
+      style={[
+        styles.screen,
+        {
+          backgroundColor: palette.bg,
+          paddingTop: Math.max(insets.top, 16),
+          paddingBottom: Math.max(insets.bottom + 16, 24),
+        },
+      ]}
+    >
       {/* Top Bar */}
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => logout()} style={styles.topAction} activeOpacity={0.7}>
@@ -161,8 +172,8 @@ export default function AuthLockScreen() {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, paddingHorizontal: 24, paddingVertical: 16 },
-  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 20 },
+  screen: { flex: 1, paddingHorizontal: 24 },
+  topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 12 },
   topAction: { minHeight: 40, justifyContent: 'center' },
   logoutRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   logoutText: { ...Typography.bodyBold, fontSize: 13 },
