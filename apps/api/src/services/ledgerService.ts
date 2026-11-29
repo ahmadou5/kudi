@@ -286,7 +286,7 @@ export class LedgerService {
   /**
    * Upsert User record in Neon DB.
    */
-  public async syncUserToDb(user: UserRecord): Promise<void> {
+  public async syncUserToDb(user: UserRecord, throwOnError = false): Promise<boolean> {
     try {
       await prisma.user.upsert({
         where: { id: user.id },
@@ -325,8 +325,11 @@ export class LedgerService {
         }
       });
       console.log(`[LedgerService] 🐘 User ${user.id} saved directly to Neon DB.`);
+      return true;
     } catch (err: any) {
       console.warn(`[LedgerService] ⚠️ Sync user ${user.id} to Neon DB error:`, err?.message);
+      if (throwOnError) throw err;
+      return false;
     }
   }
 
@@ -706,12 +709,16 @@ export class LedgerService {
     }
 
     const initialBalance = seedBalance ?? await this.latestLedgerBalance(userId);
-    await prisma.$executeRaw`
+    const inserted = await prisma.$executeRaw`
       INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
-      VALUES (gen_random_uuid(), ${userId}, 'USDC', ${initialBalance}, 0, 0, NOW(), NOW())
+      SELECT gen_random_uuid(), id, 'USDC', ${initialBalance}, 0, 0, NOW(), NOW()
+      FROM "User"
+      WHERE id = ${userId}
       ON CONFLICT ("userId", asset) DO NOTHING
     `;
-    this.ledger.set(userId, initialBalance);
+    if (inserted > 0) {
+      this.ledger.set(userId, initialBalance);
+    }
     return initialBalance;
   }
 

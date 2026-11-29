@@ -83,6 +83,7 @@ export class AuthController {
 
     if (!user) {
       user = this.ledgerService.registerUser(userId, undefined, cleanEmail, privyUserId);
+      await this.ledgerService.syncUserToDb(user, true);
       if (referralCode) void attributeReferral(referralCode, user.id);
     }
 
@@ -127,6 +128,7 @@ export class AuthController {
 
     if (!user) {
       user = this.ledgerService.registerUser(userId, phoneNumber, email, privyUserId);
+      await this.ledgerService.syncUserToDb(user, true);
       if (referralCode) void attributeReferral(referralCode, user.id);
     }
 
@@ -160,17 +162,27 @@ export class AuthController {
       return reply.status(400).send(errorResponse('MISSING_TOKEN', 'Refresh token required'));
     }
 
+    let decoded: { userId: string; email?: string; phoneNumber?: string };
     try {
-      const decoded = request.server.jwt.verify<{ userId: string; email?: string; phoneNumber?: string }>(refreshToken);
-      const newAccessToken = signAccessToken(request.server, {
-        userId: decoded.userId,
-        email: decoded.email,
-        phoneNumber: decoded.phoneNumber
-      });
-      return successResponse({ accessToken: newAccessToken }, 'Token refreshed successfully');
-    } catch (err) {
+      decoded = request.server.jwt.verify<{ userId: string; email?: string; phoneNumber?: string }>(refreshToken);
+    } catch {
       return reply.status(401).send(errorResponse('INVALID_REFRESH_TOKEN', 'Invalid or expired refresh token'));
     }
+
+    const dbUser = await prisma.user.findUnique({
+      where: { id: decoded.userId },
+      select: { id: true }
+    });
+    if (!dbUser) {
+      return reply.status(401).send(errorResponse('USER_NOT_FOUND', 'Account no longer exists. Please sign in again.', 401));
+    }
+
+    const newAccessToken = signAccessToken(request.server, {
+      userId: decoded.userId,
+      email: decoded.email,
+      phoneNumber: decoded.phoneNumber
+    });
+    return successResponse({ accessToken: newAccessToken }, 'Token refreshed successfully');
   };
 
   public registerUser = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -184,6 +196,7 @@ export class AuthController {
     if (!user) {
       const userId = `usr_${Date.now()}`;
       user = this.ledgerService.registerUser(userId, cleanPhone, cleanEmail);
+      await this.ledgerService.syncUserToDb(user, true);
       if (referralCode) void attributeReferral(referralCode, user.id);
 
       const custodyProvider = this.custodyManager.getActiveProvider();
@@ -462,6 +475,7 @@ export class AuthController {
         const adminId = `usr_admin_${Date.now()}`;
         const passwordHash = hashPassword(password);
         user = this.ledgerService.registerAdminUser(adminId, cleanEmail, passwordHash, cleanEmail.split('@')[0]);
+        await this.ledgerService.syncUserToDb(user, true);
       } else {
         return reply.status(401).send(errorResponse('INVALID_CREDENTIALS', 'Invalid email or password', 401));
       }
