@@ -8,6 +8,7 @@ import {
   RefreshControl
 } from 'react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette } from '../../src/lib/theme';
 import { BalanceCarousel } from '../../src/components/BalanceCarousel';
 import { useKudiWallet } from '../../src/hooks/useKudiWallet';
@@ -24,6 +25,7 @@ import { EnterSection } from '../../src/lib/animations';
 
 export default function HomeTab() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const { showLoader, hideLoader } = useLoader();
   const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
   const requestDeposit = useDepositRequestStore((s) => s.requestDeposit);
@@ -139,7 +141,7 @@ export default function HomeTab() {
       {/* Scrollable Transaction Cards List Only */}
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{ flexGrow: 1, paddingBottom: 110, paddingHorizontal: 14, paddingTop: 4 }}
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: insets.bottom + 110, paddingHorizontal: 14, paddingTop: 4 }}
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl

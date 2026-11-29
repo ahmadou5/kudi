@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { ChevronRight, QrCode, Copy, Zap, ArrowDownCircle, ShieldCheck, AlertTriangle, Clock, ArrowLeft, RotateCw } from 'lucide-react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
 import { AppModal, useAppModal } from '../../src/components/ui/AppModal';
@@ -102,6 +103,7 @@ const CHAINS: Record<ChainId, ChainDefinition> = {
 
 export default function DepositTab() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const isDark = palette.text === '#FFFFFF';
   const wallets = useAuthStore(s => s.wallets);
   const { data: apiVirtualAccounts } = useVirtualAccounts();
@@ -579,7 +581,7 @@ export default function DepositTab() {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: palette.bg }]}
-      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 120 }}
+      contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: Math.max(insets.bottom + 24, 32) }}
       showsVerticalScrollIndicator={false}
     >
       {/* Header */}

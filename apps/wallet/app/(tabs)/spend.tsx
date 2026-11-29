@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { ArrowLeft, Building2, Smartphone } from 'lucide-react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { useKudiWallet } from '../../src/hooks/useKudiWallet';
 import { useBanks } from '../../src/hooks/useBanks';
@@ -45,6 +46,7 @@ const INITIAL_BENEFICIARIES: Beneficiary[] = [
 
 export default function SpendTab() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const { balanceUSDC, rateNGN, resolveAccount, spendToBank, sendCrypto, cryptoSendResult, setCryptoSendResult } = useKudiWallet();
   const params = useLocalSearchParams<{ address?: string }>();
   const modal = useAppModal();
@@ -407,7 +409,7 @@ export default function SpendTab() {
     >
       <ScrollView
         style={[styles.container, { backgroundColor: palette.bg }]}
-        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 120 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: Math.max(insets.bottom + 24, 32) }}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >

@@ -33,7 +33,7 @@ export const SendSheet: React.FC<SendSheetProps> = ({ visible, onClose, children
         <View
           style={[
             styles.sheet,
-            { backgroundColor: palette.bg, paddingBottom: Math.max(insets.bottom, 12) + 8 },
+            { backgroundColor: palette.bg, paddingBottom: Math.max(insets.bottom + 16, 24) },
           ]}
         >
           <View style={[styles.handle, { backgroundColor: palette.border }]} />

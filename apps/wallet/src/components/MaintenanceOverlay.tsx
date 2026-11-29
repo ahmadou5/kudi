@@ -9,6 +9,7 @@ import {
   View
 } from 'react-native';
 import { Wrench, Clock, RefreshCw, ShieldAlert } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppPalette } from '../lib/theme';
 import { Typography } from '../constants/typography';
@@ -24,6 +25,7 @@ export interface MaintenanceConfig {
 
 export function MaintenanceOverlay() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const [maintenance, setMaintenance] = useState<MaintenanceConfig>({
     enabled: false,
     message: '',
@@ -140,7 +142,16 @@ export function MaintenanceOverlay() {
       transparent={false}
       statusBarTranslucent={true}
     >
-      <View style={[styles.container, { backgroundColor: palette.bg }]}>
+      <View
+        style={[
+          styles.container,
+          {
+            backgroundColor: palette.bg,
+            paddingTop: Math.max(insets.top + 16, 24),
+            paddingBottom: Math.max(insets.bottom + 16, 24),
+          },
+        ]}
+      >
         <View style={styles.card}>
           {/* Animated Icon Wrapper with Apple design soft spring glow */}
           <Animated.View

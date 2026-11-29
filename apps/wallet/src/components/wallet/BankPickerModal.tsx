@@ -12,7 +12,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as SecureStore from 'expo-secure-store';
 import { ArrowLeft, Check, ChevronRight, Clock, Search, Sparkles, X } from 'lucide-react-native';
 import Svg, { Circle, Path, Polygon, Rect, Text as SvgText } from 'react-native-svg';
@@ -477,6 +477,7 @@ export function BankPickerModal({
   accountNumber,
 }: BankPickerModalProps) {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const [search, setSearch] = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
   const [storedRecentCodes, setStoredRecentCodes] = useState<string[]>([]);
@@ -748,7 +749,7 @@ export function BankPickerModal({
       presentationStyle="fullScreen"
       onRequestClose={onClose}
     >
-      <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.bg }]}>
+      <SafeAreaView edges={['top', 'left', 'right']} style={[styles.safeArea, { backgroundColor: palette.bg }]}>
         <KeyboardAvoidingView
           style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -813,7 +814,7 @@ export function BankPickerModal({
 
           {/* Content Area */}
           {banksLoading && banks.length === 0 ? (
-            <View style={styles.skeletonList}>
+            <View style={[styles.skeletonList, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
               {Array.from({ length: 8 }).map((_, idx) => (
                 <View
                   key={idx}
@@ -835,7 +836,10 @@ export function BankPickerModal({
               data={sortedFilteredBanks}
               keyExtractor={(item, idx) => `${item.code}-${item.slug || idx}`}
               ListHeaderComponent={renderDiscoveryHeader}
-              contentContainerStyle={styles.listContent}
+              contentContainerStyle={[
+                styles.listContent,
+                { paddingBottom: Math.max(insets.bottom + 24, 44) },
+              ]}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               initialNumToRender={20}

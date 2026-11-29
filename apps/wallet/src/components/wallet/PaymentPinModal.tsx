@@ -1,6 +1,7 @@
 import React, { ReactNode, useState, useEffect } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View, ActivityIndicator } from 'react-native';
 import { CheckCircle2 } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CustomNumericKeypad } from '../ui/CustomNumericKeypad';
 import { useAppPalette } from '../../lib/theme';
 import { Typography } from '../../constants/typography';
@@ -48,6 +49,7 @@ export function PaymentPinModal({
   onBiometricPress,
 }: PaymentPinModalProps) {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const [internalPin, setInternalPin] = useState('');
 
   useEffect(() => {
@@ -99,7 +101,16 @@ export function PaymentPinModal({
             onClose();
           }}
         />
-        <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: palette.card,
+              borderColor: palette.border,
+              paddingBottom: Math.max(insets.bottom + 16, Spacing.lg),
+            },
+          ]}
+        >
           <View style={styles.header}>
             <View>
               <Text style={[styles.title, { color: palette.text }]}>{title}</Text>

@@ -480,7 +480,7 @@ export default function KYCScreen() {
     return (
       <ScrollView
         style={[styles.screen, { backgroundColor: palette.bg }]}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: 40 + insets.bottom }]}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.headerRow}>
@@ -587,7 +587,7 @@ export default function KYCScreen() {
           >
             <View style={styles.bottomSheetBackdrop}>
               <Pressable style={StyleSheet.absoluteFill} onPress={() => setUpgradeModalVisible(false)} />
-              <View style={[styles.bottomSheetContainer, { backgroundColor: palette.card, borderColor: palette.border }]}>
+              <View style={[styles.bottomSheetContainer, { backgroundColor: palette.card, borderColor: palette.border, paddingBottom: Spacing.xl + insets.bottom }]}>
                 <View style={styles.dragHandle} />
 
                 <View style={styles.sheetHeaderRow}>
@@ -635,7 +635,7 @@ export default function KYCScreen() {
     return (
       <ScrollView
         style={[styles.screen, { backgroundColor: palette.bg }]}
-        contentContainerStyle={{ flexGrow: 1, padding: Spacing.md, paddingBottom: Spacing.xxl }}
+        contentContainerStyle={{ flexGrow: 1, padding: Spacing.md, paddingBottom: Spacing.xxl + insets.bottom }}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.headerRow}>
@@ -715,7 +715,7 @@ export default function KYCScreen() {
       <View
         style={[
           styles.screen,
-          { backgroundColor: palette.bg, paddingHorizontal: Spacing.md, paddingTop: 38, paddingBottom: 40 },
+          { backgroundColor: palette.bg, paddingHorizontal: Spacing.md, paddingTop: 38, paddingBottom: 40 + insets.bottom },
         ]}
       >
         <View style={styles.headerRow}>
@@ -819,7 +819,7 @@ export default function KYCScreen() {
     return (
       <ScrollView
         style={[styles.screen, { backgroundColor: palette.bg }]}
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[styles.content, { paddingBottom: 40 + insets.bottom }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -940,7 +940,7 @@ export default function KYCScreen() {
   return (
     <ScrollView
       style={[styles.screen, { backgroundColor: palette.bg }]}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingBottom: 40 + insets.bottom }]}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
     >
@@ -1063,7 +1063,7 @@ export default function KYCScreen() {
         statusBarTranslucent
         onRequestClose={closeWebviewToPolling}
       >
-        <View style={[styles.webviewRoot, { backgroundColor: palette.bg }]}>
+        <View style={[styles.webviewRoot, { backgroundColor: palette.bg, paddingBottom: insets.bottom }]}>
           <View style={[styles.webviewHeader, { backgroundColor: palette.card, borderBottomColor: palette.border, paddingTop: insets.top }]}>
             <Pressable
               onPress={closeWebviewToPolling}
@@ -1108,7 +1108,7 @@ export default function KYCScreen() {
                   setWebviewError(`The verification page returned an error (${e.nativeEvent.statusCode}).`)
                 }
                 onMessage={handleWebviewMessage}
-                style={{ flex: 1, backgroundColor: palette.bg, paddingBottom: insets.bottom }}
+                style={{ flex: 1, backgroundColor: palette.bg }}
               />
             ) : null}
 

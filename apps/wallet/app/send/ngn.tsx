@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react-native';
 import { AmountKeypad } from '../../src/components/send/AmountKeypad';
 import { useAppPalette, hexToRgba, readableInk } from '../../src/lib/theme';
@@ -54,6 +55,7 @@ type ListTab = 'recent' | 'saved';
 
 export default function SendNgnScreen() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const isDark = palette.scheme === 'dark';
   const { bioReady, authorize } = useSendAuth();
   const { balanceUSDC, rateNGN, resolveAccount, spendToBank } = useKudiWallet();
@@ -351,7 +353,7 @@ export default function SendNgnScreen() {
         // ───────────── STEP 1 · ACCOUNT + BANK ─────────────
         <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView
-            contentContainerStyle={styles.content}
+            contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 32 }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
@@ -609,7 +611,7 @@ export default function SendNgnScreen() {
 
           </View>
 
-          <View style={styles.footer}>
+          <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
             <AmountKeypad onDigit={handleKeypadDigit} onDot={handleKeypadDot} onBackspace={handleKeypadBackspace} />
             <TouchableOpacity
               disabled={!canContinueAmount}

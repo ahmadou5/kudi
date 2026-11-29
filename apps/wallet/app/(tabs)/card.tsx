@@ -183,7 +183,7 @@ export default function CardTab() {
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: palette.bg }]}
-      contentContainerStyle={styles.contentContainer}
+      contentContainerStyle={[styles.contentContainer, { paddingBottom: insets.bottom + 110 }]}
       showsVerticalScrollIndicator={false}
     >
       {/* Header Title */}

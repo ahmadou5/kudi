@@ -13,7 +13,7 @@ import {
 import { router } from 'expo-router';
 import Animated, { LinearTransition } from 'react-native-reanimated';
 import { ArrowLeft, ArrowUpDown, Check, ChevronDown, Search, SearchX, Wallet, X } from 'lucide-react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
 import { Spacing } from '../../src/constants/spacing';
@@ -56,6 +56,7 @@ function ListRow({ index, children }: { index: number; children: React.ReactNode
 
 export default function SettingsTransactionsScreen() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const { userId, rateNGN } = useKudiWallet();
   const { data: apiTxs, isLoading, refetch, isRefetching } = useTransactions(100);
 
@@ -388,7 +389,7 @@ export default function SettingsTransactionsScreen() {
         <View style={styles.modalBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setSortSheetOpen(false)} />
           <View
-            style={[styles.sheet, { backgroundColor: palette.card, borderColor: palette.border }]}
+            style={[styles.sheet, { backgroundColor: palette.card, borderColor: palette.border, paddingBottom: Math.max(34, insets.bottom + 20) }]}
           >
             <View style={[styles.grabber, { backgroundColor: hexToRgba(palette.text, 0.18) }]} />
             <Text

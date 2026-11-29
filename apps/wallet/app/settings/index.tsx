@@ -24,7 +24,7 @@ import {
   TrendingUp,
   User
 } from 'lucide-react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { useAuthStore, AuthState } from '../../src/store/auth.store';
 import { Typography } from '../../src/constants/typography';
@@ -46,6 +46,7 @@ type MenuItem = {
 
 export default function SettingsScreen() {
   const palette = useAppPalette();
+  const insets = useSafeAreaInsets();
   const user = useAuthStore((s: AuthState) => s.user);
   const logout = useAuthStore((s: AuthState) => s.logout);
 
@@ -291,7 +292,7 @@ export default function SettingsScreen() {
       >
         <View style={styles.modalBackdrop}>
           <Pressable style={StyleSheet.absoluteFill} onPress={() => setLogoutModalVisible(false)} />
-          <View style={[styles.sheet, { backgroundColor: palette.card, borderColor: palette.border }]}>
+          <View style={[styles.sheet, { backgroundColor: palette.card, borderColor: palette.border, paddingBottom: Math.max(34, insets.bottom + 20) }]}>
             <View style={[styles.grabber, { backgroundColor: hexToRgba(palette.text, 0.18) }]} />
             <View style={[styles.sheetIcon, { backgroundColor: hexToRgba(palette.error, 0.14) }]}>
               <FileQuestion size={22} color={palette.error} />

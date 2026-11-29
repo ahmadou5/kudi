@@ -71,7 +71,7 @@ export function FullOverlayLoader({
         {/* Full-screen frosted blur backdrop */}
         {Platform.OS === 'ios' ? (
           <BlurView
-            intensity={isDark ? 50 : 65}
+            intensity={isDark ? 25 : 30}
             tint={isDark ? 'dark' : 'light'}
             style={StyleSheet.absoluteFill}
           />
@@ -83,8 +83,8 @@ export function FullOverlayLoader({
             StyleSheet.absoluteFill,
             {
               backgroundColor: isDark
-                ? hexToRgba(palette.bg, 0.88)
-                : hexToRgba(palette.bg, 0.9)
+                ? hexToRgba(palette.bg, 0.55)
+                : hexToRgba(palette.bg, 0.58)
             }
           ]}
         />
