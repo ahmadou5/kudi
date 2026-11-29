@@ -260,10 +260,21 @@ const statements = [
 ];
 
 try {
+  await prisma.$connect();
+  let failures = 0;
   for (const statement of statements) {
-    await prisma.$executeRawUnsafe(statement);
+    try {
+      await prisma.$executeRawUnsafe(statement);
+    } catch (stmtErr) {
+      failures += 1;
+      console.warn('[database] Runtime schema statement warning:', stmtErr?.message || stmtErr);
+    }
   }
-  console.log('[database] Runtime schema bootstrap complete');
+  console.log(
+    failures === 0
+      ? '[database] Runtime schema bootstrap complete'
+      : `[database] Runtime schema bootstrap complete with ${failures} warning(s)`
+  );
 } catch (err) {
   console.warn('[database] Runtime schema bootstrap warning (database offline or unreachable):', err?.message || err);
 } finally {
