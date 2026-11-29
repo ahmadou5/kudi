@@ -4,8 +4,34 @@ const prisma = new PrismaClient();
 
 const statements = [
   `CREATE EXTENSION IF NOT EXISTS pgcrypto`,
-  `ALTER TABLE "LedgerEntry" ALTER COLUMN type TYPE TEXT USING type::text`,
-  `ALTER TABLE "LedgerEntry" ALTER COLUMN metadata TYPE TEXT USING metadata::text`,
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "kycMethod" TEXT`,
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "pinHash" TEXT`,
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "expoPushToken" TEXT`,
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "role" TEXT NOT NULL DEFAULT 'USER'`,
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "passwordHash" TEXT`,
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "status" TEXT NOT NULL DEFAULT 'ACTIVE'`,
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "username" TEXT`,
+  `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "avatarUrl" TEXT`,
+  `DO $$
+  BEGIN
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'LedgerEntry' AND column_name = 'type' AND data_type <> 'text'
+    ) THEN
+      ALTER TABLE "LedgerEntry" ALTER COLUMN type TYPE TEXT USING type::text;
+    END IF;
+  END
+  $$`,
+  `DO $$
+  BEGIN
+    IF EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'LedgerEntry' AND column_name = 'metadata' AND data_type <> 'text'
+    ) THEN
+      ALTER TABLE "LedgerEntry" ALTER COLUMN metadata TYPE TEXT USING metadata::text;
+    END IF;
+  END
+  $$`,
   `CREATE TABLE IF NOT EXISTS "LedgerEntryDuplicateArchive" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "ledgerEntryId" TEXT NOT NULL,
