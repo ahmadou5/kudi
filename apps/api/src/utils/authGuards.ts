@@ -1,5 +1,6 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { apiConfig } from '@kudi/config';
+import { prisma } from '@kudi/database';
 import { errorResponse } from './response';
 
 interface AuthenticatedUser {
@@ -20,6 +21,25 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply):
     await request.jwtVerify();
   } catch {
     void reply.status(401).send(errorResponse('UNAUTHORIZED', 'Authentication is required', 401));
+    return;
+  }
+
+  const authUser = getAuthenticatedUser(request);
+  if (!authUser?.userId) {
+    void reply.status(401).send(errorResponse('UNAUTHORIZED', 'Authentication is required', 401));
+    return;
+  }
+
+  try {
+    const dbUser = await prisma.user.findUnique({
+      where: { id: authUser.userId },
+      select: { id: true }
+    });
+    if (!dbUser) {
+      void reply.status(401).send(errorResponse('USER_NOT_FOUND', 'Account no longer exists. Please sign in again.', 401));
+    }
+  } catch (err: any) {
+    console.warn('[authGuards] User existence check failed:', err?.message || err);
   }
 }
 
