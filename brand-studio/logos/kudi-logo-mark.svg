@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" rx="112" fill="#090A0F"/>
-  <!-- Architectural K vertical + upper diagonal -->
-  <path d="M138 128H196V242L302 128H378L206 312V384H138V128Z" fill="#FFFFFF"/>
-  <!-- Detached emerald-mint lower diagonal bridge -->
-  <path d="M242 308L278 270L382 384H306L242 308Z" fill="#10B981"/>
-</svg>
-
