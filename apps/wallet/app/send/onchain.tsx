@@ -20,6 +20,13 @@ import { useAppPalette, hexToRgba, mixColors } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
 import { useKudiWallet } from '../../src/hooks/useKudiWallet';
 import { useRecipientsStore } from '../../src/store/recipients.store';
+import {
+  useChainsStore,
+  getEnabledChains,
+  getWithdrawalChains,
+  findChain,
+  PublicChainConfig,
+} from '../../src/store/chains.store';
 import { ChainLogo } from '../../src/components/ui/ChainLogo';
 import { useAppModal } from '../../src/components/ui/AppModal';
 import { CustomNumericKeypad } from '../../src/components/ui/CustomNumericKeypad';
@@ -33,12 +40,7 @@ import { haptics } from '../../src/lib/haptics';
 import { useSendAuth } from '../../src/hooks/useSendAuth';
 import { EnterSection } from '../../src/lib/animations';
 
-type Chain = 'solana' | 'monad';
-
-const CHAINS: Record<Chain, { label: string; short: string; network: string; token: string }> = {
-  solana: { label: 'Solana (SOL)', short: 'Solana', network: 'Solana', token: 'USDC' },
-  monad: { label: 'Monad (MON)', short: 'Monad', network: 'Monad', token: 'AUSD' },
-};
+type Chain = string;
 
 /**
  * Network fee charged on top of the amount, in USDC.
@@ -53,12 +55,26 @@ const QUICK_AMOUNTS_NGN = [5000, 10000];
 const SOLANA_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const EVM_RE = /^0x[a-fA-F0-9]{40}$/;
 
-const isValidAddress = (address: string, chain: Chain) =>
-  chain === 'solana' ? SOLANA_RE.test(address) : EVM_RE.test(address);
+const isValidAddress = (address: string, chainCfg?: PublicChainConfig) =>
+  chainCfg?.type === 'SOLANA' ? SOLANA_RE.test(address) : EVM_RE.test(address);
 
-const detectChain = (address: string): Chain | null => {
-  if (EVM_RE.test(address)) return 'monad';
-  if (SOLANA_RE.test(address)) return 'solana';
+/**
+ * Suggests a chain switch when an address is pasted/scanned, without overriding
+ * an already-selected EVM chain when pasting a 0x... address.
+ */
+const resolveDetectedChain = (
+  address: string,
+  currentChain: PublicChainConfig | undefined,
+  availableChains: PublicChainConfig[]
+): string | null => {
+  if (EVM_RE.test(address)) {
+    if (currentChain?.type === 'EVM') return null;
+    return availableChains.find((c) => c.type === 'EVM')?.id ?? null;
+  }
+  if (SOLANA_RE.test(address)) {
+    if (currentChain?.type === 'SOLANA') return null;
+    return availableChains.find((c) => c.type === 'SOLANA')?.id ?? null;
+  }
   return null;
 };
 
@@ -71,24 +87,33 @@ const fmtNgn = (n: number) =>
 const withCommas = (intPart: string) => intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 /**
- * Sliding segmented control for picking the destination network.
- * One inset track, an animated pill that slides Solana ↔ Monad, and two
- * transparent segments layered above it.
+ * Sliding segmented control for picking the destination network (2-chain mode).
+ * One inset track, an animated pill that slides between chains[0] ↔ chains[1],
+ * and two transparent segments layered above it.
  */
-function ChainSelector({ value, onChange }: { value: Chain; onChange: (c: Chain) => void }) {
+function ChainSelector({
+  chains,
+  value,
+  onChange,
+}: {
+  chains: [PublicChainConfig, PublicChainConfig];
+  value: Chain;
+  onChange: (c: Chain) => void;
+}) {
   const palette = useAppPalette();
   const [trackWidth, setTrackWidth] = useState(0);
-  const anim = useRef(new Animated.Value(value === 'monad' ? 1 : 0)).current;
+  const activeIdx = chains[1].id === value ? 1 : 0;
+  const anim = useRef(new Animated.Value(activeIdx)).current;
   const pad = 3;
   const segWidth = trackWidth > 0 ? (trackWidth - pad * 2) / 2 : 0;
 
   useEffect(() => {
     Animated.timing(anim, {
-      toValue: value === 'monad' ? 1 : 0,
+      toValue: activeIdx,
       duration: 180,
       useNativeDriver: true,
     }).start();
-  }, [value, anim]);
+  }, [activeIdx, anim]);
 
   const translateX = anim.interpolate({ inputRange: [0, 1], outputRange: [0, segWidth] });
 
@@ -107,20 +132,26 @@ function ChainSelector({ value, onChange }: { value: Chain; onChange: (c: Chain)
         ]}
       />
       <View style={styles.chainSegRow}>
-        {(Object.keys(CHAINS) as Chain[]).map((c) => {
-          const selected = c === value;
+        {chains.map((c) => {
+          const selected = c.id === value;
           return (
             <TouchableOpacity
-              key={c}
+              key={c.id}
               onPress={() => {
-                if (!selected) onChange(c);
+                if (!selected) onChange(c.id);
               }}
               activeOpacity={0.85}
               style={styles.chainSeg}
               accessibilityRole="radio"
               accessibilityState={{ selected }}
             >
-              <ChainLogo chain={c} size={16} />
+              <ChainLogo
+                chain={c.id}
+                logoUrl={c.logoUrl}
+                color={c.color}
+                shortName={c.shortName}
+                size={16}
+              />
               <Text
                 numberOfLines={1}
                 style={[
@@ -128,7 +159,7 @@ function ChainSelector({ value, onChange }: { value: Chain; onChange: (c: Chain)
                   { fontWeight: '700', color: selected ? palette.bg : palette.textSecondary },
                 ]}
               >
-                {CHAINS[c].short}
+                {c.shortName}
               </Text>
               <Text
                 style={[
@@ -140,7 +171,7 @@ function ChainSelector({ value, onChange }: { value: Chain; onChange: (c: Chain)
                   },
                 ]}
               >
-                {CHAINS[c].token}
+                {c.tokenSymbol}
               </Text>
             </TouchableOpacity>
           );
@@ -162,17 +193,43 @@ export default function SendOnchainScreen() {
   const saveCrypto = useRecipientsStore((s) => s.saveCrypto);
   const removeSavedCrypto = useRecipientsStore((s) => s.removeSavedCrypto);
 
+  const allChains = useChainsStore((s) => s.chains);
+  const availableChains = useMemo(() => {
+    const withdrawal = getWithdrawalChains(allChains);
+    if (withdrawal.length > 0) return withdrawal;
+    const enabled = getEnabledChains(allChains);
+    return enabled.length > 0 ? enabled : allChains;
+  }, [allChains]);
+
   const initialAddress = (params.address || '').trim();
-  const initialChain: Chain =
-    params.chain === 'monad' || params.chain === 'solana'
-      ? params.chain
-      : detectChain(initialAddress) || 'solana';
+  const initialChain: Chain = (() => {
+    const fromParam = findChain(availableChains, params.chain);
+    if (fromParam) return fromParam.id;
+    const fromAddr = resolveDetectedChain(initialAddress, undefined, availableChains);
+    if (fromAddr) return fromAddr;
+    return availableChains[0]?.id || 'solana';
+  })();
 
   const [step, setStep] = useState<1 | 2>(1);
   const [amount, setAmount] = useState('');
   const [entryNgn, setEntryNgn] = useState(false);
   const [address, setAddress] = useState(initialAddress);
   const [chain, setChain] = useState<Chain>(initialChain);
+
+  // Keep selected chain valid if admin toggles/updates chains in real time
+  useEffect(() => {
+    if (availableChains.length === 0) return;
+    if (!availableChains.some((c) => c.id === chain)) {
+      setChain(availableChains[0].id);
+    }
+  }, [availableChains, chain]);
+
+  const activeChain = useMemo(
+    () => findChain(availableChains, chain) || availableChains[0],
+    [availableChains, chain]
+  );
+  const activeChainShort = activeChain?.shortName || chain;
+  const activeChainNetwork = activeChain?.shortName || activeChain?.name || chain;
   const [addressFocused, setAddressFocused] = useState(false);
   const [saveAddress, setSaveAddress] = useState(false);
 
@@ -190,7 +247,7 @@ export default function SendOnchainScreen() {
     reference?: string;
   }>({ visible: false, type: 'success', title: '', message: '' });
 
-  const token = CHAINS[chain].token;
+  const token = activeChain?.tokenSymbol || 'USDC';
   const rateReady = rateNGN > 0;
   const numericBalance = parseFloat(String(balanceUSDC)) || 0;
   const enteredAmount = parseFloat(amount) || 0;
@@ -218,7 +275,7 @@ export default function SendOnchainScreen() {
     ? maxAmountNGN > 0 && enteredAmount === maxAmountNGN
     : maxAmount > 0 && enteredAmount === maxAmount;
   const trimmedAddress = address.trim();
-  const addressValid = isValidAddress(trimmedAddress, chain);
+  const addressValid = isValidAddress(trimmedAddress, activeChain);
   const showAddressError = trimmedAddress.length > 0 && !addressValid && !addressFocused;
 
   // ── Pick up an address returned by the QR scanner (opened in "pick" mode) ──
@@ -227,11 +284,12 @@ export default function SendOnchainScreen() {
       const scanned = useRecipientsStore.getState().scannedAddress;
       if (scanned) {
         useRecipientsStore.getState().setScannedAddress(null);
-        setAddress(scanned.trim());
-        const detected = detectChain(scanned.trim());
+        const trimmed = scanned.trim();
+        setAddress(trimmed);
+        const detected = resolveDetectedChain(trimmed, activeChain, availableChains);
         if (detected) setChain(detected);
       }
-    }, [])
+    }, [activeChain, availableChains])
   );
 
   // ── Hardware back: step 2 → step 1 ──
@@ -253,7 +311,7 @@ export default function SendOnchainScreen() {
       setResult((prev) => ({
         ...prev,
         type: 'success',
-        title: `${CHAINS[chain].short} Transfer Confirmed!`,
+        title: `${activeChainShort} Transfer Confirmed!`,
         message: 'Transaction finalized on-chain.',
         reference: cryptoSendResult.txHash || cryptoSendResult.reference || prev.reference,
       }));
@@ -261,12 +319,12 @@ export default function SendOnchainScreen() {
       setResult((prev) => ({
         ...prev,
         type: 'failed',
-        title: `${CHAINS[chain].short} Transfer Failed`,
+        title: `${activeChainShort} Transfer Failed`,
         message: 'Transaction failed on network. Balance has been restored.',
         reference: cryptoSendResult.reference || prev.reference,
       }));
     }
-  }, [cryptoSendResult, result.visible, chain]);
+  }, [cryptoSendResult, result.visible, activeChainShort]);
 
   // ── Amount entry ──
   const handleDigit = (d: string) => {
@@ -314,7 +372,7 @@ export default function SendOnchainScreen() {
       const text = (await Clipboard.getStringAsync()).trim();
       if (text) {
         setAddress(text);
-        const detected = detectChain(text);
+        const detected = resolveDetectedChain(text, activeChain, availableChains);
         if (detected) setChain(detected);
         haptics.tap();
       }
@@ -327,7 +385,13 @@ export default function SendOnchainScreen() {
 
   const handleSelectSaved = (a: string, c: Chain) => {
     setAddress(a);
-    setChain(c);
+    const match = findChain(availableChains, c);
+    if (match) {
+      setChain(match.id);
+    } else {
+      const detected = resolveDetectedChain(a, activeChain, availableChains);
+      if (detected) setChain(detected);
+    }
     haptics.tap();
   };
 
@@ -415,10 +479,10 @@ export default function SendOnchainScreen() {
         setResult({
           visible: true,
           type: confirmed ? 'success' : 'pending',
-          title: confirmed ? `${CHAINS[chain].short} Transfer Confirmed` : `${CHAINS[chain].short} Transfer Submitted`,
+          title: confirmed ? `${activeChainShort} Transfer Confirmed` : `${activeChainShort} Transfer Submitted`,
           message: confirmed
-            ? `Successfully sent ${amountLabel} on ${CHAINS[chain].short}.`
-            : `Sent ${amountLabel} on ${CHAINS[chain].short}. Finalizing on-chain...`,
+            ? `Successfully sent ${amountLabel} on ${activeChainShort}.`
+            : `Sent ${amountLabel} on ${activeChainShort}. Finalizing on-chain...`,
           amount: amountLabel,
           reference: res.txHash || res.reference || fallbackRef,
         });
@@ -482,11 +546,19 @@ export default function SendOnchainScreen() {
   const insetBg = mixColors(palette.bg, palette.text, 0.04);
   const ctaBg = (enabled: boolean) => (enabled ? palette.text : hexToRgba(palette.text, 0.12));
   const ctaText = (enabled: boolean) => (enabled ? palette.bg : hexToRgba(palette.text, 0.38));
-  const tokenLogo = <ChainLogo chain={chain} size={26} />;
+  const tokenLogo = (
+    <ChainLogo
+      chain={activeChain?.id || chain}
+      logoUrl={activeChain?.logoUrl}
+      color={activeChain?.color}
+      shortName={activeChain?.shortName}
+      size={26}
+    />
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: palette.bg }]}>
-      <SendHeader title={`Send ${token} (${CHAINS[chain].short})`} onBack={handleBack} leading={tokenLogo} />
+      <SendHeader title={`Send ${token} (${activeChainShort})`} onBack={handleBack} leading={tokenLogo} />
 
       <View style={styles.progressRow}>
         {[1, 2].map((seg) => (
@@ -721,7 +793,7 @@ export default function SendOnchainScreen() {
                 <View style={styles.addrErrorSlot} accessibilityLiveRegion="polite">
                   {showAddressError ? (
                     <Text style={[Typography.footnote, { color: palette.error }]}>
-                      Enter a valid {CHAINS[chain].short} address
+                      Enter a valid {activeChainShort} address
                     </Text>
                   ) : null}
                 </View>
@@ -733,13 +805,105 @@ export default function SendOnchainScreen() {
                 <Text style={[styles.groupLabel, { color: hexToRgba(palette.text, 0.45), paddingHorizontal: 0 }]}>
                   Network
                 </Text>
-                <ChainSelector
-                  value={chain}
-                  onChange={(c) => {
-                    setChain(c);
-                    haptics.tap();
-                  }}
-                />
+                {availableChains.length === 1 && activeChain ? (
+                  <View
+                    style={[
+                      styles.singleChainPill,
+                      { backgroundColor: insetBg, borderColor: palette.border },
+                    ]}
+                    accessibilityLabel={`Network ${activeChain.shortName} ${activeChain.tokenSymbol}`}
+                  >
+                    <ChainLogo
+                      chain={activeChain.id}
+                      logoUrl={activeChain.logoUrl}
+                      color={activeChain.color}
+                      shortName={activeChain.shortName}
+                      size={18}
+                    />
+                    <Text style={[Typography.footnote, { fontWeight: '700', color: palette.text }]}>
+                      {activeChain.shortName}
+                    </Text>
+                    <Text
+                      style={{
+                        fontFamily: Typography.family.mono,
+                        fontSize: 11,
+                        letterSpacing: 0.6,
+                        color: hexToRgba(palette.text, 0.5),
+                      }}
+                    >
+                      {activeChain.tokenSymbol}
+                    </Text>
+                  </View>
+                ) : availableChains.length === 2 ? (
+                  <ChainSelector
+                    chains={[availableChains[0], availableChains[1]]}
+                    value={chain}
+                    onChange={(c) => {
+                      setChain(c);
+                      haptics.tap();
+                    }}
+                  />
+                ) : (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.chainScrollRow}
+                    accessibilityRole="radiogroup"
+                    accessibilityLabel="Network"
+                  >
+                    {availableChains.map((c) => {
+                      const selected = c.id === chain;
+                      return (
+                        <TouchableOpacity
+                          key={c.id}
+                          onPress={() => {
+                            if (!selected) {
+                              setChain(c.id);
+                              haptics.tap();
+                            }
+                          }}
+                          activeOpacity={0.85}
+                          style={[
+                            styles.chainScrollPill,
+                            {
+                              backgroundColor: selected ? palette.text : insetBg,
+                              borderColor: selected ? palette.text : palette.border,
+                            },
+                          ]}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected }}
+                        >
+                          <ChainLogo
+                            chain={c.id}
+                            logoUrl={c.logoUrl}
+                            color={c.color}
+                            shortName={c.shortName}
+                            size={16}
+                          />
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              Typography.footnote,
+                              { fontWeight: '700', color: selected ? palette.bg : palette.textSecondary },
+                            ]}
+                          >
+                            {c.shortName}
+                          </Text>
+                          <Text
+                            style={{
+                              fontFamily: Typography.family.mono,
+                              fontSize: 11,
+                              letterSpacing: 0.6,
+                              color: selected ? hexToRgba(palette.bg, 0.7) : hexToRgba(palette.text, 0.4),
+                            }}
+                          >
+                            {c.tokenSymbol}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                )}
               </View>
             </EnterSection>
 
@@ -776,33 +940,45 @@ export default function SendOnchainScreen() {
                 </View>
               ) : (
                 <View style={[styles.groupCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-                  {savedCrypto.map((r, index) => (
-                    <React.Fragment key={r.id}>
-                      {index > 0 && <View style={[styles.rowDivider, { backgroundColor: palette.border }]} />}
-                      <TouchableOpacity
-                        onPress={() => handleSelectSaved(r.address, r.chain)}
-                        activeOpacity={0.7}
-                        style={styles.savedRow}
-                        accessibilityRole="button"
-                        accessibilityLabel={`Use saved address ${shortAddress(r.address)}`}
-                      >
-                        <ChainLogo chain={r.chain} size={32} />
-                        <View style={{ flex: 1 }}>
-                          <Text style={[Typography.bodyBold, { color: palette.text }]}>{shortAddress(r.address)}</Text>
-                          <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
-                            {CHAINS[r.chain].label}
-                          </Text>
-                        </View>
+                  {savedCrypto.map((r, index) => {
+                    const savedCfg = findChain(allChains, r.chain);
+                    const savedLabel = savedCfg
+                      ? `${savedCfg.shortName} (${savedCfg.tokenSymbol})`
+                      : r.chain;
+                    return (
+                      <React.Fragment key={r.id}>
+                        {index > 0 && <View style={[styles.rowDivider, { backgroundColor: palette.border }]} />}
                         <TouchableOpacity
-                          onPress={() => handleRemoveSaved(r.id, r.address)}
-                          hitSlop={10}
-                          accessibilityLabel="Remove saved address"
+                          onPress={() => handleSelectSaved(r.address, r.chain)}
+                          activeOpacity={0.7}
+                          style={styles.savedRow}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Use saved address ${shortAddress(r.address)}`}
                         >
-                          <Trash2 size={18} color={palette.textSecondary} />
+                          <ChainLogo
+                            chain={r.chain}
+                            logoUrl={savedCfg?.logoUrl}
+                            color={savedCfg?.color}
+                            shortName={savedCfg?.shortName}
+                            size={32}
+                          />
+                          <View style={{ flex: 1 }}>
+                            <Text style={[Typography.bodyBold, { color: palette.text }]}>{shortAddress(r.address)}</Text>
+                            <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
+                              {savedLabel}
+                            </Text>
+                          </View>
+                          <TouchableOpacity
+                            onPress={() => handleRemoveSaved(r.id, r.address)}
+                            hitSlop={10}
+                            accessibilityLabel="Remove saved address"
+                          >
+                            <Trash2 size={18} color={palette.textSecondary} />
+                          </TouchableOpacity>
                         </TouchableOpacity>
-                      </TouchableOpacity>
-                    </React.Fragment>
-                  ))}
+                      </React.Fragment>
+                    );
+                  })}
                 </View>
               )}
             </EnterSection>
@@ -901,11 +1077,17 @@ export default function SendOnchainScreen() {
                   value: (
                     <View style={styles.addressValue}>
                       <Text style={[styles.addressValueText, { color: palette.text }]}>{shortAddress(trimmedAddress)}</Text>
-                      <ChainLogo chain={chain} size={20} />
+                      <ChainLogo
+                        chain={activeChain?.id || chain}
+                        logoUrl={activeChain?.logoUrl}
+                        color={activeChain?.color}
+                        shortName={activeChain?.shortName}
+                        size={20}
+                      />
                     </View>
                   ),
                 },
-                { label: 'Network', value: CHAINS[chain].network },
+                { label: 'Network', value: activeChainNetwork },
                 { label: 'Exchange rate', value: `${fmtNgn(rateNGN)} / ${token}` },
                 { label: 'Amount to send', value: `${numericAmount.toFixed(2)} ${token}` },
                 { label: 'Fee', value: `$${ONCHAIN_FEE_USDC}` },
@@ -1048,6 +1230,31 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
+  },
+  singleChainPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  chainScrollRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingRight: 8,
+  },
+  chainScrollPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    height: 44,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
   },
   inputDivider: { width: 1, height: 28 },
   cardBtn: { marginHorizontal: 0 },

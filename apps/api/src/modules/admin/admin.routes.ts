@@ -65,4 +65,20 @@ export async function adminRoutes(server: FastifyInstance, controller: AdminCont
   server.get('/api/admin/rails', { preHandler: requireAdmin }, controller.getPayoutRails);
   server.get(apiRoutes.admin.exportReconciliationCsv, { preHandler: requireAdmin }, controller.exportReconciliationCSV);
   server.get('/api/admin/reconciliation/export-csv', { preHandler: requireAdmin }, controller.exportReconciliationCSV);
+  server.post('/api/v1/admin/broadcast', { preHandler: requireAdmin }, controller.sendBroadcast);
+  server.post('/api/admin/broadcast', { preHandler: requireAdmin }, controller.sendBroadcast);
+  server.get('/api/v1/admin/broadcasts', { preHandler: requireAdmin }, controller.getBroadcasts);
+  server.get('/api/admin/broadcasts', { preHandler: requireAdmin }, controller.getBroadcasts);
+  server.get('/api/v1/admin/chains', { preHandler: requireAdmin }, controller.getChains);
+  server.get('/api/admin/chains', { preHandler: requireAdmin }, controller.getChains);
+  server.post('/api/v1/admin/chains', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.addChain);
+  server.post('/api/admin/chains', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.addChain);
+  server.post('/api/v1/admin/chains/mode', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.setChainMode);
+  server.post('/api/admin/chains/mode', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.setChainMode);
+  server.post('/api/v1/admin/chains/:chainId/toggle', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.toggleChain);
+  server.post('/api/admin/chains/:chainId/toggle', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.toggleChain);
+  server.patch('/api/v1/admin/chains/:chainId', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.toggleChain);
+  server.patch('/api/admin/chains/:chainId', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.toggleChain);
+  server.delete('/api/v1/admin/chains/:chainId', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.deleteChain);
+  server.delete('/api/admin/chains/:chainId', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.deleteChain);
 }

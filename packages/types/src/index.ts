@@ -112,6 +112,36 @@ export interface SolanaChainConfig {
 
 export type ChainConfig = EVMChainConfig | SolanaChainConfig;
 
+export interface RuntimeChainConfig {
+  id: string;
+  name: string;
+  shortName: string;
+  type: 'SOLANA' | 'EVM';
+  evmChainId?: number;
+  enabled: boolean;
+  depositsEnabled: boolean;
+  withdrawalsEnabled: boolean;
+  rpcUrl: string;
+  rpcUrlFallback?: string;
+  tokenContractAddress: string;
+  tokenSymbol: string;
+  tokenDecimals: number;
+  treasuryAddress: string;
+  confirmationThreshold: number;
+  explorerTxUrlTemplate: string;
+  explorerName?: string;
+  color?: string;
+  logoUrl?: string;
+  minDeposit?: string;
+  speed?: string;
+  isDefault?: boolean;
+}
+
+export type PublicChainConfig = Omit<
+  RuntimeChainConfig,
+  'rpcUrl' | 'rpcUrlFallback' | 'treasuryAddress'
+>;
+
 // ==========================================
 // 4. Ledger & Transaction Types
 // ==========================================
@@ -144,7 +174,7 @@ export interface CryptoWithdrawal {
   amountUSDC: number;
   feeUSDC?: number;
   toAddress: string;
-  chain: 'solana' | 'monad';
+  chain: string;
   txHash?: string;
   blockNumber?: number;
   status: WithdrawalStatus;

@@ -12,6 +12,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useAppPalette, buildNavigationTheme, isLight } from '../src/lib/theme';
 import { useAuthStore, AuthState } from '../src/store/auth.store';
 import { usePreferencesStore, PreferencesState } from '../src/store/preferences.store';
+import { useChainsStore } from '../src/store/chains.store';
 import { connectSocket, disconnectSocket } from '../src/lib/socket';
 import { hapticsDiagnostics } from '../src/lib/haptics';
 
@@ -65,7 +66,17 @@ export default function RootLayout() {
   useEffect(() => {
     void hydrateAuth();
     void hydratePreferences();
+    void useChainsStore.getState().hydrate();
   }, [hydrateAuth, hydratePreferences]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void useChainsStore.getState().hydrate();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     if (__DEV__) void hapticsDiagnostics();

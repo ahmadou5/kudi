@@ -7,10 +7,41 @@
  */
 
 import { SelfCustodyProvider, resolveGasPaymentMode } from '@kudi/chains';
-import { WithdrawalStatus } from '@kudi/types';
+import { RuntimeChainConfig, WithdrawalStatus } from '@kudi/types';
 import { prisma } from '@kudi/database';
 
 const selfCustody = new SelfCustodyProvider();
+
+type EvmChainOverride = Parameters<SelfCustodyProvider['sendCrypto']>[0]['evmOverride'];
+
+const REGISTRY_CACHE_TTL_MS = 20_000;
+let cachedChainRegistry: RuntimeChainConfig[] | null = null;
+let chainRegistryFetchedAt = 0;
+
+async function getChainRegistry(): Promise<RuntimeChainConfig[] | null> {
+  const now = Date.now();
+  if (chainRegistryFetchedAt > 0 && now - chainRegistryFetchedAt < REGISTRY_CACHE_TTL_MS) {
+    return cachedChainRegistry;
+  }
+
+  try {
+    const row = await prisma.appConfig.findUnique({ where: { key: 'chain_registry' } });
+    if (row?.value) {
+      const parsed = JSON.parse(row.value);
+      if (Array.isArray(parsed)) {
+        cachedChainRegistry = parsed as RuntimeChainConfig[];
+        chainRegistryFetchedAt = now;
+        return cachedChainRegistry;
+      }
+    }
+    cachedChainRegistry = null;
+    chainRegistryFetchedAt = now;
+    return null;
+  } catch (err) {
+    console.warn('[Worker CryptoWithdrawalProcessor] Failed to read chain_registry:', err instanceof Error ? err.message : err);
+    return cachedChainRegistry;
+  }
+}
 
 // DB sweep_config wins for gas mode (same shared resolver as the sweep paths);
 // env vars are only the fallback. Never trust an unvalidated stored value.
@@ -33,28 +64,28 @@ interface PendingWithdrawalRow {
   amountUSDC: number;
   feeUSDC: number;
   toAddress: string;
-  chain: 'solana' | 'monad';
+  chain: string;
   attemptCount: number;
 }
 
-function treasuryWalletIdFor(chain: 'solana' | 'monad'): string {
-  if (chain === 'monad') {
-    return process.env.KUDI_EVM_TREASURY_WALLET_ID
-      || process.env.KUDI_TREASURY_EVM_WALLET_ID
-      || process.env.PRIVY_EVM_TREASURY_WALLET_ID
-      || process.env.EVM_TREASURY_WALLET_ID
-      || process.env.MONAD_TREASURY_WALLET_ID
+function treasuryWalletIdFor(chain: string): string {
+  if (chain === 'solana') {
+    return process.env.KUDI_SOLANA_TREASURY_WALLET_ID
+      || process.env.KUDI_TREASURY_SOLANA_WALLET_ID
+      || process.env.PRIVY_SOLANA_TREASURY_WALLET_ID
+      || process.env.SOLANA_TREASURY_WALLET_ID
       || process.env.PRIVY_TREASURY_WALLET_ID
-      || process.env.KUDI_TREASURY_EVM_ADDRESS
+      || process.env.KUDI_TREASURY_SOLANA_ADDRESS
       || '';
   }
 
-  return process.env.KUDI_SOLANA_TREASURY_WALLET_ID
-    || process.env.KUDI_TREASURY_SOLANA_WALLET_ID
-    || process.env.PRIVY_SOLANA_TREASURY_WALLET_ID
-    || process.env.SOLANA_TREASURY_WALLET_ID
+  return process.env.KUDI_EVM_TREASURY_WALLET_ID
+    || process.env.KUDI_TREASURY_EVM_WALLET_ID
+    || process.env.PRIVY_EVM_TREASURY_WALLET_ID
+    || process.env.EVM_TREASURY_WALLET_ID
+    || process.env.MONAD_TREASURY_WALLET_ID
     || process.env.PRIVY_TREASURY_WALLET_ID
-    || process.env.KUDI_TREASURY_SOLANA_ADDRESS
+    || process.env.KUDI_TREASURY_EVM_ADDRESS
     || '';
 }
 
@@ -230,24 +261,37 @@ export async function processCryptoWithdrawals(): Promise<void> {
 
   console.log(`[Worker CryptoWithdrawalProcessor] Found ${jobs.length} pending withdrawal(s).`);
 
+  const registry = await getChainRegistry();
+
   for (const job of jobs) {
     const attemptsAfterThisRun = job.attemptCount + 1;
 
     let primaryTxHash = '';
 
+    const chainConfig = registry?.find((c) => c.id === job.chain);
+    const isSolana = job.chain === 'solana' || chainConfig?.type === 'SOLANA';
+    const evmOverride: EvmChainOverride = !isSolana && chainConfig
+      ? {
+          chainId: chainConfig.evmChainId,
+          rpcUrl: chainConfig.rpcUrl,
+          tokenAddress: chainConfig.tokenContractAddress,
+          tokenDecimals: chainConfig.tokenDecimals
+        }
+      : undefined;
+
     try {
       const gasPaymentMode = await getWithdrawalGasPaymentMode();
-      const treasuryAddr = job.chain === 'solana' 
-        ? process.env.KUDI_TREASURY_SOLANA_ADDRESS 
-        : process.env.KUDI_TREASURY_EVM_ADDRESS;
-      const treasuryWalletId = treasuryWalletIdFor(job.chain);
+      const treasuryAddr = chainConfig?.treasuryAddress
+        || (isSolana
+          ? process.env.KUDI_TREASURY_SOLANA_ADDRESS
+          : process.env.KUDI_TREASURY_EVM_ADDRESS);
+      const treasuryWalletId = treasuryWalletIdFor(isSolana ? 'solana' : job.chain);
 
-      // Find user's target-chain wallet
+      // Find user's target-chain wallet (universal 0x reuse across all EVM chains)
       const userTargetWallet = await prisma.wallet.findFirst({
-        where: {
-          userId: job.userId,
-          chain: job.chain === 'solana' ? 'solana' : { in: ['monad-testnet', 'monad', 'evm'] }
-        }
+        where: isSolana
+          ? { userId: job.userId, chain: 'solana' }
+          : { userId: job.userId, address: { startsWith: '0x' } }
       });
 
       const userTargetPrivyId = userTargetWallet?.privyWalletId || (userTargetWallet as any)?.metadata?.privyWalletId;
@@ -258,10 +302,15 @@ export async function processCryptoWithdrawals(): Promise<void> {
       let balanceFetchFailed = false;
       if (userTargetAddress) {
         try {
-          const tokenAddr = job.chain === 'solana'
-            ? process.env.USDC_MINT_ADDRESS
-            : process.env.AUSD_TOKEN_ADDRESS;
-          const balStr = await selfCustody.getWalletBalance(userTargetAddress, job.chain, tokenAddr);
+          const tokenAddr = chainConfig?.tokenContractAddress
+            || (isSolana ? process.env.USDC_MINT_ADDRESS : process.env.AUSD_TOKEN_ADDRESS);
+          const balStr = await selfCustody.getWalletBalance(
+            userTargetAddress,
+            job.chain,
+            tokenAddr,
+            chainConfig?.tokenDecimals,
+            evmOverride?.rpcUrl
+          );
           targetChainBalance = parseFloat(balStr) || 0;
         } catch (balErr) {
           console.warn(`[Worker CryptoWithdrawalProcessor] ⚠️ Could not fetch live balance for ${userTargetAddress.slice(0, 8)}...:`, balErr instanceof Error ? balErr.message : balErr);
@@ -288,6 +337,7 @@ export async function processCryptoWithdrawals(): Promise<void> {
             toAddress: job.toAddress,
             amountUSDC: job.amountUSDC,
             chain: job.chain,
+            evmOverride,
             gasPaymentMode,
             idempotencyKey: job.reference,
             feeUSDC: job.feeUSDC,
@@ -306,6 +356,7 @@ export async function processCryptoWithdrawals(): Promise<void> {
               toAddress: job.toAddress,
               amountUSDC: job.amountUSDC,
               chain: job.chain,
+              evmOverride,
               gasPaymentMode,
               idempotencyKey: job.reference,
               feeUSDC: job.feeUSDC,
@@ -321,7 +372,7 @@ export async function processCryptoWithdrawals(): Promise<void> {
         // Execute Cross-Chain Netting via Privy:
         // 1. Send available balance from User's target-chain wallet to Recipient.
         // 2. Treasury sends remaining shortfall to Recipient on target chain.
-        // 3. User's secondary chain wallet sends shortfall amount to Treasury on secondary chain.
+        // 3. User's secondary chain wallet sends shortfall amount to Treasury on secondary chain (only if another chain is enabled).
 
         const feeAmountUSDC = job.feeUSDC;
         // User sends userDirectAmount + fee, so available balance must cover both
@@ -340,6 +391,7 @@ export async function processCryptoWithdrawals(): Promise<void> {
               toAddress: job.toAddress,
               amountUSDC: userDirectAmount,
               chain: job.chain,
+              evmOverride,
               gasPaymentMode,
               idempotencyKey: `${job.reference}_user_direct`,
               feeUSDC: job.feeUSDC,
@@ -359,6 +411,7 @@ export async function processCryptoWithdrawals(): Promise<void> {
           toAddress: job.toAddress,
           amountUSDC: treasuryShortfall,
           chain: job.chain,
+          evmOverride,
           gasPaymentMode,
           idempotencyKey: `${job.reference}_treasury_cover`,
           feeUSDC: job.feeUSDC,
@@ -368,41 +421,63 @@ export async function processCryptoWithdrawals(): Promise<void> {
         console.log(`[Worker CryptoWithdrawalProcessor] ✅ Step 2 Treasury Cover Send Tx: ${res2.txHash}`);
 
         // Step 3: Secondary chain wallet transfers shortfall to Treasury on secondary chain
-        const secondaryChain = job.chain === 'solana' ? 'monad' : 'solana';
-        const userSecondaryWallet = await prisma.wallet.findFirst({
-          where: {
-            userId: job.userId,
-            chain: secondaryChain === 'solana' ? 'solana' : { in: ['monad-testnet', 'monad', 'evm'] }
-          }
-        });
+        // Only attempt secondary-chain netting if another chain is actually enabled in the registry (skip in single-chain mode)
+        const secondaryChainConfig = registry !== null
+          ? registry.find((c) => c.id !== job.chain && c.enabled)
+          : undefined;
+        const secondaryChain = registry !== null
+          ? secondaryChainConfig?.id
+          : (isSolana ? 'monad' : 'solana');
 
-        const userSecondaryPrivyId = userSecondaryWallet?.privyWalletId || (userSecondaryWallet as any)?.metadata?.privyWalletId;
-        const secondaryTreasuryAddr = secondaryChain === 'solana'
-          ? process.env.KUDI_TREASURY_SOLANA_ADDRESS
-          : process.env.KUDI_TREASURY_EVM_ADDRESS;
+        if (secondaryChain) {
+          const secondaryIsSolana = secondaryChain === 'solana' || secondaryChainConfig?.type === 'SOLANA';
+          const secondaryEvmOverride: EvmChainOverride = !secondaryIsSolana && secondaryChainConfig
+            ? {
+                chainId: secondaryChainConfig.evmChainId,
+                rpcUrl: secondaryChainConfig.rpcUrl,
+                tokenAddress: secondaryChainConfig.tokenContractAddress,
+                tokenDecimals: secondaryChainConfig.tokenDecimals
+              }
+            : undefined;
 
-        if (userSecondaryPrivyId && userSecondaryWallet?.address && secondaryTreasuryAddr) {
-          try {
-            const res3 = await selfCustody.sendCryptoWithGasRetry({
-              treasuryWalletId: userSecondaryPrivyId,
-              fromAddress: userSecondaryWallet.address,
-              depositWalletId: userSecondaryWallet.address,
-              toAddress: secondaryTreasuryAddr,
-              amountUSDC: treasuryShortfall,
-              chain: secondaryChain as 'solana' | 'monad',
-              gasPaymentMode,
-              idempotencyKey: `${job.reference}_secondary_netting`,
-              feeUSDC: job.feeUSDC
-            }, userSecondaryWallet.address);
-            console.log(`[Worker CryptoWithdrawalProcessor] ✅ Step 3 Secondary Wallet Netting Tx: ${res3.txHash} (${treasuryShortfall} USDC on ${secondaryChain})`);
-          } catch (e3) {
-            console.warn(`[Worker CryptoWithdrawalProcessor] ⚠️ Step 3 Secondary Wallet Netting warning:`, e3 instanceof Error ? e3.message : e3);
+          const userSecondaryWallet = await prisma.wallet.findFirst({
+            where: secondaryIsSolana
+              ? { userId: job.userId, chain: 'solana' }
+              : { userId: job.userId, address: { startsWith: '0x' } }
+          });
+
+          const userSecondaryPrivyId = userSecondaryWallet?.privyWalletId || (userSecondaryWallet as any)?.metadata?.privyWalletId;
+          const secondaryTreasuryAddr = secondaryChainConfig?.treasuryAddress
+            || (secondaryIsSolana
+              ? process.env.KUDI_TREASURY_SOLANA_ADDRESS
+              : process.env.KUDI_TREASURY_EVM_ADDRESS);
+
+          if (userSecondaryPrivyId && userSecondaryWallet?.address && secondaryTreasuryAddr) {
+            try {
+              const res3 = await selfCustody.sendCryptoWithGasRetry({
+                treasuryWalletId: userSecondaryPrivyId,
+                fromAddress: userSecondaryWallet.address,
+                depositWalletId: userSecondaryWallet.address,
+                toAddress: secondaryTreasuryAddr,
+                amountUSDC: treasuryShortfall,
+                chain: secondaryChain,
+                evmOverride: secondaryEvmOverride,
+                gasPaymentMode,
+                idempotencyKey: `${job.reference}_secondary_netting`,
+                feeUSDC: job.feeUSDC
+              }, userSecondaryWallet.address);
+              console.log(`[Worker CryptoWithdrawalProcessor] ✅ Step 3 Secondary Wallet Netting Tx: ${res3.txHash} (${treasuryShortfall} USDC on ${secondaryChain})`);
+            } catch (e3) {
+              console.warn(`[Worker CryptoWithdrawalProcessor] ⚠️ Step 3 Secondary Wallet Netting warning:`, e3 instanceof Error ? e3.message : e3);
+            }
           }
+        } else {
+          console.log(`[Worker CryptoWithdrawalProcessor] ℹ️ Skipping secondary-chain netting for ${job.reference} (single-chain mode).`);
         }
       }
 
       await markWithdrawal(job.reference, WithdrawalStatus.BROADCAST, { txHash: primaryTxHash });
-      const confirmed = await selfCustody.waitForConfirmation(primaryTxHash, job.chain);
+      const confirmed = await selfCustody.waitForConfirmation(primaryTxHash, job.chain, undefined, evmOverride?.rpcUrl);
 
       if (!confirmed) {
         throw new Error(`Transaction ${primaryTxHash} was not confirmed before timeout`);
@@ -425,7 +500,11 @@ export async function processCryptoWithdrawals(): Promise<void> {
       let onChainConfirmed = false;
       if (primaryTxHash) {
         try {
-          const verification = await selfCustody.verifyDepositTransaction(primaryTxHash, job.chain);
+          const verification = await selfCustody.verifyDepositTransaction(
+            primaryTxHash,
+            job.chain,
+            evmOverride ? { rpcUrl: evmOverride.rpcUrl, tokenDecimals: evmOverride.tokenDecimals } : undefined
+          );
           onChainConfirmed = verification.confirmed;
           if (onChainConfirmed) {
             console.log(`[Worker CryptoWithdrawalProcessor] ⚠️ Tx ${primaryTxHash} confirmed on-chain despite timeout — marking CONFIRMED`);

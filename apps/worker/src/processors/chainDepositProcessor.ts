@@ -6,7 +6,7 @@ import {
   type SolanaDepositEvent
 } from '@kudi/chains';
 import { prisma } from '@kudi/database';
-import { EVMChainConfig, SolanaChainConfig } from '@kudi/types';
+import { ChainType, EVMChainConfig, RuntimeChainConfig, SolanaChainConfig } from '@kudi/types';
 import { REDACTED, redactAddress, redactRpcUrl } from '@kudi/config';
 
 interface DepositWalletRow {
@@ -46,6 +46,35 @@ export class ChainDepositProcessor {
 
   private watchedEvmAddresses: string[] = [];
   private watchedSolanaAddresses: string[] = [];
+  private cachedRegistry: RuntimeChainConfig[] | null = null;
+  private registryFetchedAt = 0;
+  private static readonly REGISTRY_CACHE_TTL_MS = 20_000;
+
+  private async getChainRegistry(): Promise<RuntimeChainConfig[] | null> {
+    const now = Date.now();
+    if (this.registryFetchedAt > 0 && now - this.registryFetchedAt < ChainDepositProcessor.REGISTRY_CACHE_TTL_MS) {
+      return this.cachedRegistry;
+    }
+
+    try {
+      const row = await prisma.appConfig.findUnique({ where: { key: 'chain_registry' } });
+      if (row?.value) {
+        const parsed = JSON.parse(row.value);
+        if (Array.isArray(parsed)) {
+          this.cachedRegistry = parsed as RuntimeChainConfig[];
+          this.registryFetchedAt = now;
+          return this.cachedRegistry;
+        }
+      }
+      this.cachedRegistry = null;
+      this.registryFetchedAt = now;
+      return null;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[ChainDepositProcessor] Could not load chain_registry from AppConfig (using fallback): ${msg}`);
+      return this.cachedRegistry;
+    }
+  }
 
   private async getActiveAddresses(): Promise<{ evm: string[]; solana: string[] }> {
     const evmSet = new Set<string>(this.watchedEvmAddresses);
@@ -57,10 +86,11 @@ export class ChainDepositProcessor {
       });
       for (const w of wallets) {
         if (!w.address) continue;
-        if (w.chain === 'solana' || !w.address.startsWith('0x')) {
-          solanaSet.add(w.address);
-        } else {
+        // Universal EVM address reuse across all EVM chains: any 0x address is watched on every enabled EVM chain
+        if (w.address.startsWith('0x')) {
           evmSet.add(w.address);
+        } else {
+          solanaSet.add(w.address);
         }
       }
     } catch (err: unknown) {
@@ -91,6 +121,39 @@ export class ChainDepositProcessor {
   }
 
   public async pollAllChains(): Promise<void> {
+    const registry = await this.getChainRegistry();
+    let solanaEnabled = true;
+
+    if (registry !== null) {
+      const solanaEntry = registry.find((c) => c.type === 'SOLANA' || c.id === 'solana');
+      solanaEnabled = Boolean(solanaEntry && solanaEntry.enabled && solanaEntry.depositsEnabled);
+
+      // Dynamically sync EVM listener with enabled deposit chains from registry
+      const desiredEvmChains = registry.filter((c) => c.type === 'EVM' && c.enabled && c.depositsEnabled);
+      const desiredIds = new Set(desiredEvmChains.map((c) => c.id));
+
+      for (const existing of this.evmListener.getEnabledChains()) {
+        if (!desiredIds.has(existing.id)) {
+          this.evmListener.removeChain(existing.id);
+        }
+      }
+
+      for (const cfg of desiredEvmChains) {
+        this.evmListener.registerChain({
+          id: cfg.id,
+          name: cfg.name,
+          chainId: cfg.evmChainId ?? 0,
+          type: ChainType.EVM,
+          rpcUrl: cfg.rpcUrl,
+          tokenContractAddress: cfg.tokenContractAddress,
+          tokenSymbol: cfg.tokenSymbol,
+          tokenDecimals: cfg.tokenDecimals,
+          confirmationThreshold: cfg.confirmationThreshold,
+          enabled: true
+        });
+      }
+    }
+
     const { evm: evmAddresses, solana: solanaAddresses } = await this.getActiveAddresses();
     const enabledEVMs = this.evmListener.getEnabledChains();
 
@@ -122,6 +185,10 @@ export class ChainDepositProcessor {
         const msg = err instanceof Error ? err.message : String(err);
         console.error(`⚠️ [Chain Processor] Error polling EVM chain ${chain.id}: ${msg}`);
       }
+    }
+
+    if (!solanaEnabled) {
+      return;
     }
 
     if (solanaAddresses.length === 0) {

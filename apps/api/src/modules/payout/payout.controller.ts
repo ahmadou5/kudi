@@ -5,6 +5,7 @@ import { KYCTier, WithdrawalStatus } from '@kudi/types';
 import { validateCryptoAddress } from '@kudi/chains-core';
 import { LedgerService } from '../../services/ledgerService';
 import { RateService } from '../../services/rateService';
+import { ChainRegistryService } from '../../services/chainRegistryService';
 import { errorResponse, successResponse } from '../../utils/response';
 import { verifyPin, generateReference } from '../../utils/hash';
 import { getAuthenticatedUser } from '../../utils/authGuards';
@@ -18,7 +19,8 @@ export class PayoutController {
   constructor(
     private paymentRegistry: PaymentProviderRegistry,
     private ledgerService: LedgerService,
-    private rateService: RateService
+    private rateService: RateService,
+    private chainRegistryService?: ChainRegistryService
   ) {}
 
   public resolveAccount = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -308,7 +310,7 @@ export class PayoutController {
       pin?: string;
       amountUSDC: number | string;
       toAddress: string;
-      chain: 'solana' | 'monad';
+      chain: string;
       feeUSDC?: number;
     };
     const feeUSDC = typeof requestedFeeUSDC === 'number' && Number.isFinite(requestedFeeUSDC) && requestedFeeUSDC > 0
@@ -327,10 +329,25 @@ export class PayoutController {
       return reply.status(401).send(errorResponse('INVALID_PIN', 'Incorrect transaction PIN entered', 401));
     }
 
-    // 2. Address format validation — before any funds move
-    if (!validateCryptoAddress(toAddress, chain)) {
+    // 1b. Chain registry gating — reject disabled/unknown chains before any funds move
+    const requestedChain = typeof chain === 'string' ? chain.trim().toLowerCase() : '';
+    const chainCfg = this.chainRegistryService
+      ? await this.chainRegistryService.getChainById(requestedChain)
+      : undefined;
+    if (this.chainRegistryService && (!chainCfg || !chainCfg.enabled || !chainCfg.withdrawalsEnabled)) {
       return reply.status(400).send(
-        errorResponse('INVALID_ADDRESS', `The address "${toAddress}" is not a valid ${chain} address.`, 400)
+        errorResponse('CHAIN_DISABLED', `"${chain}" withdrawals are currently disabled`, 400)
+      );
+    }
+    const canonicalChain = chainCfg?.id || requestedChain;
+
+    // 2. Address format validation — before any funds move
+    const validationChain = chainCfg
+      ? (chainCfg.type === 'SOLANA' ? 'solana' : 'evm')
+      : canonicalChain;
+    if (!validateCryptoAddress(toAddress, validationChain)) {
+      return reply.status(400).send(
+        errorResponse('INVALID_ADDRESS', `The address "${toAddress}" is not a valid ${canonicalChain} address.`, 400)
       );
     }
 
@@ -361,7 +378,7 @@ export class PayoutController {
         amountUSDC: numAmountUSDC,
         feeUSDC,
         toAddress,
-        chain
+        chain: canonicalChain
       });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err);
@@ -375,12 +392,12 @@ export class PayoutController {
     }
 
     // 7. Worker picks up the durable DB withdrawal record asynchronously.
-    console.log(`[PayoutController] 📤 Crypto withdrawal persisted: ${reference} | ${numAmountUSDC} USDC → ${toAddress.slice(0, 8)}... on ${chain}`);
+    console.log(`[PayoutController] 📤 Crypto withdrawal persisted: ${reference} | ${numAmountUSDC} USDC → ${toAddress.slice(0, 8)}... on ${canonicalChain}`);
 
     return successResponse({
       reference: withdrawal.reference,
       status: WithdrawalStatus.PENDING,
-      chain,
+      chain: canonicalChain,
       toAddress,
       amountUSDC: numAmountUSDC.toFixed(2),
       feeUSDC,

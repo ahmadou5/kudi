@@ -133,8 +133,43 @@ export function computeUnbackedExposure(
   return { totalUSDC, byStatus };
 }
 
+/**
+ * Exact BigInt token unit helpers (no floating-point precision loss for 6 or 18 decimals).
+ */
+function formatTokenUnits(raw: bigint, decimals: number): string {
+  const zero = BigInt(0);
+  const negative = raw < zero;
+  const abs = negative ? -raw : raw;
+  const safeDecimals = Math.max(0, Math.floor(decimals));
+  const base = BigInt('1' + '0'.repeat(safeDecimals));
+  const whole = abs / base;
+  const frac = abs % base;
+  if (safeDecimals === 0 || frac === zero) {
+    return `${negative ? '-' : ''}${whole.toString()}`;
+  }
+  const fracStr = frac.toString().padStart(safeDecimals, '0').replace(/0+$/, '');
+  return `${negative ? '-' : ''}${whole.toString()}.${fracStr}`;
+}
+
+function parseTokenUnits(amount: number | string, decimals: number): bigint {
+  const safeDecimals = Math.max(0, Math.floor(decimals));
+  const fixed = typeof amount === 'number' ? amount.toFixed(safeDecimals) : String(amount).trim();
+  const [wholePart, fracPart = ''] = fixed.split('.');
+  const paddedFrac = fracPart.slice(0, safeDecimals).padEnd(safeDecimals, '0');
+  const base = BigInt('1' + '0'.repeat(safeDecimals));
+  return BigInt(wholePart || '0') * base + BigInt(paddedFrac || '0');
+}
+
+/** Optional per-call EVM chain override for dynamic chain registry support. */
+export interface EvmChainOverride {
+  chainId?: number;
+  rpcUrl?: string;
+  tokenAddress?: string;
+  tokenDecimals?: number;
+}
+
 /** Reserve held back from each sweep for rent/dust/rounding (per chain, USDC). */
-export const SWEEP_RESERVE_USDC: Record<'solana' | 'monad' | 'stellar', number> = {
+export const SWEEP_RESERVE_USDC: Record<string, number> = {
   solana: 0.01,
   monad: 0.01,
   stellar: 0.01
@@ -147,9 +182,9 @@ export const SWEEP_RESERVE_USDC: Record<'solana' | 'monad' | 'stellar', number> 
 export function resolveSweepAmount(params: {
   detectedUSDC: number;
   availableUSDC: number;
-  chain: 'solana' | 'monad' | 'stellar';
+  chain: string;
 }): { sweepAmount: number; shortfallUSDC: number } {
-  const reserve = SWEEP_RESERVE_USDC[params.chain] ?? 0;
+  const reserve = SWEEP_RESERVE_USDC[params.chain] ?? 0.01;
   const spendable = Math.max(0, params.availableUSDC - reserve);
   const sweepAmount = Math.min(params.detectedUSDC, spendable);
   return { sweepAmount, shortfallUSDC: Math.max(0, params.detectedUSDC - sweepAmount) };
@@ -492,7 +527,13 @@ export class SelfCustodyProvider implements CustodyProvider {
    * so callers can distinguish "balance unknown → retry" from genuine zero.
    * '0.00' is returned ONLY for a valid empty/zero result.
    */
-  async getWalletBalance(address: string, chain: string, tokenAddress?: string, tokenDecimals?: number): Promise<string> {
+  async getWalletBalance(
+    address: string,
+    chain: string,
+    tokenAddress?: string,
+    tokenDecimals?: number,
+    rpcUrlOverride?: string
+  ): Promise<string> {
     const isSolana = chain.includes('solana') || address.startsWith('Sol');
 
     if (isSolana) {
@@ -547,7 +588,8 @@ export class SelfCustodyProvider implements CustodyProvider {
       }
     }
 
-    if (!this.defaultRpcUrl) {
+    const evmRpcUrl = rpcUrlOverride || this.defaultRpcUrl;
+    if (!evmRpcUrl) {
       return '0.00';
     }
 
@@ -556,7 +598,7 @@ export class SelfCustodyProvider implements CustodyProvider {
         // ERC20 balanceOf(address) eth_call query
         const cleanAddress = address.startsWith('0x') ? address.slice(2) : address;
         const callData = `0x70a08231000000000000000000000000${cleanAddress.padStart(40, '0')}`;
-        const res = await fetch(this.defaultRpcUrl, {
+        const res = await fetch(evmRpcUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -582,13 +624,13 @@ export class SelfCustodyProvider implements CustodyProvider {
           );
           const decimals = tokenDecimals
             ?? (tokenAddress && knownSix.has(tokenAddress.toLowerCase()) ? 6 : 18);
-          const balance = Number(raw) / Math.pow(10, decimals);
-          return balance.toFixed(decimals === 6 ? 2 : 4);
+          const formatted = formatTokenUnits(raw, decimals);
+          return Number(formatted).toFixed(decimals === 6 ? 2 : 4);
         }
         throw new Error('EVM RPC eth_call balance returned no result');
       } else {
         // JSON-RPC eth_getBalance query for EVM native currency
-        const res = await fetch(this.defaultRpcUrl, {
+        const res = await fetch(evmRpcUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -605,7 +647,7 @@ export class SelfCustodyProvider implements CustodyProvider {
         }
         if (data.result) {
           const wei = BigInt(data.result);
-          const eth = Number(wei) / 1e18;
+          const eth = Number(formatTokenUnits(wei, 18));
           return eth.toFixed(4);
         }
         return '0.00';
@@ -618,7 +660,11 @@ export class SelfCustodyProvider implements CustodyProvider {
     }
   }
 
-  async verifyDepositTransaction(txHash: string, chain: string): Promise<{
+  async verifyDepositTransaction(
+    txHash: string,
+    chain: string,
+    options?: { tokenDecimals?: number; rpcUrl?: string }
+  ): Promise<{
     confirmed: boolean;
     amount: string;
     sender: string;
@@ -626,11 +672,12 @@ export class SelfCustodyProvider implements CustodyProvider {
     blockNumber?: number;
   }> {
     const isEvm = txHash.startsWith('0x');
+    const primaryEvmRpcUrl = options?.rpcUrl || this.defaultRpcUrl;
 
-    if (isEvm && this.defaultRpcUrl) {
+    if (isEvm && primaryEvmRpcUrl) {
       // Try primary RPC, then fallback if configured (same pattern as Solana)
-      const evmRpcUrls = [this.defaultRpcUrl];
-      if (process.env.MONAD_RPC_URL_FALLBACK) {
+      const evmRpcUrls = [primaryEvmRpcUrl];
+      if (!options?.rpcUrl && process.env.MONAD_RPC_URL_FALLBACK) {
         evmRpcUrls.push(process.env.MONAD_RPC_URL_FALLBACK);
       }
 
@@ -676,8 +723,12 @@ export class SelfCustodyProvider implements CustodyProvider {
             const sender = `0x${transferLog.topics[1].slice(26)}`;
             const tokenAddress = transferLog.address;
             const rawAmount = BigInt(transferLog.data || '0x0');
-            const decimals = tokenAddress.toLowerCase().includes('usdc') ? 6 : 18;
-            const amount = (Number(rawAmount) / Math.pow(10, decimals)).toFixed(2);
+            const knownSix = new Set(
+              [this.solanaUsdcMintAddress, this.ausdTokenAddress].map((a) => a.toLowerCase())
+            );
+            const decimals = options?.tokenDecimals
+              ?? (tokenAddress && knownSix.has(tokenAddress.toLowerCase()) ? 6 : 18);
+            const amount = formatTokenUnits(rawAmount, decimals);
 
             console.log(`[SelfCustody] 🔍 EVM tx ${txHash.slice(0, 20)}... verified on ${rpcUrl}: confirmed=${confirmed}, slot=${blockNumber}`);
             return {
@@ -887,9 +938,10 @@ export class SelfCustodyProvider implements CustodyProvider {
     treasuryWalletId: string;
     toAddress: string;
     amountUSDC: number;
-    chain: 'solana' | 'stellar' | 'monad';
+    chain: string;
     usdcMintAddress?: string;
     usdcContractAddress?: string;
+    evmOverride?: EvmChainOverride;
     fromAddress?: string;
     depositWalletId?: string;
     idempotencyKey?: string; // Unique key to prevent duplicate submissions (e.g., deposit signature)
@@ -897,7 +949,7 @@ export class SelfCustodyProvider implements CustodyProvider {
     feePayerAddress?: string; // Treasury address covering fees in TREASURY_FEE_PAYER mode
     gasPaymentMode?: 'PRIVY_SPONSOR' | 'TREASURY_FEE_PAYER' | 'USER_PAYS';
   }): Promise<{ txHash: string }> {
-    const { treasuryWalletId, toAddress, amountUSDC, chain, usdcMintAddress, usdcContractAddress, fromAddress, depositWalletId, idempotencyKey, feeUSDC } = params;
+    const { treasuryWalletId, toAddress, amountUSDC, chain, usdcMintAddress, usdcContractAddress, evmOverride, fromAddress, depositWalletId, idempotencyKey, feeUSDC } = params;
 
     if (!this.appId || !this.appSecret || !treasuryWalletId) {
       const missing = {
@@ -1188,19 +1240,17 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
         params: { transaction: buildSerializedTx(latestBlockhash), encoding: 'base64' }
       };
     } else {
-      // Monad EVM: ERC-20 transfer(address,uint256) via eth_sendTransaction
-      // OR Privy-sponsored transfer via Alchemy Wallet + Privy signing
-      const contract = usdcContractAddress || this.ausdTokenAddress;
-      const USDC_DECIMALS = 6; // USDC always has 6 decimals on EVM
-      const amountWei = BigInt(Math.floor(amountUSDC * Math.pow(10, USDC_DECIMALS))).toString(16).padStart(64, '0');
-      const feeWei = BigInt(Math.floor(feeAmountUSDC * Math.pow(10, USDC_DECIMALS))).toString(16).padStart(64, '0');
+      // Dynamic EVM: ERC-20 transfer(address,uint256) via eth_sendTransaction
+      const evmChainId = evmOverride?.chainId ?? this.monadChainId;
+      const contract = evmOverride?.tokenAddress || usdcContractAddress || this.ausdTokenAddress;
+      const tokenDecimals = evmOverride?.tokenDecimals ?? 6;
+      const amountWei = parseTokenUnits(amountUSDC, tokenDecimals).toString(16).padStart(64, '0');
       const recipientPadded = toAddress.replace('0x', '').padStart(64, '0');
       // ERC-20 transfer(address,uint256) = selector 0xa9059cbb
-      // Send total amount (amount + fee) to recipient; treasury covers the fee
       const data = `0xa9059cbb${recipientPadded}${amountWei}`;
       requestBody = {
         method: 'eth_sendTransaction',
-        caip2: `eip155:${this.monadChainId}`,
+        caip2: `eip155:${evmChainId}`,
         ...(sponsorFlag ? { sponsor: true } : {}),
         params: {
           transaction: {
@@ -1867,7 +1917,12 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
    * confirmation TIMEOUT is returned (not thrown) so the caller can persist a
    * TIMEOUT drip record instead of losing it inside an exception.
    */
-  async dripNativeGas(params: { toAddress: string; chain: 'solana' | 'monad' | 'stellar'; force?: boolean }): Promise<{
+  async dripNativeGas(params: {
+    toAddress: string;
+    chain: string;
+    force?: boolean;
+    evmOverride?: EvmChainOverride;
+  }): Promise<{
     dripped: boolean;
     txHash?: string;
     amountNative?: number;
@@ -1876,13 +1931,18 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
     drip?: GasDripReceipt;
     confirmed?: boolean;
   }> {
-    const { toAddress, chain, force } = params;
+    const { toAddress, chain, force, evmOverride } = params;
     const isSolana = chain === 'solana';
+    const dripChain: 'solana' | 'monad' | 'stellar' = isSolana
+      ? 'solana'
+      : chain === 'stellar'
+        ? 'stellar'
+        : 'monad';
     const tuning = getDripTuning();
     const minBalance = isSolana ? tuning.solMinBalance : tuning.monMinBalance;
     const dripAmount = isSolana ? tuning.solDripAmount : tuning.monDripAmount;
 
-    const current = Number(await this.getWalletBalance(toAddress, chain));
+    const current = Number(await this.getWalletBalance(toAddress, chain, undefined, undefined, evmOverride?.rpcUrl));
     if (!force && Number.isFinite(current) && current >= minBalance) {
       return { dripped: false };
     }
@@ -1945,16 +2005,17 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       if (!confirmed) {
         console.warn(`[SelfCustody] ⏰ Treasury SOL drip ${String(txHash).slice(0, 20)}... broadcast but NOT confirmed before timeout (persist as TIMEOUT).`);
       }
-      const drip: GasDripReceipt = { txHash, amountNative: dripAmount, chain, toAddress };
-      return { dripped: true, txHash, amountNative: dripAmount, chain, toAddress, drip, confirmed };
+      const drip: GasDripReceipt = { txHash, amountNative: dripAmount, chain: dripChain, toAddress };
+      return { dripped: true, txHash, amountNative: dripAmount, chain: dripChain, toAddress, drip, confirmed };
     }
 
     // Monad/EVM native transfer: treasury signs its own tx (treasury pays itself).
     await this.getEvmTreasuryAddress();
+    const evmChainId = evmOverride?.chainId ?? this.monadChainId;
     const dripWei = BigInt(Math.floor(dripAmount * 1e18));
     const res = await this.privyRpc(this.evmTreasuryWalletId, {
       method: 'eth_sendTransaction',
-      caip2: `eip155:${this.monadChainId}`,
+      caip2: `eip155:${evmChainId}`,
       params: { transaction: { to: toAddress, value: `0x${dripWei.toString(16)}` } }
     });
     if (!res.ok) {
@@ -1963,13 +2024,13 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
     const data3 = await res.json() as any;
     const txHash = data3.data?.hash || data3.hash || data3.result;
     if (!txHash) throw new Error('[SelfCustody] Treasury MON drip returned no hash.');
-    console.log(`[SelfCustody] 💧 Dripped ${dripAmount} MON treasury → deposit wallet for gas: ${String(txHash).slice(0, 20)}...`);
-    const confirmed = await this.waitForConfirmation(txHash, 'monad');
+    console.log(`[SelfCustody] 💧 Dripped ${dripAmount} native gas on ${chain} treasury → deposit wallet: ${String(txHash).slice(0, 20)}...`);
+    const confirmed = await this.waitForConfirmation(txHash, chain, undefined, evmOverride?.rpcUrl);
     if (!confirmed) {
-      console.warn(`[SelfCustody] ⏰ Treasury MON drip ${String(txHash).slice(0, 20)}... broadcast but NOT confirmed before timeout (persist as TIMEOUT).`);
+      console.warn(`[SelfCustody] ⏰ Treasury native drip ${String(txHash).slice(0, 20)}... broadcast but NOT confirmed before timeout (persist as TIMEOUT).`);
     }
-    const drip: GasDripReceipt = { txHash, amountNative: dripAmount, chain, toAddress };
-    return { dripped: true, txHash, amountNative: dripAmount, chain, toAddress, drip, confirmed };
+    const drip: GasDripReceipt = { txHash, amountNative: dripAmount, chain: dripChain, toAddress };
+    return { dripped: true, txHash, amountNative: dripAmount, chain: dripChain, toAddress, drip, confirmed };
   }
 
   /**
@@ -2023,11 +2084,16 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
 
       // Step 3: Check native balance of the signer/wallet
       const currentBalance = Number(
-        await this.getWalletBalance(signerAddress, params.chain)
+        await this.getWalletBalance(signerAddress, params.chain, undefined, undefined, params.evmOverride?.rpcUrl)
       );
 
       const tuning = getDripTuning();
       const isSolana = params.chain === 'solana';
+      const dripChain: 'solana' | 'monad' | 'stellar' = isSolana
+        ? 'solana'
+        : params.chain === 'stellar'
+          ? 'stellar'
+          : 'monad';
       const minBalance = isSolana ? tuning.solMinBalance : tuning.monMinBalance;
       const dripAmount = isSolana ? tuning.solDripAmount : tuning.monDripAmount;
 
@@ -2062,7 +2128,7 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
         try {
           const eligibilityDecision = await dripHooks.checkDripEligibility({
             walletAddress: signerAddress,
-            chain: params.chain,
+            chain: dripChain,
             depositAmountUSDC: dripHooks.depositAmountUSDC,
             dripAmountNative: dripAmount
           });
@@ -2093,7 +2159,12 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       );
       let dripResult: Awaited<ReturnType<SelfCustodyProvider['dripNativeGas']>>;
       try {
-        dripResult = await this.dripNativeGas({ toAddress: signerAddress, chain: params.chain, force: isBalanceError });
+        dripResult = await this.dripNativeGas({
+          toAddress: signerAddress,
+          chain: params.chain,
+          force: isBalanceError,
+          evmOverride: params.evmOverride
+        });
       } catch (dripErr: any) {
         throw new Error(`${originalMsg} [gas drip also failed: ${dripErr?.message || dripErr}]`);
       }
@@ -2111,7 +2182,7 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
         try {
           await dripHooks.recordDrip({
             walletAddress: signerAddress,
-            chain: params.chain,
+            chain: dripChain,
             amountNative: dripReceipt.amountNative,
             txHash: dripReceipt.txHash,
             trigger: 'SPONSORSHIP_FALLBACK',
@@ -2130,7 +2201,7 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
         console.log(
           `[SelfCustody] ⏳ Waiting for drip to be confirmed on ${params.chain} before retry...`
         );
-        const dripConfirmed = await this.waitForConfirmation(dripReceipt.txHash, params.chain);
+        const dripConfirmed = await this.waitForConfirmation(dripReceipt.txHash, params.chain, undefined, params.evmOverride?.rpcUrl);
         if (!dripConfirmed) {
           throw new Error(`${originalMsg} [drip broadcast but not confirmed before timeout: ${dripReceipt.txHash}]`);
         }
@@ -2145,7 +2216,7 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       let visibleBalance = 0;
       const balanceDeadline = Date.now() + 60_000;
       while (Date.now() < balanceDeadline) {
-        visibleBalance = Number(await this.getWalletBalance(signerAddress, params.chain));
+        visibleBalance = Number(await this.getWalletBalance(signerAddress, params.chain, undefined, undefined, params.evmOverride?.rpcUrl));
         if (Number.isFinite(visibleBalance) && visibleBalance > 0) break;
         await new Promise((r) => setTimeout(r, 5_000));
       }
@@ -2206,8 +2277,9 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
    */
   async waitForConfirmation(
     txHash: string,
-    chain: 'solana' | 'monad' | 'stellar',
-    timeoutMs = chain === 'solana' ? 300_000 : 90_000
+    chain: string,
+    timeoutMs = chain === 'solana' ? 300_000 : 90_000,
+    rpcUrl?: string
   ): Promise<boolean> {
     const pollIntervalMs = 5_000;
     const deadline = Date.now() + timeoutMs;
@@ -2234,7 +2306,7 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
 
     while (Date.now() < deadline) {
       try {
-        const result = await this.verifyDepositTransaction(txHash, chain);
+        const result = await this.verifyDepositTransaction(txHash, chain, rpcUrl ? { rpcUrl } : undefined);
         if (result.confirmed) {
           console.log(`[SelfCustody] ✅ Confirmed on ${chain}: ${txHash.slice(0, 20)}...`);
           return true;

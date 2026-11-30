@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { CustodyManager, getDripTuning, resolveGasPaymentMode, SelfCustodyProvider } from '@kudi/chains';
 import { PaymentProviderRegistry } from '@kudi/payment-providers';
@@ -8,7 +9,21 @@ import { prisma } from '@kudi/database';
 import { getAuthenticatedUser } from '../../utils/authGuards';
 import { MaintenanceService } from '../../services/maintenanceService';
 import { LedgerService } from '../../services/ledgerService';
+import {
+  AddEvmChainInput,
+  ChainMode,
+  ChainRegistryError,
+  ChainRegistryService,
+  ToggleChainPatch
+} from '../../services/chainRegistryService';
 import { getIdentityProviderStatus, IDENTITY_PROVIDER_CONFIG_KEY } from '../../lib/identityVerification';
+import { sendBulkPushNotifications } from '../../lib/notifications';
+
+const ADMIN_BROADCASTS_CONFIG_KEY = 'admin_broadcasts';
+const VALID_BROADCAST_AUDIENCES = ['ALL', 'TIER_2', 'ACTIVE_DEPOSITORS'] as const;
+const VALID_BROADCAST_CHANNELS = ['PUSH', 'EMAIL', 'IN_APP'] as const;
+type BroadcastAudience = (typeof VALID_BROADCAST_AUDIENCES)[number];
+type BroadcastChannel = (typeof VALID_BROADCAST_CHANNELS)[number];
 
 export class AdminController {
   constructor(
@@ -16,7 +31,8 @@ export class AdminController {
     private paymentRegistry: PaymentProviderRegistry,
     private rateService: RateService,
     private maintenanceService?: MaintenanceService,
-    private ledgerService?: LedgerService
+    private ledgerService?: LedgerService,
+    private chainRegistryService?: ChainRegistryService
   ) {}
 
   private async recordAdminAudit(request: FastifyRequest, params: { action: string; targetType: string; targetId: string; details?: Record<string, unknown> }): Promise<string | null> {
@@ -1115,5 +1131,305 @@ export class AdminController {
       .header('Content-Type', 'text/csv')
       .header('Content-Disposition', 'attachment; filename="kudi_compliance_audit.csv"')
       .send(csvContent);
+  };
+
+  public getBroadcasts = async (_request: FastifyRequest, _reply: FastifyReply) => {
+    let broadcasts: Array<Record<string, unknown>> = [];
+    try {
+      const config = await prisma.appConfig.findUnique({
+        where: { key: ADMIN_BROADCASTS_CONFIG_KEY },
+      });
+      if (config?.value) {
+        const parsed = JSON.parse(config.value);
+        if (Array.isArray(parsed)) {
+          broadcasts = parsed;
+        }
+      }
+    } catch (err: any) {
+      console.warn('[AdminController] Failed to fetch broadcast history:', err?.message || err);
+    }
+
+    return successResponse(broadcasts, 'Broadcast history retrieved');
+  };
+
+  public sendBroadcast = async (request: FastifyRequest, reply: FastifyReply) => {
+    const rawBody = (request.body || {}) as {
+      title?: unknown;
+      body?: unknown;
+      audience?: unknown;
+      channel?: unknown;
+    };
+
+    const title = typeof rawBody.title === 'string' ? rawBody.title.trim() : '';
+    const messageBody = typeof rawBody.body === 'string' ? rawBody.body.trim() : '';
+    if (!title || !messageBody) {
+      return reply
+        .status(400)
+        .send(errorResponse('INVALID_BODY', 'Fields "title" and "body" are required non-empty strings', 400));
+    }
+
+    const rawAudience =
+      typeof rawBody.audience === 'string' && rawBody.audience.trim()
+        ? rawBody.audience.trim().toUpperCase()
+        : 'ALL';
+    if (!VALID_BROADCAST_AUDIENCES.includes(rawAudience as BroadcastAudience)) {
+      return reply
+        .status(400)
+        .send(
+          errorResponse(
+            'INVALID_BODY',
+            `Field "audience" must be one of: ${VALID_BROADCAST_AUDIENCES.join(', ')}`,
+            400
+          )
+        );
+    }
+    const audience = rawAudience as BroadcastAudience;
+
+    const rawChannel =
+      typeof rawBody.channel === 'string' && rawBody.channel.trim()
+        ? rawBody.channel.trim().toUpperCase()
+        : 'PUSH';
+    if (!VALID_BROADCAST_CHANNELS.includes(rawChannel as BroadcastChannel)) {
+      return reply
+        .status(400)
+        .send(
+          errorResponse(
+            'INVALID_BODY',
+            `Field "channel" must be one of: ${VALID_BROADCAST_CHANNELS.join(', ')}`,
+            400
+          )
+        );
+    }
+    const channel = rawChannel as BroadcastChannel;
+
+    const userWhere =
+      audience === 'TIER_2'
+        ? { status: { not: 'SUSPENDED' }, kycTier: 'TIER_2' as const }
+        : audience === 'ACTIVE_DEPOSITORS'
+          ? { status: { not: 'SUSPENDED' }, deposits: { some: {} } }
+          : { status: { not: 'SUSPENDED' } };
+
+    const targetUsers = await prisma.user.findMany({
+      where: userWhere,
+      select: { id: true, expoPushToken: true },
+    });
+
+    const broadcastId = `bc_${randomUUID()}`;
+    const sentAt = new Date().toISOString();
+
+    if (targetUsers.length > 0) {
+      await prisma.notification.createMany({
+        data: targetUsers.map((user) => ({
+          userId: user.id,
+          type: 'ADMIN_BROADCAST',
+          title,
+          body: messageBody,
+          read: false,
+          data: JSON.stringify({ audience, channel, broadcastId }),
+        })),
+      });
+    }
+
+    let pushSent = 0;
+    let pushFailed = 0;
+    if (channel === 'PUSH') {
+      const tokens = targetUsers
+        .map((u) => u.expoPushToken)
+        .filter((t): t is string => typeof t === 'string' && t.length > 0);
+      const pushResult = await sendBulkPushNotifications(tokens, title, messageBody, {
+        type: 'ADMIN_BROADCAST',
+        broadcastId,
+      });
+      pushSent = pushResult.sent;
+      pushFailed = pushResult.failed;
+    }
+
+    const targetedUsers = targetUsers.length;
+    const deliveredCount = channel === 'PUSH' ? pushSent : targetedUsers;
+
+    const record = {
+      id: broadcastId,
+      title,
+      body: messageBody,
+      audience,
+      channel,
+      sentAt,
+      targetedUsers,
+      pushSent,
+      pushFailed,
+      deliveredCount,
+    };
+
+    try {
+      const existing = await prisma.appConfig.findUnique({
+        where: { key: ADMIN_BROADCASTS_CONFIG_KEY },
+      });
+      let history: Array<Record<string, unknown>> = [];
+      if (existing?.value) {
+        try {
+          const parsed = JSON.parse(existing.value);
+          if (Array.isArray(parsed)) history = parsed;
+        } catch {
+          // reset malformed JSON
+        }
+      }
+      const nextHistory = [record, ...history].slice(0, 50);
+      const serialized = JSON.stringify(nextHistory);
+      await prisma.appConfig.upsert({
+        where: { key: ADMIN_BROADCASTS_CONFIG_KEY },
+        update: { value: serialized },
+        create: { key: ADMIN_BROADCASTS_CONFIG_KEY, value: serialized },
+      });
+    } catch (err: any) {
+      console.warn('[AdminController] Failed to persist broadcast history:', err?.message || err);
+    }
+
+    await this.recordAdminAudit(request, {
+      action: 'ADMIN_BROADCAST',
+      targetType: 'BROADCAST',
+      targetId: broadcastId,
+      details: {
+        title,
+        audience,
+        channel,
+        targetedUsers,
+        pushSent,
+        pushFailed,
+        deliveredCount,
+      },
+    });
+
+    return successResponse(record, 'Broadcast sent successfully');
+  };
+
+  private handleChainError(reply: FastifyReply, err: unknown, fallbackMessage: string) {
+    if (err instanceof ChainRegistryError) {
+      return reply.status(err.statusCode).send(errorResponse(err.code, err.message, err.statusCode));
+    }
+    const message = err instanceof Error ? err.message : fallbackMessage;
+    return reply.status(500).send(errorResponse('CHAIN_REGISTRY_ERROR', message, 500));
+  }
+
+  public getChains = async (_request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.chainRegistryService) {
+      return reply.status(503).send(errorResponse('SERVICE_UNAVAILABLE', 'Chain registry service not initialized', 503));
+    }
+    try {
+      const chains = await this.chainRegistryService.getAllChains();
+      const enabledChainIds = chains.filter((c) => c.enabled).map((c) => c.id);
+      const mode: ChainMode = enabledChainIds.length === 1 ? 'SINGLE' : 'MULTI';
+      return successResponse({ chains, mode, enabledChainIds }, 'Chains retrieved');
+    } catch (err) {
+      return this.handleChainError(reply, err, 'Failed to fetch chains');
+    }
+  };
+
+  public addChain = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.chainRegistryService) {
+      return reply.status(503).send(errorResponse('SERVICE_UNAVAILABLE', 'Chain registry service not initialized', 503));
+    }
+    const body = (request.body || {}) as AddEvmChainInput;
+    try {
+      const chain = await this.chainRegistryService.addEvmChain(body);
+      const chains = await this.chainRegistryService.getAllChains();
+      await this.recordAdminAudit(request, {
+        action: 'CHAIN_ADD',
+        targetType: 'CHAIN_REGISTRY',
+        targetId: chain.id,
+        details: {
+          id: chain.id,
+          name: chain.name,
+          evmChainId: chain.evmChainId,
+          tokenSymbol: chain.tokenSymbol,
+          tokenContractAddress: chain.tokenContractAddress,
+          tokenDecimals: chain.tokenDecimals,
+          enabled: chain.enabled,
+          depositsEnabled: chain.depositsEnabled,
+          withdrawalsEnabled: chain.withdrawalsEnabled
+        }
+      });
+      return reply.status(201).send(successResponse({ chain, chains }, `Chain "${chain.name}" added`));
+    } catch (err) {
+      return this.handleChainError(reply, err, 'Failed to add chain');
+    }
+  };
+
+  public toggleChain = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.chainRegistryService) {
+      return reply.status(503).send(errorResponse('SERVICE_UNAVAILABLE', 'Chain registry service not initialized', 503));
+    }
+    const { chainId } = request.params as { chainId: string };
+    const patch = (request.body || {}) as ToggleChainPatch;
+    try {
+      const chain = await this.chainRegistryService.toggleChain(chainId, patch);
+      const chains = await this.chainRegistryService.getAllChains();
+      await this.recordAdminAudit(request, {
+        action: 'CHAIN_TOGGLE',
+        targetType: 'CHAIN_REGISTRY',
+        targetId: chain.id,
+        details: {
+          patch,
+          enabled: chain.enabled,
+          depositsEnabled: chain.depositsEnabled,
+          withdrawalsEnabled: chain.withdrawalsEnabled
+        }
+      });
+      return successResponse({ chain, chains }, `Chain "${chain.id}" updated`);
+    } catch (err) {
+      return this.handleChainError(reply, err, 'Failed to update chain');
+    }
+  };
+
+  public setChainMode = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.chainRegistryService) {
+      return reply.status(503).send(errorResponse('SERVICE_UNAVAILABLE', 'Chain registry service not initialized', 503));
+    }
+    const body = (request.body || {}) as {
+      mode?: ChainMode;
+      chainId?: string;
+      enabledChainIds?: string[];
+    };
+    const mode = typeof body.mode === 'string' ? (body.mode.trim().toUpperCase() as ChainMode) : ('' as ChainMode);
+    try {
+      const chains = await this.chainRegistryService.setChainMode(mode, body.chainId, body.enabledChainIds);
+      const enabledChainIds = chains.filter((c) => c.enabled).map((c) => c.id);
+      await this.recordAdminAudit(request, {
+        action: 'CHAIN_MODE_UPDATE',
+        targetType: 'CHAIN_REGISTRY',
+        targetId: 'chain_registry',
+        details: {
+          mode,
+          chainId: body.chainId ?? null,
+          enabledChainIds
+        }
+      });
+      return successResponse({ mode, chains, enabledChainIds }, `Chain mode set to ${mode}`);
+    } catch (err) {
+      return this.handleChainError(reply, err, 'Failed to set chain mode');
+    }
+  };
+
+  public deleteChain = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.chainRegistryService) {
+      return reply.status(503).send(errorResponse('SERVICE_UNAVAILABLE', 'Chain registry service not initialized', 503));
+    }
+    const { chainId } = request.params as { chainId: string };
+    try {
+      const deleted = await this.chainRegistryService.deleteCustomChain(chainId);
+      const chains = await this.chainRegistryService.getAllChains();
+      await this.recordAdminAudit(request, {
+        action: 'CHAIN_DELETE',
+        targetType: 'CHAIN_REGISTRY',
+        targetId: deleted.id,
+        details: {
+          id: deleted.id,
+          name: deleted.name,
+          evmChainId: deleted.evmChainId ?? null
+        }
+      });
+      return successResponse({ deleted, chains }, `Custom chain "${deleted.id}" deleted`);
+    } catch (err) {
+      return this.handleChainError(reply, err, 'Failed to delete chain');
+    }
   };
 }

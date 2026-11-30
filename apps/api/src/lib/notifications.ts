@@ -119,3 +119,50 @@ export async function sendPushNotification(expoPushToken: string, type: Notifica
     return { success: false, error: errorMsg };
   }
 }
+
+export async function sendBulkPushNotifications(
+  tokens: string[],
+  title: string,
+  body: string,
+  data?: Record<string, unknown>
+): Promise<{ attempted: number; sent: number; failed: number }> {
+  const validTokens = Array.from(new Set(tokens.filter((token) => Expo.isExpoPushToken(token))));
+  const attempted = validTokens.length;
+
+  if (attempted === 0) {
+    return { attempted: 0, sent: 0, failed: 0 };
+  }
+
+  const messages: ExpoPushMessage[] = validTokens.map((token) => ({
+    to: token,
+    sound: 'default',
+    title,
+    body,
+    data,
+    priority: 'high',
+    channelId: 'default',
+  }));
+
+  const chunks = expo.chunkPushNotifications(messages);
+  let sent = 0;
+  let failed = 0;
+
+  for (const chunk of chunks) {
+    try {
+      const ticketChunk = await expo.sendPushNotificationsAsync(chunk);
+      for (const ticket of ticketChunk) {
+        if (ticket.status === 'ok') {
+          sent += 1;
+        } else {
+          failed += 1;
+        }
+      }
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      console.error(`[Expo Bulk Push Error] ${errorMsg}`);
+      failed += chunk.length;
+    }
+  }
+
+  return { attempted, sent, failed };
+}

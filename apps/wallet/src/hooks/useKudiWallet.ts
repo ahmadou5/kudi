@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TabType } from '../components/TabBar';
 import { useAuthStore } from '../store/auth.store';
+import { useChainsStore, findChain } from '../store/chains.store';
 import { sdk, API_BASE_URL } from '../lib/sdk';
 import { socket } from '../lib/socket';
 
@@ -62,11 +63,11 @@ export function useKudiWallet() {
 
       if (data && data.amountUSDC) {
         const isFiat = Number(data.amountNGN) > 0;
+        const matchedChain = !isFiat ? findChain(useChainsStore.getState().chains, data.chain) : undefined;
         const chainTitle = isFiat
           ? 'Bank Transfer'
-          : data.chain === 'monad'
-            ? 'Monad Testnet'
-            : 'Solana Network';
+          : matchedChain?.name || (data.chain === 'monad' ? 'Monad Testnet' : 'Solana Network');
+        const tokenLabel = matchedChain?.tokenSymbol || (data.chain === 'monad' ? 'AUSD' : 'USDC');
         setDepositNotification({
           amountUSDC: Number(data.amountUSDC),
           chain: isFiat ? 'ngn' : (data.chain || 'solana'),
@@ -75,7 +76,7 @@ export function useKudiWallet() {
 
         const bannerBody = isFiat
           ? `+₦${Math.round(Number(data.amountNGN)).toLocaleString('en-NG')} (+${Number(data.amountUSDC).toFixed(2)} USDC) received via bank transfer. Balance updated.`
-          : `+${Number(data.amountUSDC).toFixed(2)} ${data.chain === 'monad' ? 'AUSD' : 'USDC'} landed on ${chainTitle}. Balance updated.`;
+          : `+${Number(data.amountUSDC).toFixed(2)} ${tokenLabel} landed on ${chainTitle}. Balance updated.`;
 
         // Trigger top-of-screen local push banner when app is in foreground
         import('../lib/notifications').then(({ triggerLocalTestNotification }) => {
@@ -197,7 +198,7 @@ export function useKudiWallet() {
   const sendCrypto = async (params: {
     amountUSDC: number;
     toAddress: string;
-    chain: 'solana' | 'monad';
+    chain: string;
     pin: string;
     feeUSDC?: number;
   }): Promise<CryptoSendResult> => {
@@ -206,7 +207,7 @@ export function useKudiWallet() {
       pin: params.pin,
       amountUSDC: params.amountUSDC,
       toAddress: params.toAddress,
-      chain: params.chain,
+      chain: params.chain as any,
       feeUSDC: params.feeUSDC
     });
 

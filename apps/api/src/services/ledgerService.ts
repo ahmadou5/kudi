@@ -1606,7 +1606,7 @@ export class LedgerService {
     amountUSDC: number;
     feeUSDC?: number;
     toAddress: string;
-    chain: 'solana' | 'monad';
+    chain: string;
     dailyLimit?: { amountNGN: number; limitNGN: number; sourceType?: string; metadata?: Record<string, any> };
   }): Promise<CryptoWithdrawal> {
     const now = new Date().toISOString();
@@ -1617,6 +1617,7 @@ export class LedgerService {
     const withdrawal: CryptoWithdrawal = {
       id: `wd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       ...params,
+      chain: params.chain as CryptoWithdrawal['chain'],
       feeUSDC,
       status: WithdrawalStatus.PENDING,
       createdAt: now,
@@ -1647,7 +1648,7 @@ export class LedgerService {
       fromUserId: params.userId,
       toUserId: `onchain_${params.chain}_${params.toAddress.slice(0, 8)}`,
       amount: params.amountUSDC.toFixed(2),
-      currency: params.chain === 'solana' ? 'USDC' : 'AUSD',
+      currency: params.chain === 'monad' ? 'AUSD' : 'USDC',
       reference: params.reference,
       timestamp: now,
       metadata: {

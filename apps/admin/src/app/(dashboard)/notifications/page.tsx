@@ -2,11 +2,26 @@
 
 import React, { useState, useEffect } from 'react';
 import { loadNotifications, AdminNotification } from '@/lib/admin-data';
+import { SESSION_COOKIE } from '@/lib/session';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Bell, Send, CheckCircle2, Users, Smartphone, Mail } from 'lucide-react';
+import { Bell, Send, CheckCircle2, AlertCircle } from 'lucide-react';
+
+function getAuthToken(): string | null {
+  if (typeof document !== 'undefined') {
+    const match = document.cookie.match(new RegExp('(^| )' + SESSION_COOKIE + '=([^;]+)'));
+    return match ? decodeURIComponent(match[2]) : null;
+  }
+  return null;
+}
+
+function formatSentAt(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleString();
+}
 
 export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
@@ -16,6 +31,7 @@ export default function NotificationsPage() {
   const [channel, setChannel] = useState<'PUSH' | 'EMAIL' | 'IN_APP'>('PUSH');
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     loadNotifications().then(setNotifications);
@@ -23,35 +39,64 @@ export default function NotificationsPage() {
 
   const handleSendBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title || !body) return;
-    setSending(true);
+    const trimmedTitle = title.trim();
+    const trimmedBody = body.trim();
+    if (!trimmedTitle || !trimmedBody) return;
 
-    const newNotif: AdminNotification = {
-      id: `nt_${Date.now()}`,
-      title,
-      body,
-      audience,
-      channel,
-      sentAt: 'Just now',
-      deliveredCount: 1428,
-    };
+    setSending(true);
+    setError(null);
+    setNotice(null);
 
     try {
-      await fetch('/api/admin/broadcast', {
+      const token = getAuthToken();
+      const res = await fetch('/api/admin/broadcast', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newNotif),
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          title: trimmedTitle,
+          body: trimmedBody,
+          audience,
+          channel,
+        }),
       });
-    } catch {
-      // In-memory update
-    }
 
-    setNotifications([newNotif, ...notifications]);
-    setSending(false);
-    setTitle('');
-    setBody('');
-    setNotice(`Broadcast alert sent to ${audience} users across ${channel} channel!`);
-    setTimeout(() => setNotice(null), 4000);
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || payload?.success === false) {
+        const message =
+          payload?.error?.message ||
+          payload?.message ||
+          `Broadcast failed with HTTP ${res.status}`;
+        setError(message);
+        return;
+      }
+
+      const record = (payload?.data ?? payload) as AdminNotification;
+      setNotifications((prev) => [record, ...prev]);
+      setTitle('');
+      setBody('');
+
+      const targeted = record.targetedUsers ?? record.deliveredCount ?? 0;
+      const pushSent = record.pushSent ?? 0;
+      const delivered = record.deliveredCount ?? 0;
+
+      if (record.channel === 'PUSH') {
+        setNotice(
+          `Broadcast sent to ${targeted.toLocaleString()} targeted users (${pushSent.toLocaleString()} Expo push delivered).`
+        );
+      } else {
+        setNotice(
+          `Broadcast delivered to ${delivered.toLocaleString()} of ${targeted.toLocaleString()} targeted users via ${record.channel}.`
+        );
+      }
+      setTimeout(() => setNotice(null), 6000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Network error sending broadcast');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -75,6 +120,13 @@ export default function NotificationsPage() {
         </div>
       )}
 
+      {error && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400 font-semibold flex items-center gap-2 animate-fade-in">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* Broadcast Composer Form */}
       <Card title="Compose Global Broadcast" subtitle="Target all active wallet holders or specific KYC tiers">
         <form onSubmit={handleSendBroadcast} className="space-y-4">
@@ -94,12 +146,12 @@ export default function NotificationsPage() {
                 <label className="text-xs font-semibold text-foreground">Target Audience</label>
                 <select
                   value={audience}
-                  onChange={(e) => setAudience(e.target.value as any)}
+                  onChange={(e) => setAudience(e.target.value as 'ALL' | 'TIER_2' | 'ACTIVE_DEPOSITORS')}
                   className="w-full h-10 rounded-xl border border-border/80 bg-card/60 px-3 text-xs text-foreground focus:outline-none"
                 >
-                  <option value="ALL">All Customers (1,428)</option>
+                  <option value="ALL">All Active Customers</option>
                   <option value="TIER_2">Tier 2 KYC Verified Only</option>
-                  <option value="ACTIVE_DEPOSITORS">Active Depositors (Last 7d)</option>
+                  <option value="ACTIVE_DEPOSITORS">Active Depositors</option>
                 </select>
               </div>
 
@@ -107,7 +159,7 @@ export default function NotificationsPage() {
                 <label className="text-xs font-semibold text-foreground">Channel</label>
                 <select
                   value={channel}
-                  onChange={(e) => setChannel(e.target.value as any)}
+                  onChange={(e) => setChannel(e.target.value as 'PUSH' | 'EMAIL' | 'IN_APP')}
                   className="w-full h-10 rounded-xl border border-border/80 bg-card/60 px-3 text-xs text-foreground focus:outline-none"
                 >
                   <option value="PUSH">Expo Push Notification</option>
@@ -153,28 +205,47 @@ export default function NotificationsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border/30">
-              {notifications.map((n) => (
-                <tr key={n.id} className="hover:bg-muted/40 transition-colors">
-                  <td className="py-3.5 max-w-md">
-                    <div className="font-semibold text-foreground">{n.title}</div>
-                    <div className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">{n.body}</div>
-                  </td>
-                  <td className="py-3.5 text-center font-mono">
-                    <Badge variant="outline" className="text-[10px]">
-                      {n.audience}
-                    </Badge>
-                  </td>
-                  <td className="py-3.5 text-center font-mono text-[11px] text-muted-foreground">
-                    {n.channel}
-                  </td>
-                  <td className="py-3.5 text-center font-mono text-emerald-400 font-bold">
-                    {n.deliveredCount.toLocaleString()} devices
-                  </td>
-                  <td className="py-3.5 text-right font-mono text-muted-foreground text-[11px]">
-                    {n.sentAt}
+              {notifications.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-8 text-center text-xs text-muted-foreground">
+                    No broadcasts have been dispatched yet.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                notifications.map((n) => (
+                  <tr key={n.id} className="hover:bg-muted/40 transition-colors">
+                    <td className="py-3.5 max-w-md">
+                      <div className="font-semibold text-foreground">{n.title}</div>
+                      <div className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">{n.body}</div>
+                    </td>
+                    <td className="py-3.5 text-center font-mono">
+                      <Badge variant="outline" className="text-[10px]">
+                        {n.audience}
+                      </Badge>
+                    </td>
+                    <td className="py-3.5 text-center font-mono text-[11px] text-muted-foreground">
+                      {n.channel}
+                    </td>
+                    <td className="py-3.5 text-center font-mono text-emerald-400 font-bold">
+                      {n.channel === 'PUSH' ? (
+                        <div>
+                          <div>{(n.pushSent ?? n.deliveredCount).toLocaleString()} push</div>
+                          {typeof n.targetedUsers === 'number' && (
+                            <div className="text-[10px] font-normal text-muted-foreground">
+                              {n.targetedUsers.toLocaleString()} targeted
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        `${n.deliveredCount.toLocaleString()} users`
+                      )}
+                    </td>
+                    <td className="py-3.5 text-right font-mono text-muted-foreground text-[11px]">
+                      {formatSentAt(n.sentAt)}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
