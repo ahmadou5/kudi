@@ -1,6 +1,7 @@
 import { KYCStatus, KYCTier, CryptoWithdrawal, WithdrawalStatus } from '@kudi/types';
 import { prisma } from '@kudi/database';
 import { hashPin } from '../utils/hash';
+import { sendPushNotification } from '../lib/notifications';
 
 export interface UserRecord {
   id: string;
@@ -1373,12 +1374,43 @@ export class LedgerService {
     if (user) {
       user.expoPushToken = token;
       this.users.set(userId, user);
-      void this.syncUserToDb(user);
     }
+
+    // Always persist directly to Postgres even if in-memory cache isn't hydrated yet
+    prisma.user.update({
+      where: { id: userId },
+      data: { expoPushToken: token }
+    }).catch((err: any) => {
+      console.warn(`[LedgerService] ⚠️ Save push token for ${userId} failed:`, err?.message || err);
+    });
   }
 
   public getUserPushToken(userId: string): string | undefined {
     return this.users.get(userId)?.expoPushToken;
+  }
+
+  public async getUserPushTokenAsync(userId: string): Promise<string | undefined> {
+    const cached = this.users.get(userId)?.expoPushToken;
+    if (cached) return cached;
+
+    try {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { expoPushToken: true }
+      });
+      if (dbUser?.expoPushToken) {
+        const user = this.users.get(userId);
+        if (user) {
+          user.expoPushToken = dbUser.expoPushToken;
+          this.users.set(userId, user);
+        }
+        return dbUser.expoPushToken;
+      }
+    } catch (err: any) {
+      console.warn(`[LedgerService] Push token DB lookup warning for ${userId}:`, err?.message || err);
+    }
+
+    return undefined;
   }
 
   public getAllUsers(): UserRecord[] {
@@ -1390,12 +1422,20 @@ export class LedgerService {
     const newBal = current + amountUSDC;
     this.setBalance(userId, newBal);
 
+    const refId = reference || `dep_${Date.now()}`;
+    const amountNGN = typeof metadata?.amountNGN === 'number' && metadata.amountNGN > 0
+      ? metadata.amountNGN
+      : undefined;
+    const tokenSymbol = typeof metadata?.tokenSymbol === 'string' && metadata.tokenSymbol
+      ? metadata.tokenSymbol
+      : 'USDC';
+
     this.recordTransaction({
-      fromUserId: 'CHAIN_DEPOSIT',
+      fromUserId: amountNGN ? 'FIAT_DEPOSIT' : 'CHAIN_DEPOSIT',
       toUserId: userId,
       amount: amountUSDC,
-      currency: 'USDC',
-      reference: reference || `dep_${Date.now()}`,
+      currency: tokenSymbol,
+      reference: refId,
       timestamp: new Date().toISOString(),
       metadata: {
         type: 'DEPOSIT',
@@ -1403,13 +1443,35 @@ export class LedgerService {
       }
     });
 
+    const notificationBody = amountNGN
+      ? `You received ₦${Math.round(amountNGN).toLocaleString('en-NG')} (${amountUSDC.toFixed(2)} USDC) via bank transfer into your Kudi wallet.`
+      : `You received ${amountUSDC.toFixed(2)} ${tokenSymbol} into your Kudi wallet balance.`;
+
     this.addNotification(
       userId,
-      'Deposit Received 💰',
-      `You received ${amountUSDC.toFixed(2)} USDC into your Kudi wallet balance.`,
+      'Deposit Received',
+      notificationBody,
       'PAYMENT_RECEIVED',
-      { amountUSDC, reference, ...metadata }
+      { amountUSDC, amountNGN, tokenSymbol, reference: refId, ...metadata }
     );
+
+    // Dispatch Expo Push notification for every deposit (fiat or crypto)
+    void this.getUserPushTokenAsync(userId)
+      .then((pushToken) => {
+        if (!pushToken) return;
+        return sendPushNotification(pushToken, 'DEPOSIT_RECEIVED', {
+          amountUSDC,
+          amountNGN,
+          tokenSymbol,
+          chain: metadata?.chain,
+          provider: metadata?.provider,
+          reference: refId,
+          newBalance: newBal
+        });
+      })
+      .catch((err: any) => {
+        console.warn(`[LedgerService] Deposit push notification warning for ${userId}:`, err?.message || err);
+      });
 
     // Save directly to Neon DB (raw SQL to bypass enum type mismatch)
     void this.createLedgerEntry({
@@ -1417,7 +1479,7 @@ export class LedgerService {
       type: 'DEPOSIT_CREDIT',
       amountUSDC,
       resultingBalanceUSDC: newBal,
-      referenceId: reference || `dep_${Date.now()}`,
+      referenceId: refId,
       metadata: metadata ? JSON.stringify(metadata) : null
     });
 
@@ -1544,7 +1606,7 @@ export class LedgerService {
     amountUSDC: number;
     feeUSDC?: number;
     toAddress: string;
-    chain: 'solana' | 'monad';
+    chain: string;
     dailyLimit?: { amountNGN: number; limitNGN: number; sourceType?: string; metadata?: Record<string, any> };
   }): Promise<CryptoWithdrawal> {
     const now = new Date().toISOString();
@@ -1555,6 +1617,7 @@ export class LedgerService {
     const withdrawal: CryptoWithdrawal = {
       id: `wd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       ...params,
+      chain: params.chain as CryptoWithdrawal['chain'],
       feeUSDC,
       status: WithdrawalStatus.PENDING,
       createdAt: now,
@@ -1585,7 +1648,7 @@ export class LedgerService {
       fromUserId: params.userId,
       toUserId: `onchain_${params.chain}_${params.toAddress.slice(0, 8)}`,
       amount: params.amountUSDC.toFixed(2),
-      currency: params.chain === 'solana' ? 'USDC' : 'AUSD',
+      currency: params.chain === 'monad' ? 'AUSD' : 'USDC',
       reference: params.reference,
       timestamp: now,
       metadata: {

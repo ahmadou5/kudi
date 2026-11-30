@@ -117,16 +117,62 @@ export type AdminRateState = {
   lastPolledAt: string;
 };
 
+export type ChainMode = 'SINGLE' | 'MULTI';
+
 export type AdminChainItem = {
   id: string;
   name: string;
+  shortName?: string;
   type: 'EVM' | 'SOLANA';
+  evmChainId?: number | null;
   token: string;
+  tokenSymbol?: string;
+  tokenDecimals?: number;
   enabled: boolean;
+  depositsEnabled?: boolean;
+  withdrawalsEnabled?: boolean;
   rpcUrl: string;
+  rpcUrlFallback?: string | null;
   contractAddress: string;
+  tokenContractAddress?: string;
   treasuryAddress?: string;
   confirmationThreshold: number;
+  explorerTxUrlTemplate?: string;
+  explorerName?: string;
+  color?: string;
+  isDefault?: boolean;
+};
+
+export type AdminChainsResponse = {
+  chains: AdminChainItem[];
+  mode: ChainMode;
+  activeCount: number;
+};
+
+export type ToggleChainPatch = {
+  enabled?: boolean;
+  depositsEnabled?: boolean;
+  withdrawalsEnabled?: boolean;
+};
+
+export type AddEvmChainPayload = {
+  id: string;
+  name: string;
+  shortName: string;
+  evmChainId: number;
+  rpcUrl: string;
+  rpcUrlFallback?: string;
+  tokenContractAddress: string;
+  tokenSymbol: string;
+  tokenDecimals?: number;
+  treasuryAddress?: string;
+  confirmationThreshold?: number;
+  explorerTxUrlTemplate: string;
+  explorerName?: string;
+  color?: string;
+  enabled?: boolean;
+  depositsEnabled?: boolean;
+  withdrawalsEnabled?: boolean;
 };
 
 
@@ -150,6 +196,9 @@ export type AdminNotification = {
   audience: 'ALL' | 'TIER_2' | 'ACTIVE_DEPOSITORS';
   sentAt: string;
   deliveredCount: number;
+  targetedUsers?: number;
+  pushSent?: number;
+  pushFailed?: number;
 };
 
 export type AdminSettings = {
@@ -543,35 +592,65 @@ const fallbackChains: AdminChainItem[] = [
   {
     id: 'monad-testnet',
     name: 'Monad Metropolis Testnet',
+    shortName: 'Monad',
     type: 'EVM',
+    evmChainId: 10143,
     token: 'AUSD',
+    tokenSymbol: 'AUSD',
+    tokenDecimals: 6,
     enabled: true,
+    depositsEnabled: true,
+    withdrawalsEnabled: true,
     rpcUrl: 'https://testnet-rpc.monad.xyz',
     contractAddress: '0x000000000000000000000000000000000000AUSD',
     treasuryAddress: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
-    confirmationThreshold: 12
+    confirmationThreshold: 12,
+    explorerTxUrlTemplate: 'https://testnet.monadexplorer.com/tx/{txHash}',
+    explorerName: 'Monad Explorer',
+    color: '#836EF9',
+    isDefault: true
   },
   {
     id: 'solana-mainnet',
     name: 'Solana (Dedicated SPL)',
+    shortName: 'Solana',
     type: 'SOLANA',
+    evmChainId: null,
     token: 'USDC',
+    tokenSymbol: 'USDC',
+    tokenDecimals: 6,
     enabled: true,
+    depositsEnabled: true,
+    withdrawalsEnabled: true,
     rpcUrl: 'https://api.mainnet-beta.solana.com',
     contractAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
     treasuryAddress: 'KudiTreasurySolanaDevnet11111111111111111111',
-    confirmationThreshold: 32
+    confirmationThreshold: 32,
+    explorerTxUrlTemplate: 'https://solscan.io/tx/{txHash}',
+    explorerName: 'Solscan',
+    color: '#14F195',
+    isDefault: true
   },
   {
     id: 'polygon-pos',
     name: 'Polygon PoS',
+    shortName: 'Polygon',
     type: 'EVM',
+    evmChainId: 137,
     token: 'USDC',
+    tokenSymbol: 'USDC',
+    tokenDecimals: 6,
     enabled: false,
+    depositsEnabled: true,
+    withdrawalsEnabled: false,
     rpcUrl: 'https://polygon-rpc.com',
     contractAddress: '0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359',
     treasuryAddress: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
-    confirmationThreshold: 64
+    confirmationThreshold: 64,
+    explorerTxUrlTemplate: 'https://polygonscan.com/tx/{txHash}',
+    explorerName: 'PolygonScan',
+    color: '#8247E5',
+    isDefault: false
   }
 ];
 
@@ -847,8 +926,177 @@ export async function loadRateEngineState(): Promise<AdminRateState> {
   });
 }
 
+function normalizeChainItem(raw: Partial<AdminChainItem> & Record<string, unknown>): AdminChainItem {
+  const enabled = Boolean(raw.enabled);
+  const tokenSymbol =
+    typeof raw.tokenSymbol === 'string' && raw.tokenSymbol.length > 0
+      ? raw.tokenSymbol
+      : typeof raw.token === 'string' && raw.token.length > 0
+        ? raw.token
+        : 'USDC';
+  const contractAddress =
+    typeof raw.contractAddress === 'string' && raw.contractAddress.length > 0
+      ? raw.contractAddress
+      : typeof raw.tokenContractAddress === 'string'
+        ? raw.tokenContractAddress
+        : '';
+  const type: 'EVM' | 'SOLANA' =
+    raw.type === 'SOLANA' || (typeof raw.id === 'string' && raw.id.toLowerCase().includes('solana'))
+      ? 'SOLANA'
+      : 'EVM';
+
+  return {
+    id: String(raw.id || ''),
+    name: String(raw.name || raw.id || 'Unknown Chain'),
+    shortName: typeof raw.shortName === 'string' && raw.shortName.length > 0 ? raw.shortName : undefined,
+    type,
+    evmChainId: typeof raw.evmChainId === 'number' ? raw.evmChainId : raw.evmChainId == null ? null : Number(raw.evmChainId) || null,
+    token: tokenSymbol,
+    tokenSymbol,
+    tokenDecimals: typeof raw.tokenDecimals === 'number' ? raw.tokenDecimals : 6,
+    enabled,
+    depositsEnabled: typeof raw.depositsEnabled === 'boolean' ? raw.depositsEnabled : enabled,
+    withdrawalsEnabled: typeof raw.withdrawalsEnabled === 'boolean' ? raw.withdrawalsEnabled : enabled,
+    rpcUrl: String(raw.rpcUrl || ''),
+    rpcUrlFallback: typeof raw.rpcUrlFallback === 'string' ? raw.rpcUrlFallback : null,
+    contractAddress,
+    tokenContractAddress: contractAddress,
+    treasuryAddress: typeof raw.treasuryAddress === 'string' && raw.treasuryAddress.length > 0 ? raw.treasuryAddress : undefined,
+    confirmationThreshold: typeof raw.confirmationThreshold === 'number' ? raw.confirmationThreshold : Number(raw.confirmationThreshold) || 12,
+    explorerTxUrlTemplate: typeof raw.explorerTxUrlTemplate === 'string' ? raw.explorerTxUrlTemplate : undefined,
+    explorerName: typeof raw.explorerName === 'string' ? raw.explorerName : undefined,
+    color: typeof raw.color === 'string' ? raw.color : undefined,
+    isDefault: typeof raw.isDefault === 'boolean' ? raw.isDefault : undefined
+  };
+}
+
+function normalizeChainsPayload(
+  raw: unknown,
+  fallback: AdminChainItem[]
+): AdminChainsResponse {
+  let list: AdminChainItem[] = [];
+  let mode: ChainMode | undefined;
+  let activeCount: number | undefined;
+
+  if (Array.isArray(raw)) {
+    list = raw.map((item) => normalizeChainItem(item as Partial<AdminChainItem> & Record<string, unknown>));
+  } else if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (Array.isArray(obj.chains)) {
+      list = obj.chains.map((item) => normalizeChainItem(item as Partial<AdminChainItem> & Record<string, unknown>));
+    }
+    if (obj.mode === 'SINGLE' || obj.mode === 'MULTI') {
+      mode = obj.mode;
+    }
+    if (typeof obj.activeCount === 'number' && Number.isFinite(obj.activeCount)) {
+      activeCount = obj.activeCount;
+    }
+  }
+
+  if (list.length === 0 && fallback.length > 0) {
+    list = fallback.map((item) => normalizeChainItem(item as Partial<AdminChainItem> & Record<string, unknown>));
+  }
+
+  const computedActive = activeCount ?? list.filter((c) => c.enabled).length;
+  const computedMode: ChainMode = mode ?? (computedActive <= 1 ? 'SINGLE' : 'MULTI');
+
+  return {
+    chains: list,
+    mode: computedMode,
+    activeCount: computedActive
+  };
+}
+
+async function adminMutate<T>(path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
+  const token = getAuthToken();
+  const response = await fetch('/api/admin' + path, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+  });
+
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload?.success === false) {
+    const message =
+      (typeof payload?.message === 'string' && payload.message) ||
+      (typeof payload?.error === 'string' && payload.error) ||
+      `Request failed (${response.status})`;
+    throw new Error(message);
+  }
+
+  return (payload?.data ?? payload) as T;
+}
+
+export async function loadChainsState(): Promise<AdminChainsResponse> {
+  const fallback = DEMO_MODE ? fallbackChains : [];
+  const raw = await adminFetch<AdminChainsResponse | AdminChainItem[]>('/chains', fallback);
+  return normalizeChainsPayload(raw, fallback);
+}
+
 export async function loadChainConfigs(): Promise<AdminChainItem[]> {
-  return adminFetch<AdminChainItem[]>('/chains', DEMO_MODE ? fallbackChains : []);
+  const state = await loadChainsState();
+  return state.chains;
+}
+
+export async function toggleChainConfig(
+  chainId: string,
+  patch: ToggleChainPatch
+): Promise<{ chain?: AdminChainItem; chains: AdminChainItem[]; mode: ChainMode; activeCount: number }> {
+  const data = await adminMutate<{ chain?: Record<string, unknown>; chains?: unknown[]; mode?: ChainMode; activeCount?: number }>(
+    '/chains/' + encodeURIComponent(chainId) + '/toggle',
+    'POST',
+    patch
+  );
+  const normalized = normalizeChainsPayload(data, []);
+  return {
+    chain: data?.chain ? normalizeChainItem(data.chain) : normalized.chains.find((c) => c.id === chainId),
+    chains: normalized.chains,
+    mode: normalized.mode,
+    activeCount: normalized.activeCount
+  };
+}
+
+export async function setChainMode(payload: {
+  mode: ChainMode;
+  chainId?: string;
+  enabledChainIds?: string[];
+}): Promise<AdminChainsResponse> {
+  const data = await adminMutate<{ chains?: unknown[]; mode?: ChainMode; activeCount?: number }>(
+    '/chains/mode',
+    'POST',
+    payload
+  );
+  return normalizeChainsPayload(data, []);
+}
+
+export async function addEvmChain(
+  payload: AddEvmChainPayload
+): Promise<{ chain?: AdminChainItem; chains: AdminChainItem[]; mode: ChainMode; activeCount: number }> {
+  const data = await adminMutate<{ chain?: Record<string, unknown>; chains?: unknown[]; mode?: ChainMode; activeCount?: number }>(
+    '/chains',
+    'POST',
+    payload
+  );
+  const normalized = normalizeChainsPayload(data, []);
+  return {
+    chain: data?.chain ? normalizeChainItem(data.chain) : normalized.chains.find((c) => c.id === payload.id),
+    chains: normalized.chains,
+    mode: normalized.mode,
+    activeCount: normalized.activeCount
+  };
+}
+
+export async function deleteCustomChain(
+  chainId: string
+): Promise<AdminChainsResponse> {
+  const data = await adminMutate<{ chains?: unknown[]; mode?: ChainMode; activeCount?: number }>(
+    '/chains/' + encodeURIComponent(chainId),
+    'DELETE'
+  );
+  return normalizeChainsPayload(data, []);
 }
 
 
@@ -857,7 +1105,7 @@ export async function loadOperatorAlerts(): Promise<OperatorAlert[]> {
 }
 
 export async function loadNotifications(): Promise<AdminNotification[]> {
-  return adminFetch<AdminNotification[]>('/notifications', DEMO_MODE ? fallbackNotifications : []);
+  return adminFetch<AdminNotification[]>('/broadcasts', []);
 }
 
 export async function loadSystemSettings(): Promise<AdminSettings> {

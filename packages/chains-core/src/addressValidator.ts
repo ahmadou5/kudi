@@ -29,10 +29,10 @@ export function validateEVMAddress(address: string): boolean {
  * Returns true if the address is structurally valid for that chain.
  */
 export function validateCryptoAddress(address: string, chain: string): boolean {
-  if (chain === 'solana') return validateSolanaAddress(address);
-  if (chain === 'monad' || chain === 'ethereum' || chain.startsWith('evm')) {
-    return validateEVMAddress(address);
-  }
-  // Unknown chain — reject to be safe
-  return false;
+  if (!chain || typeof chain !== 'string') return false;
+  const normalizedChain = chain.trim().toLowerCase();
+  if (!normalizedChain) return false;
+  if (normalizedChain === 'solana') return validateSolanaAddress(address);
+  // All other configured chains (monad, monad-testnet, base, polygon, arbitrum, optimism, ethereum, evm, etc.) are EVM
+  return validateEVMAddress(address);
 }

@@ -4,13 +4,15 @@ import { PaymentProviderRegistry } from '@kudi/payment-providers';
 import { apiConfig } from '@kudi/config';
 import { prisma } from '../../lib/prisma';
 import { MaintenanceService } from '../../services/maintenanceService';
+import { ChainRegistryService } from '../../services/chainRegistryService';
 import { computeUnbackedExposure, UNBACKED_CASHOUT_STATUSES } from '@kudi/chains';
 
 export class HealthController {
   constructor(
     private custodyManager: CustodyManager,
     private paymentRegistry: PaymentProviderRegistry,
-    private maintenanceService?: MaintenanceService
+    private maintenanceService?: MaintenanceService,
+    private chainRegistryService?: ChainRegistryService
   ) {}
 
   public getHealth = async (_request: FastifyRequest, reply: FastifyReply) => {
@@ -57,10 +59,30 @@ export class HealthController {
       }
     }
 
+    const chains = this.chainRegistryService
+      ? await this.chainRegistryService.getPublicChains()
+      : [];
+
     return reply.send({
       success: true,
       message: 'App config fetched',
-      data: { maintenance }
+      data: { maintenance, chains }
+    });
+  };
+
+  public getPublicChains = async (_request: FastifyRequest, reply: FastifyReply) => {
+    const publicChains = this.chainRegistryService
+      ? await this.chainRegistryService.getPublicChains()
+      : [];
+    const enabledChains = publicChains.filter((c) => c.enabled);
+
+    return reply.send({
+      success: true,
+      message: 'Chains fetched',
+      data: {
+        chains: publicChains,
+        enabledChains
+      }
     });
   };
 

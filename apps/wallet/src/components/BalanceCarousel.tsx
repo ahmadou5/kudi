@@ -25,6 +25,12 @@ import { Typography } from '../constants/typography';
 import { useVirtualAccounts, useProvisionVirtualAccount, VirtualAccount } from '../hooks/useVirtualAccounts';
 import { useAuthStore } from '../store/auth.store';
 import { useDepositRequestStore } from '../store/deposit-request.store';
+import {
+  useChainsStore,
+  getDepositChains,
+  findChain,
+  resolveWalletAddressForChain,
+} from '../store/chains.store';
 import { ChainLogo } from './ui/ChainLogo';
 import { GorhomBottomSheet } from './ui/GorhomBottomSheet';
 import { BalanceCardSkeleton } from './ui/AnimatedSkeleton';
@@ -84,14 +90,14 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
   const scrollViewRef = useRef<ScrollView>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
 
-  // Addresses for Solana and Monad
-  const solanaAddress = wallets.find(w => w.chain === 'solana')?.address || 'Loading Solana address...';
-  const monadAddress = wallets.find(w => w.chain?.includes('monad'))?.address || 'Loading Monad address...';
+  // Dynamic chain registry for deposits
+  const chains = useChainsStore(s => s.chains);
+  const depositChains = useMemo(() => getDepositChains(chains), [chains]);
 
   // Bottom Sheet Modal State
   const [activeBottomSheet, setActiveBottomSheet] = useState<{
     type: 'crypto' | 'bank';
-    cryptoChain?: 'solana' | 'monad';
+    cryptoChain?: string;
     bankData?: {
       currency: string;
       title: string;
@@ -106,8 +112,25 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
     };
   } | null>(null);
 
-  const [selectedCryptoChain, setSelectedCryptoChain] = useState<'solana' | 'monad'>('solana');
+  const [selectedCryptoChain, setSelectedCryptoChain] = useState<string>(
+    () => depositChains[0]?.id || 'solana'
+  );
   const [networkDropdownOpen, setNetworkDropdownOpen] = useState(false);
+
+  // Keep selected crypto chain valid whenever admin toggles/updates chains
+  useEffect(() => {
+    if (depositChains.length === 0) return;
+    if (!depositChains.some(c => c.id === selectedCryptoChain)) {
+      setSelectedCryptoChain(depositChains[0].id);
+      setNetworkDropdownOpen(false);
+    }
+  }, [depositChains, selectedCryptoChain]);
+
+  useEffect(() => {
+    if (activeBottomSheet?.type === 'crypto' && depositChains.length <= 1 && networkDropdownOpen) {
+      setNetworkDropdownOpen(false);
+    }
+  }, [activeBottomSheet?.type, depositChains.length, networkDropdownOpen]);
 
   // Live FX rate for bank sheet
   const [liveRate, setLiveRate] = useState<{ rate: number; updatedAt: Date } | null>(null);
@@ -364,9 +387,16 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [depositRequest]);
 
-  const currentCryptoAddress = selectedCryptoChain === 'solana' ? solanaAddress : monadAddress;
-  const currentTokenSymbol = selectedCryptoChain === 'solana' ? 'USDC' : 'AUSD';
-  const currentChainName = selectedCryptoChain === 'solana' ? 'Solana Devnet' : 'Monad Testnet';
+  const activeCryptoChain = useMemo(
+    () => findChain(depositChains, selectedCryptoChain) || depositChains[0] || chains[0],
+    [depositChains, chains, selectedCryptoChain]
+  );
+  const resolvedCryptoAddress = resolveWalletAddressForChain(wallets, activeCryptoChain);
+  const currentCryptoAddress =
+    resolvedCryptoAddress || `Loading ${activeCryptoChain?.shortName || 'wallet'} address...`;
+  const currentTokenSymbol = activeCryptoChain?.tokenSymbol || 'USDC';
+  const currentChainName = activeCryptoChain?.name || activeCryptoChain?.shortName || 'Solana';
+  const isSingleCryptoChain = depositChains.length <= 1;
 
   if (isLoading) {
     return (
@@ -874,27 +904,53 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
         {activeBottomSheet && (
           <View style={{ flex: 1 }}>
             <View style={styles.sheetHeader}>
-              {/* Selector pill — crypto networks & bank virtual accounts */}
-              <TouchableOpacity
-                onPress={() => setNetworkDropdownOpen(prev => !prev)}
-                activeOpacity={0.75}
-                style={[
-                  styles.networkPill,
-                  { backgroundColor: palette.border, borderColor: palette.border }
-                ]}
-              >
-                {activeBottomSheet.type === 'crypto' ? (
-                  <ChainLogo chain={selectedCryptoChain} size={16} />
-                ) : (
+              {/* Selector pill — static badge in single-chain crypto mode, tappable dropdown otherwise */}
+              {activeBottomSheet.type === 'crypto' && isSingleCryptoChain ? (
+                <View
+                  style={[
+                    styles.networkPill,
+                    { backgroundColor: palette.border, borderColor: palette.border }
+                  ]}
+                >
+                  <ChainLogo
+                    chain={activeCryptoChain?.id || selectedCryptoChain}
+                    logoUrl={activeCryptoChain?.logoUrl}
+                    color={activeCryptoChain?.color}
+                    shortName={activeCryptoChain?.shortName}
+                    size={16}
+                  />
                   <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>
-                    {activeBottomSheet.bankData?.flag} {activeBottomSheet.bankData?.currency}
+                    {activeCryptoChain?.shortName || 'Solana'}
                   </Text>
-                )}
-                {networkDropdownOpen
-                  ? <ChevronUp size={14} color={palette.textSecondary} />
-                  : <ChevronDown size={14} color={palette.textSecondary} />
-                }
-              </TouchableOpacity>
+                </View>
+              ) : (
+                <TouchableOpacity
+                  onPress={() => setNetworkDropdownOpen(prev => !prev)}
+                  activeOpacity={0.75}
+                  style={[
+                    styles.networkPill,
+                    { backgroundColor: palette.border, borderColor: palette.border }
+                  ]}
+                >
+                  {activeBottomSheet.type === 'crypto' ? (
+                    <ChainLogo
+                      chain={activeCryptoChain?.id || selectedCryptoChain}
+                      logoUrl={activeCryptoChain?.logoUrl}
+                      color={activeCryptoChain?.color}
+                      shortName={activeCryptoChain?.shortName}
+                      size={16}
+                    />
+                  ) : (
+                    <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>
+                      {activeBottomSheet.bankData?.flag} {activeBottomSheet.bankData?.currency}
+                    </Text>
+                  )}
+                  {networkDropdownOpen
+                    ? <ChevronUp size={14} color={palette.textSecondary} />
+                    : <ChevronDown size={14} color={palette.textSecondary} />
+                  }
+                </TouchableOpacity>
+              )}
 
               {/* Deposit title — absolutely centered */}
               <Text
@@ -917,7 +973,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
               </Text>
 
               {/* Dropdown menu */}
-              {networkDropdownOpen && (
+              {networkDropdownOpen && (activeBottomSheet.type === 'bank' || !isSingleCryptoChain) && (
                 <View
                   style={[
                     styles.dropdownMenu,
@@ -928,36 +984,43 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                       top: 38,
                       left: 0,
                       zIndex: 100,
-                      minWidth: 140
+                      minWidth: 168
                     }
                   ]}
                 >
                   {activeBottomSheet.type === 'crypto' ? (
                     <>
-                      <TouchableOpacity
-                        onPress={() => {
-                          setSelectedCryptoChain('solana');
-                          setNetworkDropdownOpen(false);
-                          haptics.tap();
-                        }}
-                        style={[styles.dropdownItem, selectedCryptoChain === 'solana' && { backgroundColor: palette.bg }]}
-                      >
-                        <ChainLogo chain="solana" size={18} />
-                        <Text style={[Typography.bodyBold, { color: palette.text, flex: 1 }]}>Solana</Text>
-                        {selectedCryptoChain === 'solana' && <Check size={16} color={palette.success} />}
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        onPress={() => {
-                          setSelectedCryptoChain('monad');
-                          setNetworkDropdownOpen(false);
-                          haptics.tap();
-                        }}
-                        style={[styles.dropdownItem, selectedCryptoChain === 'monad' && { backgroundColor: palette.bg }]}
-                      >
-                        <ChainLogo chain="monad" size={18} />
-                        <Text style={[Typography.bodyBold, { color: palette.text, flex: 1 }]}>Monad</Text>
-                        {selectedCryptoChain === 'monad' && <Check size={16} color={palette.success} />}
-                      </TouchableOpacity>
+                      {depositChains.map(c => {
+                        const isSelected = selectedCryptoChain === c.id;
+                        return (
+                          <TouchableOpacity
+                            key={c.id}
+                            onPress={() => {
+                              setSelectedCryptoChain(c.id);
+                              setNetworkDropdownOpen(false);
+                              haptics.tap();
+                            }}
+                            style={[styles.dropdownItem, isSelected && { backgroundColor: palette.bg }]}
+                          >
+                            <ChainLogo
+                              chain={c.id}
+                              logoUrl={c.logoUrl}
+                              color={c.color}
+                              shortName={c.shortName}
+                              size={18}
+                            />
+                            <View style={{ flex: 1 }}>
+                              <Text style={[Typography.bodyBold, { color: palette.text }]} numberOfLines={1}>
+                                {c.shortName}
+                              </Text>
+                              <Text style={[Typography.caption, { color: palette.textSecondary, fontSize: 10 }]}>
+                                {c.tokenSymbol}
+                              </Text>
+                            </View>
+                            {isSelected && <Check size={16} color={palette.success} />}
+                          </TouchableOpacity>
+                        );
+                      })}
                     </>
                   ) : (
                     <>
@@ -1032,7 +1095,13 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                         justifyContent: 'center'
                       }}
                     >
-                      <ChainLogo chain={selectedCryptoChain} size={30} />
+                      <ChainLogo
+                        chain={activeCryptoChain?.id || selectedCryptoChain}
+                        logoUrl={activeCryptoChain?.logoUrl}
+                        color={activeCryptoChain?.color}
+                        shortName={activeCryptoChain?.shortName}
+                        size={30}
+                      />
                     </View>
                   </View>
                 </View>
@@ -1040,7 +1109,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                 {/* Wallet Address Box */}
                 <View style={[styles.inputCardBox, { backgroundColor: palette.card, borderColor: palette.border, alignItems: 'center' }]}>
                   <Text style={[Typography.title2, { color: palette.textSecondary, marginBottom: 4, textAlign: 'center' }]}>
-                    {`${selectedCryptoChain.charAt(0).toUpperCase() + selectedCryptoChain.slice(1)}`} Deposit Address
+                    {`${activeCryptoChain?.shortName || 'Wallet'} Deposit Address`}
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 10 }}>
                     <Text style={[Typography.currencyDisplay, { color: palette.text, flex: 1, fontSize: 13, textAlign: 'center' }]} numberOfLines={2} selectable>

@@ -1,5 +1,6 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import crypto from 'crypto';
+import type { Server as SocketIOServer } from 'socket.io';
 import { prisma } from '@kudi/database';
 import { LedgerService } from '../../services/ledgerService';
 import { RateService } from '../../services/rateService';
@@ -8,7 +9,8 @@ import { successResponse, errorResponse } from '../../utils/response';
 export class WebhooksController {
   constructor(
     private ledgerService: LedgerService,
-    private rateService?: RateService
+    private rateService?: RateService,
+    private io?: SocketIOServer
   ) {}
 
   private timingSafeEquals(a: string, b: string): boolean {
@@ -201,7 +203,7 @@ export class WebhooksController {
         const rate = this.rateService?.getCurrentRate() || 1500;
         const amountUSDC = amountNGN / rate;
 
-        this.ledgerService.creditUserBalance(
+        const newBalanceUSDC = this.ledgerService.creditUserBalance(
           targetUserId,
           amountUSDC,
           `SQUAD_WH_${reference}`,
@@ -214,6 +216,15 @@ export class WebhooksController {
             senderRemarks: data.remarks || data.sender_name
           }
         );
+        if (this.io) {
+          this.io.to(targetUserId).emit('deposit:received', {
+            amountUSDC,
+            amountNGN,
+            newBalanceUSDC,
+            provider: 'SQUAD',
+            reference: `SQUAD_WH_${reference}`
+          });
+        }
         console.log(`✅ [Squad Webhook] Credited user ${targetUserId} with ${amountUSDC.toFixed(2)} USDC (₦${amountNGN}) via Squad VA ${accountNumber}`);
       } else if (accountNumber && reference) {
         // Fallback transaction recording into double-entry ledger
@@ -338,7 +349,7 @@ export class WebhooksController {
         const rate = this.rateService?.getCurrentRate() || 1500;
         const amountUSDC = amountToCredit / rate;
 
-        this.ledgerService.creditUserBalance(
+        const newBalanceUSDC = this.ledgerService.creditUserBalance(
           targetUserId,
           amountUSDC,
           `BACHS_WH_${reference}`,
@@ -358,6 +369,15 @@ export class WebhooksController {
             }
           }
         );
+        if (this.io) {
+          this.io.to(targetUserId).emit('deposit:received', {
+            amountUSDC,
+            amountNGN: parseFloat(amountNGN),
+            newBalanceUSDC,
+            provider: 'BACHS',
+            reference: `BACHS_WH_${reference}`
+          });
+        }
         console.log(`✅ [Bachs Webhook] Credited user ${targetUserId} with ${amountUSDC.toFixed(2)} USDC (₦${amountNGN}) via Bachs VA ${vaAccountNumber || senderAccountNumber}`);
       } else if (vaAccountNumber && reference) {
         this.ledgerService.recordTransaction({

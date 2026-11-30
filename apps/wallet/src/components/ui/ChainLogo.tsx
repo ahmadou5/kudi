@@ -1,17 +1,45 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Text, Image, StyleSheet } from 'react-native';
-
-type ChainId = 'solana' | 'monad' | 'ethereum' | 'polygon' | 'arbitrum';
+import { useChainsStore, findChain } from '../../store/chains.store';
 
 interface ChainLogoProps {
-  chain: ChainId | string;
+  chain: string;
   size?: number;
+  logoUrl?: string;
+  color?: string;
+  shortName?: string;
 }
 
-export const ChainLogo: React.FC<ChainLogoProps> = ({ chain, size = 20 }) => {
-  const normalized = chain.toLowerCase();
+function getMonogram(label: string): string {
+  const cleaned = label.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  if (cleaned.length >= 2) return cleaned.slice(0, 2);
+  if (cleaned.length === 1) return cleaned;
+  return 'EV';
+}
 
-  if (normalized.includes('solana') || normalized.includes('sol')) {
+export const ChainLogo: React.FC<ChainLogoProps> = ({
+  chain,
+  size = 20,
+  logoUrl,
+  color,
+  shortName,
+}) => {
+  const chains = useChainsStore((s) => s.chains);
+  const matched = findChain(chains, chain);
+
+  const effectiveLogoUrl = logoUrl || matched?.logoUrl;
+  const effectiveColor = color || matched?.color || '#3B82F6';
+  const effectiveShortName = shortName || matched?.shortName || chain;
+
+  const [imageError, setImageError] = useState(false);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [effectiveLogoUrl]);
+
+  const normalized = (chain || '').toLowerCase();
+
+  if (normalized.includes('solana') || normalized === 'sol') {
     return (
       <Image
         source={require('../../../assets/logos/solana.png')}
@@ -31,37 +59,52 @@ export const ChainLogo: React.FC<ChainLogoProps> = ({ chain, size = 20 }) => {
     );
   }
 
+  if (effectiveLogoUrl && !imageError) {
+    return (
+      <Image
+        source={{ uri: effectiveLogoUrl }}
+        onError={() => setImageError(true)}
+        style={{ width: size, height: size, borderRadius: size / 2 }}
+        resizeMode="contain"
+      />
+    );
+  }
+
+  const initials = getMonogram(effectiveShortName);
+
   return (
     <View
       style={[
-        styles.fallbackBadge,
-        { width: size, height: size, borderRadius: size / 2 }
+        styles.monogramBadge,
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: effectiveColor,
+        },
       ]}
     >
-      <Text style={[styles.fallbackLetter, { fontSize: Math.max(9, size * 0.5) }]}>⚡</Text>
+      <Text
+        style={[
+          styles.monogramText,
+          { fontSize: Math.max(8, Math.round(size * 0.42)) },
+        ]}
+        numberOfLines={1}
+      >
+        {initials}
+      </Text>
     </View>
   );
 };
 
 const styles = StyleSheet.create({
-  monadBadge: {
-    backgroundColor: '#836EF9',
+  monogramBadge: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#9945FF'
   },
-  monadLetter: {
+  monogramText: {
     color: '#FFFFFF',
-    fontWeight: '900'
+    fontWeight: '800',
+    letterSpacing: 0.2,
   },
-  fallbackBadge: {
-    backgroundColor: '#3B82F6',
-    alignItems: 'center',
-    justifyContent: 'center'
-  },
-  fallbackLetter: {
-    color: '#FFFFFF',
-    fontWeight: '700'
-  }
 });

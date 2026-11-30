@@ -11,7 +11,7 @@ export interface BankRecipient {
 interface CryptoRecipient {
   id: string;
   address: string;
-  chain: 'solana' | 'monad';
+  chain: string;
 }
 
 interface RecipientsState {

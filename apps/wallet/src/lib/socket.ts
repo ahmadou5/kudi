@@ -1,5 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { API_BASE_URL } from './sdk';
+import { useChainsStore, PublicChainConfig } from '../store/chains.store';
 
 export const socket: Socket = io(API_BASE_URL, {
   autoConnect: false,
@@ -14,6 +15,12 @@ socket.on('connect', () => {
   if (userId) {
     console.log(`⚡ [Socket] Connected to server, joining room: ${userId}`);
     socket.emit('join:room', userId);
+  }
+});
+
+socket.on('system:chains', (chains: PublicChainConfig[]) => {
+  if (Array.isArray(chains) && chains.length > 0) {
+    useChainsStore.getState().setChains(chains);
   }
 });
 

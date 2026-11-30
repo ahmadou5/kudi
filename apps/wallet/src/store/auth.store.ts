@@ -101,7 +101,8 @@ const deleteSecureItem = async (key: string): Promise<void> => {
   }
 };
 
-const pinStorageKey = (userId: string) => `kudi_user_pin:${userId}`;
+const pinStorageKey = (userId: string) =>
+  `kudi_user_pin_${userId.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
 
 export const useAuthStore = create<AuthState>()((set, get) => ({
   user: null,

@@ -29,6 +29,7 @@ import Animated, {
 import { useAppPalette, hexToRgba } from '../src/lib/theme';
 import { Typography } from '../src/constants/typography';
 import { ChainLogo } from '../src/components/ui/ChainLogo';
+import { useChainsStore, findChain } from '../src/store/chains.store';
 import { BankLogo } from '../src/components/wallet/BankPickerModal';
 import { NIGERIAN_BANKS } from '../src/constants/banks';
 import { CardBackgroundPattern } from '../src/components/ui/CardBackgroundPattern';
@@ -64,6 +65,7 @@ export default function TransactionDetailsScreen() {
     const insets = useSafeAreaInsets();
     const isDark = palette.scheme === 'dark';
     const params = useLocalSearchParams<TransactionDetailsParams>();
+    const chains = useChainsStore((s) => s.chains);
 
     const [copied, setCopied] = useState(false);
     const copyResetTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -149,12 +151,15 @@ export default function TransactionDetailsScreen() {
     const txHash = params.txHash || (params.ref && (params.ref.startsWith('0x') || params.ref.length > 25) ? params.ref : '');
     const ref = txHash || params.ref || params.id || 'REF_UNKNOWN';
 
-    // Logos resolution
-    const isMonad = chain.toLowerCase().includes('monad') || tokenSymbol === 'AUSD' || title.toLowerCase().includes('ausd');
-    const isSolana = chain.toLowerCase().includes('solana') || tokenSymbol === 'USDC' || subtitle.toLowerCase().includes('solana');
+    // Dynamic chain lookup across all configured chains (including disabled) so historical receipts always resolve
+    const chainCfg = findChain(chains, chain);
+    const isMonad = chainCfg?.id === 'monad' || chain.toLowerCase().includes('monad') || tokenSymbol === 'AUSD' || title.toLowerCase().includes('ausd');
+    const isSolana = chainCfg?.id === 'solana' || (!chainCfg && (chain.toLowerCase().includes('solana') || tokenSymbol === 'USDC' || subtitle.toLowerCase().includes('solana')));
+    const resolvedChainId = chainCfg?.id || (isMonad ? 'monad' : isSolana ? 'solana' : '');
+    const hasChainBadge = Boolean(chainCfg || isMonad || isSolana);
 
     let tokenLogo = require('../assets/logos/usdc.png');
-    if (isMonad) {
+    if (tokenSymbol === 'AUSD' || isMonad) {
         tokenLogo = require('../assets/logos/ausd.png');
     } else if (!isPayout) {
         if (title.toLowerCase().includes('gtbank') || subtitle.toLowerCase().includes('gtbank')) {
@@ -169,12 +174,30 @@ export default function TransactionDetailsScreen() {
     // Explorer link construction
     let explorerUrl: string | null = null;
     if (txHash) {
-        if (isMonad) {
+        if (chainCfg?.explorerTxUrlTemplate) {
+            explorerUrl = chainCfg.explorerTxUrlTemplate.replace('{txHash}', txHash);
+        } else if (isMonad) {
             explorerUrl = `https://testnet.monadexplorer.com/tx/${txHash}`;
         } else if (isSolana) {
             explorerUrl = `https://explorer.solana.com/tx/${txHash}?cluster=devnet`;
         }
     }
+
+    const explorerLabel = chainCfg
+        ? `View on ${chainCfg.explorerName || `${chainCfg.shortName} Explorer`}`
+        : isMonad
+            ? 'View on Monad Explorer'
+            : 'View on Solana Explorer';
+
+    const networkDisplayName = chainCfg
+        ? chainCfg.name
+        : isMonad
+            ? 'Monad Testnet'
+            : isSolana
+                ? 'Solana Devnet'
+                : direction === 'payout'
+                    ? (bankName || `Bank Transfer (${tokenSymbol})`)
+                    : 'Bank Transfer';
 
     const handleCopyRef = async () => {
         await Clipboard.setStringAsync(ref);
@@ -246,9 +269,15 @@ export default function TransactionDetailsScreen() {
                                         <Image source={tokenLogo} style={styles.tokenLogoImg} resizeMode="contain" />
                                     </View>
 
-                                    {(isMonad || isSolana) && (
+                                    {hasChainBadge && (
                                         <View style={[styles.chainBadgeCircle, { backgroundColor: palette.card, borderColor: palette.card }]}>
-                                            <ChainLogo chain={isMonad ? 'monad' : 'solana'} size={20} />
+                                            <ChainLogo
+                                                chain={resolvedChainId}
+                                                logoUrl={chainCfg?.logoUrl}
+                                                color={chainCfg?.color}
+                                                shortName={chainCfg?.shortName}
+                                                size={20}
+                                            />
                                         </View>
                                     )}
                                 </>
@@ -333,9 +362,17 @@ export default function TransactionDetailsScreen() {
                         <View style={styles.infoRow}>
                             <Text style={[Typography.currencySub, { color: palette.textSecondary, fontSize: 14 }]}>Network</Text>
                             <View style={styles.rowRightGroup}>
-                                {(isMonad || isSolana) && <ChainLogo chain={isMonad ? 'monad' : 'solana'} size={16} />}
+                                {hasChainBadge && (
+                                    <ChainLogo
+                                        chain={resolvedChainId}
+                                        logoUrl={chainCfg?.logoUrl}
+                                        color={chainCfg?.color}
+                                        shortName={chainCfg?.shortName}
+                                        size={16}
+                                    />
+                                )}
                                 <Text style={[Typography.bodyBold, { color: palette.text }]} numberOfLines={1}>
-                                    {isMonad ? 'Monad Testnet' : isSolana ? 'Solana Devnet' : direction === 'payout' ? (bankName || `Bank Transfer (${tokenSymbol})`) : 'Bank Transfer'}
+                                    {networkDisplayName}
                                 </Text>
                             </View>
                         </View>
@@ -411,11 +448,11 @@ export default function TransactionDetailsScreen() {
                                 }}
                                 style={[styles.explorerBtn, { backgroundColor: palette.text }, explorerBtnStyle]}
                                 accessibilityRole="button"
-                                accessibilityLabel={`View on ${isMonad ? 'Monad Explorer' : 'Solana Explorer'}`}
+                                accessibilityLabel={explorerLabel}
                             >
                                 <ExternalLink size={18} color={palette.bg} />
                                 <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                                    View on {isMonad ? 'Monad Explorer' : 'Solana Explorer'}
+                                    {explorerLabel}
                                 </Text>
                             </AnimatedPressable>
                         </View>

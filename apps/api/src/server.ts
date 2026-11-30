@@ -33,6 +33,7 @@ import { PayoutReconcilerService } from './services/payoutReconcilerService';
 import { DepositService } from './services/depositService';
 import { SweepService } from './services/sweepService';
 import { MaintenanceService } from './services/maintenanceService';
+import { ChainRegistryService } from './services/chainRegistryService';
 
 import { HealthController } from './modules/health/health.controller';
 import { healthRoutes } from './modules/health/health.routes';
@@ -87,6 +88,11 @@ io.on('connection', (socket: Socket) => {
     if (m.enabled) {
       socket.emit('system:maintenance', m);
     }
+  }).catch(() => {});
+
+  // Send initial public chain registry to connecting clients
+  chainRegistryService.getPublicChains().then((chains) => {
+    socket.emit('system:chains', chains);
   }).catch(() => {});
 
   socket.on('join:room', (userId: string) => {
@@ -173,16 +179,17 @@ const payoutReconciler = new PayoutReconcilerService(ledgerService, paymentRegis
 const depositService = new DepositService(ledgerService, io);
 const sweepService = new SweepService(ledgerService);
 const maintenanceService = new MaintenanceService(io);
+const chainRegistryService = new ChainRegistryService(io);
 
 // Domain Controllers
-const healthController = new HealthController(custodyManager, paymentRegistry, maintenanceService);
+const healthController = new HealthController(custodyManager, paymentRegistry, maintenanceService, chainRegistryService);
 const authController = new AuthController(custodyManager, ledgerService, rateService);
 const balanceController = new BalanceController(ledgerService, rateService);
 const kycController = new KYCController(ledgerService);
-const payoutController = new PayoutController(paymentRegistry, ledgerService, rateService);
-const adminController = new AdminController(custodyManager, paymentRegistry, rateService, maintenanceService, ledgerService);
+const payoutController = new PayoutController(paymentRegistry, ledgerService, rateService, chainRegistryService);
+const adminController = new AdminController(custodyManager, paymentRegistry, rateService, maintenanceService, ledgerService, chainRegistryService);
 const billsController = new BillsController(ledgerService, rateService);
-const webhooksController = new WebhooksController(ledgerService, rateService);
+const webhooksController = new WebhooksController(ledgerService, rateService, io);
 const depositsController = new DepositsController(depositService, sweepService);
 const referralController = new ReferralController();
 

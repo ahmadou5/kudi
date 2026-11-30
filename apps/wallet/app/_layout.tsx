@@ -6,11 +6,13 @@ import { ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { useAppPalette, buildNavigationTheme, isLight } from '../src/lib/theme';
 import { useAuthStore, AuthState } from '../src/store/auth.store';
 import { usePreferencesStore, PreferencesState } from '../src/store/preferences.store';
+import { useChainsStore } from '../src/store/chains.store';
 import { connectSocket, disconnectSocket } from '../src/lib/socket';
 import { hapticsDiagnostics } from '../src/lib/haptics';
 
@@ -19,6 +21,12 @@ import { PrivyProvider } from '@privy-io/expo';
 import { AppModalProvider } from '../src/components/ui/AppModal';
 import { MaintenanceOverlay } from '../src/components/MaintenanceOverlay';
 import { FullOverlayLoader } from '../src/components/ui/FullOverlayLoader';
+
+// Silence Reanimated 4 strict-mode warnings triggered internally by @gorhom/bottom-sheet v5
+configureReanimatedLogger({
+  level: ReanimatedLogLevel.warn,
+  strict: false,
+});
 
 // Prevent splash screen from auto-hiding until fonts are loaded (Percel pattern)
 SplashScreen.preventAutoHideAsync().catch(() => {});
@@ -58,7 +66,17 @@ export default function RootLayout() {
   useEffect(() => {
     void hydrateAuth();
     void hydratePreferences();
+    void useChainsStore.getState().hydrate();
   }, [hydrateAuth, hydratePreferences]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        void useChainsStore.getState().hydrate();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     if (__DEV__) void hapticsDiagnostics();

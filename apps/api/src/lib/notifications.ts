@@ -26,12 +26,27 @@ function formatNGN(amount: number) {
 
 function buildNotificationPayload(type: NotificationEventType, payload: Record<string, unknown>): NotificationPayload {
   switch (type) {
-    case 'DEPOSIT_RECEIVED':
+    case 'DEPOSIT_RECEIVED': {
+      const amountUSDC = Number(payload.amountUSDC ?? 0);
+      const formattedUSDC = Number.isFinite(amountUSDC) ? amountUSDC.toFixed(2) : '0.00';
+      const amountNGN = Number(payload.amountNGN ?? 0);
+      const tokenSymbol = typeof payload.tokenSymbol === 'string' && payload.tokenSymbol ? payload.tokenSymbol : 'USDC';
+      const chain = typeof payload.chain === 'string' && payload.chain ? payload.chain : '';
+
+      if (Number.isFinite(amountNGN) && amountNGN > 0) {
+        return {
+          title: 'Deposit Received',
+          body: `You received ${formatNGN(amountNGN)} (${formattedUSDC} USDC) via bank transfer into your Kudi wallet.`,
+          data: { type: 'DEPOSIT_RECEIVED', depositKind: 'fiat', ...payload },
+        };
+      }
+
       return {
-        title: 'Deposit Received! 💰',
-        body: `You received ${payload.amountUSDC ?? 0} USDC into your Kudi wallet balance.`,
-        data: payload,
+        title: 'Deposit Received',
+        body: `You received ${formattedUSDC} ${tokenSymbol}${chain ? ` on ${chain}` : ''} into your Kudi wallet.`,
+        data: { type: 'DEPOSIT_RECEIVED', depositKind: 'crypto', ...payload },
       };
+    }
     case 'SPEND_COMPLETED':
       return {
         title: 'Instant Payout Completed 🚀',
@@ -103,4 +118,51 @@ export async function sendPushNotification(expoPushToken: string, type: Notifica
     console.error(`[Expo Push Error] ${errorMsg}`);
     return { success: false, error: errorMsg };
   }
+}
+
+export async function sendBulkPushNotifications(
+  tokens: string[],
+  title: string,
+  body: string,
+  data?: Record<string, unknown>
+): Promise<{ attempted: number; sent: number; failed: number }> {
+  const validTokens = Array.from(new Set(tokens.filter((token) => Expo.isExpoPushToken(token))));
+  const attempted = validTokens.length;
+
+  if (attempted === 0) {
+    return { attempted: 0, sent: 0, failed: 0 };
+  }
+
+  const messages: ExpoPushMessage[] = validTokens.map((token) => ({
+    to: token,
+    sound: 'default',
+    title,
+    body,
+    data,
+    priority: 'high',
+    channelId: 'default',
+  }));
+
+  const chunks = expo.chunkPushNotifications(messages);
+  let sent = 0;
+  let failed = 0;
+
+  for (const chunk of chunks) {
+    try {
+      const ticketChunk = await expo.sendPushNotificationsAsync(chunk);
+      for (const ticket of ticketChunk) {
+        if (ticket.status === 'ok') {
+          sent += 1;
+        } else {
+          failed += 1;
+        }
+      }
+    } catch (err) {
+      const errorMsg = err instanceof Error ? err.message : String(err);
+      console.error(`[Expo Bulk Push Error] ${errorMsg}`);
+      failed += chunk.length;
+    }
+  }
+
+  return { attempted, sent, failed };
 }

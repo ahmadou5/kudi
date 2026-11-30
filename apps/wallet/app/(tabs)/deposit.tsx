@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   StyleSheet,
   Text,
@@ -6,7 +6,6 @@ import {
   ScrollView,
   TouchableOpacity,
   Image,
-  Animated
 } from 'react-native';
 import { ChevronRight, QrCode, Copy, Zap, ArrowDownCircle, ShieldCheck, AlertTriangle, Clock, ArrowLeft, RotateCw } from 'lucide-react-native';
 import { router } from 'expo-router';
@@ -18,6 +17,13 @@ import { ChainLogo } from '../../src/components/ui/ChainLogo';
 import * as Clipboard from 'expo-clipboard';
 import { useVirtualAccounts } from '../../src/hooks/useVirtualAccounts';
 import { useAuthStore } from '../../src/store/auth.store';
+import {
+  useChainsStore,
+  getDepositChains,
+  findChain,
+  resolveWalletAddressForChain,
+  PublicChainConfig,
+} from '../../src/store/chains.store';
 import { API_BASE_URL } from '../../src/lib/sdk';
 import { EnterSection } from '../../src/lib/animations';
 
@@ -25,78 +31,39 @@ import { EnterSection } from '../../src/lib/animations';
 
 type DepositViewMode = 'select' | 'onchain' | 'offchain';
 
-type TokenId = 'USDC' | 'AUSD' | 'NGNC';
-type ChainId = 'solana' | 'monad';
-
 interface TokenDefinition {
-  id: TokenId;
+  id: string;
   name: string;
   description: string;
   color: string;
-  logo: any;
-  chains: ChainId[];
+  logo?: any;
+  chains: PublicChainConfig[];
   /** Recommended chain — shown first and pre-selected */
-  defaultChain: ChainId;
+  defaultChain: string;
 }
 
-interface ChainDefinition {
-  id: ChainId;
-  name: string;
-  shortName: string;
-  color: string;
-  minDeposit: string;
-  speed: string;
-}
+// ─── Known Token Metadata ─────────────────────────────────────────────────────
 
-// ─── Token & Chain Config ─────────────────────────────────────────────────────
-
-const TOKENS: TokenDefinition[] = [
-  {
-    id: 'USDC',
+const TOKEN_META: Record<string, { name: string; color: string; logo?: any }> = {
+  USDC: {
     name: 'USD Coin',
-    description: 'Available on both Solana and Monad networks',
     color: '#2775CA',
     logo: require('../../assets/logos/usdc.png'),
-    chains: ['solana', 'monad'],
-    defaultChain: 'solana'
   },
-  {
-    id: 'AUSD',
+  AUSD: {
     name: 'Agora USD',
-    description: 'Exclusively on Monad Testnet',
     color: '#8B5CF6',
     logo: require('../../assets/logos/ausd.png'),
-    chains: ['monad'],
-    defaultChain: 'monad'
   },
-  {
-    id: 'NGNC',
+  NGNC: {
     name: 'Naira Coin',
-    description: 'Nigerian Naira stablecoin on Solana',
     color: '#10B981',
     logo: require('../../assets/logos/ngnc.png'),
-    chains: ['solana'],
-    defaultChain: 'solana'
-  }
-];
-
-const CHAINS: Record<ChainId, ChainDefinition> = {
-  solana: {
-    id: 'solana',
-    name: 'Solana Devnet',
-    shortName: 'Solana',
-    color: '#9945FF',
-    minDeposit: '0.10',
-    speed: '~1 sec'
   },
-  monad: {
-    id: 'monad',
-    name: 'Monad Testnet',
-    shortName: 'Monad',
-    color: '#836EF9',
-    minDeposit: '0.10',
-    speed: '~400 ms'
-  }
+  USDT: {
+    name: 'Tether USD',
+    color: '#26A17B',
+  },
 };
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -106,24 +73,80 @@ export default function DepositTab() {
   const insets = useSafeAreaInsets();
   const isDark = palette.text === '#FFFFFF';
   const wallets = useAuthStore(s => s.wallets);
+  const chains = useChainsStore(s => s.chains);
   const { data: apiVirtualAccounts } = useVirtualAccounts();
   const modal = useAppModal();
+
+  const depositChains = useMemo(() => {
+    const active = getDepositChains(chains);
+    return active.length > 0 ? active : chains;
+  }, [chains]);
+
+  // Build token list dynamically from enabled deposit chains
+  const tokens: TokenDefinition[] = useMemo(() => {
+    const grouped = new Map<string, PublicChainConfig[]>();
+    for (const c of depositChains) {
+      const sym = (c.tokenSymbol || 'USDC').toUpperCase();
+      const existing = grouped.get(sym) || [];
+      existing.push(c);
+      grouped.set(sym, existing);
+    }
+
+    const list: TokenDefinition[] = [];
+    grouped.forEach((chainList, sym) => {
+      const meta = TOKEN_META[sym] || {
+        name: sym,
+        color: chainList[0]?.color || '#2775CA',
+      };
+      const names = chainList.map(c => c.shortName);
+      const description =
+        names.length === 1
+          ? `Available on ${chainList[0].name}`
+          : `Available on ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+      const defaultChainObj = chainList.find(c => c.isDefault) || chainList[0];
+      list.push({
+        id: sym,
+        name: meta.name,
+        description,
+        color: meta.color,
+        logo: meta.logo,
+        chains: chainList,
+        defaultChain: defaultChainObj.id,
+      });
+    });
+
+    return list;
+  }, [depositChains]);
 
   const [viewMode, setViewMode] = useState<DepositViewMode>('select');
 
   // On-chain state — token first, then chain
-  const [selectedToken, setSelectedToken] = useState<TokenId | null>(null);
-  const [selectedChain, setSelectedChain] = useState<ChainId>('solana');
+  const [selectedToken, setSelectedToken] = useState<string | null>(null);
+  const [selectedChain, setSelectedChain] = useState<string>(() => depositChains[0]?.id || 'solana');
 
   // Off-chain state
   const [selectedOffchainAcc, setSelectedOffchainAcc] = useState<'ngn' | 'usd'>('ngn');
 
-  // ── Wallet addresses ──
-  const solanaAddress = wallets.find(w => w.chain === 'solana')?.address || '';
-  const monadAddress = wallets.find(w => w.chain?.includes('monad'))?.address || '';
-
-  const getAddress = (chain: ChainId) =>
-    chain === 'solana' ? solanaAddress : monadAddress;
+  // Keep selected token/chain valid if chains update in real time
+  useEffect(() => {
+    if (selectedToken) {
+      const matchedToken = tokens.find(t => t.id === selectedToken);
+      if (!matchedToken) {
+        if (tokens.length === 1) {
+          setSelectedToken(tokens[0].id);
+          setSelectedChain(tokens[0].defaultChain);
+        } else {
+          setSelectedToken(null);
+        }
+        return;
+      }
+      if (!matchedToken.chains.some(c => c.id === selectedChain)) {
+        setSelectedChain(matchedToken.defaultChain);
+      }
+    } else if (depositChains.length > 0 && !depositChains.some(c => c.id === selectedChain)) {
+      setSelectedChain(depositChains[0].id);
+    }
+  }, [tokens, depositChains, selectedToken, selectedChain]);
 
   // ── Virtual accounts ──
   const virtualAccounts = (apiVirtualAccounts || []).map((va: any, idx: number) => ({
@@ -147,7 +170,7 @@ export default function DepositTab() {
       if (data.newDeposits > 0) {
         modal.alert('Deposit Found! 🎉', `Found and credited ${data.newDeposits} new deposit(s). Your balance has been updated!`, 'success');
       } else {
-        modal.alert('Scan Complete 📡', `Scanned ${data.scannedUsers || 1} wallet(s). Monad testnet blocks synced. If your transaction was recently sent, it will reflect within a few seconds.`, 'info');
+        modal.alert('Scan Complete 📡', `Scanned ${data.scannedUsers || 1} wallet(s). Blocks synced. If your transaction was recently sent, it will reflect within a few seconds.`, 'info');
       }
     } catch {
       modal.alert('Scan Completed', 'On-chain deposit scan executed.', 'info');
@@ -161,13 +184,22 @@ export default function DepositTab() {
     modal.alert('Copied!', `${label} copied to clipboard`, 'success');
   };
 
+  const handleOpenOnchain = () => {
+    setViewMode('onchain');
+    // Auto-select sole token & chain in single-chain mode
+    if (tokens.length === 1) {
+      setSelectedToken(tokens[0].id);
+      setSelectedChain(tokens[0].defaultChain);
+    }
+  };
+
   const handleSelectToken = (token: TokenDefinition) => {
     setSelectedToken(token.id);
     setSelectedChain(token.defaultChain);
   };
 
   const handleBack = () => {
-    if (viewMode === 'onchain' && selectedToken !== null) {
+    if (viewMode === 'onchain' && selectedToken !== null && tokens.length > 1) {
       setSelectedToken(null);
       return;
     }
@@ -180,9 +212,12 @@ export default function DepositTab() {
   };
 
   // ── Derived ──
-  const tokenDef = TOKENS.find(t => t.id === selectedToken);
-  const chainDef = CHAINS[selectedChain];
-  const depositAddress = getAddress(selectedChain);
+  const tokenDef = tokens.find(t => t.id === selectedToken) || (tokens.length === 1 ? tokens[0] : undefined);
+  const chainDef =
+    (tokenDef ? findChain(tokenDef.chains, selectedChain) || tokenDef.chains[0] : undefined) ||
+    findChain(depositChains, selectedChain) ||
+    depositChains[0];
+  const depositAddress = resolveWalletAddressForChain(wallets, chainDef);
   const currentVA = virtualAccounts.find(a => a.id === selectedOffchainAcc) || virtualAccounts[0];
 
   const headerTitle =
@@ -201,6 +236,28 @@ export default function DepositTab() {
     </View>
   );
 
+  const renderTokenIcon = (token: TokenDefinition, size: number) => {
+    if (token.logo) {
+      return <Image source={token.logo} style={{ width: size, height: size, borderRadius: size / 2 }} />;
+    }
+    return (
+      <View
+        style={{
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          backgroundColor: token.color,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Text style={{ color: '#FFF', fontWeight: '800', fontSize: Math.max(9, Math.round(size * 0.4)) }}>
+          {token.id.slice(0, 2)}
+        </Text>
+      </View>
+    );
+  };
+
   // ─── Token Selector ───────────────────────────────────────────────────────
 
   const renderTokenSelector = () => (
@@ -211,7 +268,7 @@ export default function DepositTab() {
         </Text>
       </EnterSection>
 
-      {TOKENS.map((token, idx) => (
+      {tokens.map((token, idx) => (
         <EnterSection key={token.id} index={idx + 1}>
           <TouchableOpacity
             onPress={() => handleSelectToken(token)}
@@ -222,7 +279,7 @@ export default function DepositTab() {
 
             <View style={styles.tokenCardRow}>
               <View style={[styles.tokenLogoWrap, { backgroundColor: token.color + '18', borderColor: token.color + '40' }]}>
-                <Image source={token.logo} style={styles.tokenLogo} />
+                {renderTokenIcon(token, 34)}
               </View>
 
               <View style={{ flex: 1 }}>
@@ -236,17 +293,20 @@ export default function DepositTab() {
 
                 {/* Chain availability pills */}
                 <View style={styles.chainPillsRow}>
-                  {token.chains.map(cid => (
-                    <View
-                      key={cid}
-                      style={[styles.chainPill, { backgroundColor: CHAINS[cid].color + '22', borderColor: CHAINS[cid].color + '55' }]}
-                    >
-                      <ChainLogo chain={cid} size={11} />
-                      <Text style={[Typography.caption, { color: CHAINS[cid].color, fontWeight: '700', fontSize: 10 }]}>
-                        {CHAINS[cid].shortName}
-                      </Text>
-                    </View>
-                  ))}
+                  {token.chains.map(c => {
+                    const pillColor = c.color || '#3B82F6';
+                    return (
+                      <View
+                        key={c.id}
+                        style={[styles.chainPill, { backgroundColor: pillColor + '22', borderColor: pillColor + '55' }]}
+                      >
+                        <ChainLogo chain={c.id} logoUrl={c.logoUrl} color={c.color} shortName={c.shortName} size={11} />
+                        <Text style={[Typography.caption, { color: pillColor, fontWeight: '700', fontSize: 10 }]}>
+                          {c.shortName}
+                        </Text>
+                      </View>
+                    );
+                  })}
                 </View>
               </View>
 
@@ -261,24 +321,27 @@ export default function DepositTab() {
   // ─── Chain Selector (shown after token) ──────────────────────────────────
 
   const renderChainSelector = () => {
-    if (!tokenDef) return null;
-    const availableChains = tokenDef.chains.map(c => CHAINS[c]);
+    if (!tokenDef || !chainDef) return null;
+    const availableChains = tokenDef.chains;
+    const chainColor = chainDef.color || '#3B82F6';
 
     return (
       <View style={styles.stack}>
         {/* Token summary pill */}
         <EnterSection index={0}>
           <View style={[styles.selectedTokenBanner, { backgroundColor: tokenDef.color + '18', borderColor: tokenDef.color + '40' }]}>
-            <Image source={tokenDef.logo} style={styles.bannerLogo} />
+            {renderTokenIcon(tokenDef, 22)}
             <Text style={[Typography.bodyBold, { color: tokenDef.color }]}>{tokenDef.id}</Text>
             <Text style={[Typography.footnote, { color: palette.textSecondary, marginLeft: 4 }]}>{tokenDef.name}</Text>
-            <TouchableOpacity
-              onPress={() => setSelectedToken(null)}
-              style={[styles.changePill, { backgroundColor: hexToRgba(palette.text, 0.15) }]}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Text style={[Typography.caption, { color: palette.textSecondary }]}>Change</Text>
-            </TouchableOpacity>
+            {tokens.length > 1 && (
+              <TouchableOpacity
+                onPress={() => setSelectedToken(null)}
+                style={[styles.changePill, { backgroundColor: hexToRgba(palette.text, 0.15) }]}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <Text style={[Typography.caption, { color: palette.textSecondary }]}>Change</Text>
+              </TouchableOpacity>
+            )}
           </View>
         </EnterSection>
 
@@ -289,42 +352,84 @@ export default function DepositTab() {
               <Text style={[Typography.caption, { color: palette.textSecondary, letterSpacing: 0.8, marginBottom: 4 }]}>
                 SELECT NETWORK
               </Text>
-              <View style={styles.chainTabRow}>
-                {availableChains.map(chain => {
-                  const active = selectedChain === chain.id;
-                  return (
-                    <TouchableOpacity
-                      key={chain.id}
-                      onPress={() => setSelectedChain(chain.id)}
-                      activeOpacity={0.8}
-                      style={[
-                        styles.chainTab,
-                        {
-                          backgroundColor: active ? palette.text : palette.card,
-                          borderColor: active ? chain.color : palette.border
-                        }
-                      ]}
-                    >
-                      <ChainLogo chain={chain.id} size={16} />
-                      <Text style={[Typography.footnote, { color: active ? '#FFF' : palette.textSecondary, fontWeight: active ? '700' : '500' }]}>
-                        {chain.name}
-                      </Text>
-                      {active && (
-                        <View style={[styles.activeDot, { backgroundColor: chain.color }]} />
-                      )}
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              {availableChains.length === 2 ? (
+                <View style={styles.chainTabRow}>
+                  {availableChains.map(chain => {
+                    const active = chainDef.id === chain.id;
+                    const cColor = chain.color || '#3B82F6';
+                    return (
+                      <TouchableOpacity
+                        key={chain.id}
+                        onPress={() => setSelectedChain(chain.id)}
+                        activeOpacity={0.8}
+                        style={[
+                          styles.chainTab,
+                          {
+                            backgroundColor: active ? palette.text : palette.card,
+                            borderColor: active ? cColor : palette.border
+                          }
+                        ]}
+                      >
+                        <ChainLogo chain={chain.id} logoUrl={chain.logoUrl} color={chain.color} shortName={chain.shortName} size={16} />
+                        <Text style={[Typography.footnote, { color: active ? palette.bg : palette.textSecondary, fontWeight: active ? '700' : '500' }]}>
+                          {chain.shortName}
+                        </Text>
+                        {active && (
+                          <View style={[styles.activeDot, { backgroundColor: cColor }]} />
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chainScrollRow}
+                >
+                  {availableChains.map(chain => {
+                    const active = chainDef.id === chain.id;
+                    const cColor = chain.color || '#3B82F6';
+                    return (
+                      <TouchableOpacity
+                        key={chain.id}
+                        onPress={() => setSelectedChain(chain.id)}
+                        activeOpacity={0.8}
+                        style={[
+                          styles.chainScrollPill,
+                          {
+                            backgroundColor: active ? palette.text : palette.card,
+                            borderColor: active ? cColor : palette.border
+                          }
+                        ]}
+                      >
+                        <ChainLogo chain={chain.id} logoUrl={chain.logoUrl} color={chain.color} shortName={chain.shortName} size={16} />
+                        <Text style={[Typography.footnote, { color: active ? palette.bg : palette.textSecondary, fontWeight: active ? '700' : '500' }]}>
+                          {chain.shortName}
+                        </Text>
+                        {active && (
+                          <View style={[styles.activeDot, { backgroundColor: cColor }]} />
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              )}
             </>
           ) : (
             // Single chain — just show it as info, no choice needed
             <View style={[styles.singleChainInfo, { backgroundColor: palette.card, borderColor: palette.border }]}>
-              <ChainLogo chain={availableChains[0].id} size={18} />
+              <ChainLogo
+                chain={availableChains[0].id}
+                logoUrl={availableChains[0].logoUrl}
+                color={availableChains[0].color}
+                shortName={availableChains[0].shortName}
+                size={18}
+              />
               <View>
                 <Text style={[Typography.bodyBold, { color: palette.text }]}>{availableChains[0].name}</Text>
                 <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
-                  {tokenDef.id} is only available on {availableChains[0].shortName}
+                  {tokenDef.id} deposits are active on {availableChains[0].shortName}
                 </Text>
               </View>
             </View>
@@ -334,13 +439,13 @@ export default function DepositTab() {
         {/* Address Card */}
         <EnterSection index={2}>
           <View style={[styles.addressCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-            {renderBgPattern(chainDef.color)}
+            {renderBgPattern(chainColor)}
 
             {/* QR placeholder */}
             <View style={[styles.qrFrame, { borderColor: hexToRgba(palette.text, isDark ? 0.12 : 0.1) }]}>
               <QrCode size={120} color={palette.text} />
               <View style={[styles.qrBadge, { backgroundColor: tokenDef.color }]}>
-                <Image source={tokenDef.logo} style={{ width: 18, height: 18, borderRadius: 9 }} />
+                {renderTokenIcon(tokenDef, 18)}
               </View>
             </View>
 
@@ -377,7 +482,7 @@ export default function DepositTab() {
                 >
                   <RotateCw size={16} color={palette.text} />
                   <Text style={[Typography.bodyBold, { color: palette.text }]}>
-                    {isScanning ? 'Scanning Monad Chain...' : 'Check Deposit Status'}
+                    {isScanning ? `Scanning ${chainDef.shortName}...` : 'Check Deposit Status'}
                   </Text>
                 </TouchableOpacity>
               </>
@@ -397,12 +502,12 @@ export default function DepositTab() {
             <View style={[styles.infoBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
               <Zap size={16} color={palette.success} />
               <Text style={[Typography.caption, { color: palette.textSecondary, marginTop: 2 }]}>SPEED</Text>
-              <Text style={[Typography.bodyBold, { color: palette.success }]}>{chainDef.speed}</Text>
+              <Text style={[Typography.bodyBold, { color: palette.success }]}>{chainDef.speed || '~2 sec'}</Text>
             </View>
             <View style={[styles.infoBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
               <ArrowDownCircle size={16} color={palette.text} />
               <Text style={[Typography.caption, { color: palette.textSecondary, marginTop: 2 }]}>MIN DEPOSIT</Text>
-              <Text style={[Typography.bodyBold, { color: palette.text }]}>{chainDef.minDeposit} {tokenDef.id}</Text>
+              <Text style={[Typography.bodyBold, { color: palette.text }]}>{chainDef.minDeposit || '0.10'} {tokenDef.id}</Text>
             </View>
             <View style={[styles.infoBox, { backgroundColor: palette.card, borderColor: palette.border }]}>
               <ShieldCheck size={16} color={palette.warning} />
@@ -517,64 +622,65 @@ export default function DepositTab() {
 
   // ─── Selection screen ─────────────────────────────────────────────────────
 
-  const renderSelect = () => (
-    <View style={styles.stack}>
-      <EnterSection index={0}>
-        <TouchableOpacity
-          onPress={() => setViewMode('onchain')}
-          activeOpacity={0.85}
-          style={[styles.choiceCard, { backgroundColor: palette.card, borderColor: palette.border }]}
-        >
-          {renderBgPattern('#9945FF')}
-          <View style={styles.choiceTop}>
-            <View style={styles.choiceBadgesRow}>
-              <View style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, isDark ? 0.08 : 0.06) }]}>
-                <Image source={require('../../assets/logos/usdc.png')} style={styles.miniLogo} />
-                <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>USDC</Text>
+  const renderSelect = () => {
+    const tokenNames = tokens.map(t => t.id).join(', ');
+    const chainNames = depositChains.map(c => c.shortName).join(', ');
+    return (
+      <View style={styles.stack}>
+        <EnterSection index={0}>
+          <TouchableOpacity
+            onPress={handleOpenOnchain}
+            activeOpacity={0.85}
+            style={[styles.choiceCard, { backgroundColor: palette.card, borderColor: palette.border }]}
+          >
+            {renderBgPattern(depositChains[0]?.color || '#9945FF')}
+            <View style={styles.choiceTop}>
+              <View style={styles.choiceBadgesRow}>
+                {tokens.slice(0, 3).map(token => (
+                  <View
+                    key={token.id}
+                    style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, isDark ? 0.08 : 0.06) }]}
+                  >
+                    {renderTokenIcon(token, 16)}
+                    <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>{token.id}</Text>
+                  </View>
+                ))}
               </View>
-              <View style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, isDark ? 0.08 : 0.06) }]}>
-                <Image source={require('../../assets/logos/ausd.png')} style={styles.miniLogo} />
-                <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>AUSD</Text>
-              </View>
-              <View style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, isDark ? 0.08 : 0.06) }]}>
-                <Image source={require('../../assets/logos/ngnc.png')} style={styles.miniLogo} />
-                <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>NGNC</Text>
-              </View>
+              <ChevronRight size={20} color={palette.textSecondary} />
             </View>
-            <ChevronRight size={20} color={palette.textSecondary} />
-          </View>
-          <Text style={[Typography.title2, { color: palette.text, marginTop: 14 }]}>On-Chain Deposit</Text>
-          <Text style={[Typography.caption, { color: palette.textSecondary, marginTop: 4, lineHeight: 18 }]}>
-            Deposit USDC, AUSD or NGNC via Solana or Monad. Select your token and get the right address instantly.
-          </Text>
-        </TouchableOpacity>
-      </EnterSection>
+            <Text style={[Typography.title2, { color: palette.text, marginTop: 14 }]}>On-Chain Deposit</Text>
+            <Text style={[Typography.caption, { color: palette.textSecondary, marginTop: 4, lineHeight: 18 }]}>
+              Deposit {tokenNames || 'USDC'} via {chainNames || 'supported networks'}. Get your deposit address instantly.
+            </Text>
+          </TouchableOpacity>
+        </EnterSection>
 
-      <EnterSection index={1}>
-        <TouchableOpacity
-          onPress={() => setViewMode('offchain')}
-          activeOpacity={0.85}
-          style={[styles.choiceCard, { backgroundColor: palette.card, borderColor: palette.border }]}
-        >
-          {renderBgPattern('#34D399')}
-          <View style={styles.choiceTop}>
-            <View style={styles.choiceBadgesRow}>
-              {['₦', '$', '€'].map(sym => (
-                <View key={sym} style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, isDark ? 0.08 : 0.06) }]}>
-                  <Text style={[Typography.bodyBold, { color: palette.text, fontSize: 13 }]}>{sym}</Text>
-                </View>
-              ))}
+        <EnterSection index={1}>
+          <TouchableOpacity
+            onPress={() => setViewMode('offchain')}
+            activeOpacity={0.85}
+            style={[styles.choiceCard, { backgroundColor: palette.card, borderColor: palette.border }]}
+          >
+            {renderBgPattern('#34D399')}
+            <View style={styles.choiceTop}>
+              <View style={styles.choiceBadgesRow}>
+                {['₦', '$', '€'].map(sym => (
+                  <View key={sym} style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, isDark ? 0.08 : 0.06) }]}>
+                    <Text style={[Typography.bodyBold, { color: palette.text, fontSize: 13 }]}>{sym}</Text>
+                  </View>
+                ))}
+              </View>
+              <ChevronRight size={20} color={palette.textSecondary} />
             </View>
-            <ChevronRight size={20} color={palette.textSecondary} />
-          </View>
-          <Text style={[Typography.title2, { color: palette.text, marginTop: 14 }]}>Bank Transfer</Text>
-          <Text style={[Typography.caption, { color: palette.textSecondary, marginTop: 4, lineHeight: 18 }]}>
-            Deposit NGN or USD via local bank transfer to your dedicated virtual account.
-          </Text>
-        </TouchableOpacity>
-      </EnterSection>
-    </View>
-  );
+            <Text style={[Typography.title2, { color: palette.text, marginTop: 14 }]}>Bank Transfer</Text>
+            <Text style={[Typography.caption, { color: palette.textSecondary, marginTop: 4, lineHeight: 18 }]}>
+              Deposit NGN or USD via local bank transfer to your dedicated virtual account.
+            </Text>
+          </TouchableOpacity>
+        </EnterSection>
+      </View>
+    );
+  };
 
   // ─── Root render ──────────────────────────────────────────────────────────
 
@@ -618,7 +724,7 @@ const styles = StyleSheet.create({
   // Selection cards
   choiceCard: { position: 'relative', overflow: 'hidden', padding: 22, borderRadius: 24, borderWidth: 1, shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 10, elevation: 4 },
   choiceTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  choiceBadgesRow: { flexDirection: 'row', gap: 8 },
+  choiceBadgesRow: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
   assetBadge: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14 },
   miniLogo: { width: 16, height: 16, borderRadius: 8 },
 
@@ -628,7 +734,7 @@ const styles = StyleSheet.create({
   tokenLogoWrap: { width: 52, height: 52, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   tokenLogo: { width: 34, height: 34, borderRadius: 17 },
   tokenNameRow: { flexDirection: 'row', alignItems: 'center' },
-  chainPillsRow: { flexDirection: 'row', gap: 6, marginTop: 6 },
+  chainPillsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 },
   chainPill: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, borderWidth: 1 },
 
   // Selected token banner
@@ -639,6 +745,8 @@ const styles = StyleSheet.create({
   // Chain tabs
   chainTabRow: { flexDirection: 'row', gap: 10 },
   chainTab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 10, borderRadius: 28, borderWidth: 1 },
+  chainScrollRow: { flexDirection: 'row', gap: 8, paddingRight: 8 },
+  chainScrollPill: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 10, borderRadius: 28, borderWidth: 1 },
   activeDot: { width: 6, height: 6, borderRadius: 3 },
 
   // Single chain info

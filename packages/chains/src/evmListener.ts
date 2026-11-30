@@ -1,5 +1,20 @@
 import { EVMChainConfig } from '@kudi/types';
 
+function formatTokenUnits(raw: bigint, decimals: number): string {
+  const zero = BigInt(0);
+  const negative = raw < zero;
+  const abs = negative ? -raw : raw;
+  const safeDecimals = Math.max(0, Math.floor(decimals));
+  const base = BigInt('1' + '0'.repeat(safeDecimals));
+  const whole = abs / base;
+  const frac = abs % base;
+  if (safeDecimals === 0 || frac === zero) {
+    return `${negative ? '-' : ''}${whole.toString()}`;
+  }
+  const fracStr = frac.toString().padStart(safeDecimals, '0').replace(/0+$/, '');
+  return `${negative ? '-' : ''}${whole.toString()}.${fracStr}`;
+}
+
 export interface EVMDepositEvent {
   txHash: string;
   chainSlug: string;
@@ -148,10 +163,8 @@ export class GeneralizedEVMListener {
           const confirmed = confirmations >= (config.confirmationThreshold ?? 1);
 
           const rawAmount = BigInt(log.data || '0x0');
-          const decimals = config.tokenDecimals || 6;
-          const divisor = Math.pow(10, decimals);
-          const amountTokenRaw = (Number(rawAmount) / divisor).toFixed(decimals);
-          const amountToken = String(Number(amountTokenRaw));
+          const decimals = config.tokenDecimals ?? 6;
+          const amountToken = formatTokenUnits(rawAmount, decimals);
 
           // Determine recipient address from log topic 2
           const recipientTopic = log.topics?.[2]?.toLowerCase();
