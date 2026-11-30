@@ -306,11 +306,13 @@ export class DepositService {
             }
 
             // Push notification
-            const pushToken = this.ledgerService.getUserPushToken(user.id);
+            const pushToken = await this.ledgerService.getUserPushTokenAsync(user.id);
             if (pushToken) {
               await sendPushNotification(pushToken, 'DEPOSIT_RECEIVED', {
                 amountUSDC: amount,
+                tokenSymbol: 'USDC',
                 chain: 'Solana Devnet',
+                txHash: ev.signature,
                 newBalance: newBal
               }).catch(err => console.warn('[DepositService] Push notification failed:', err));
             }
@@ -372,11 +374,13 @@ export class DepositService {
               });
             }
 
-            const pushToken = this.ledgerService.getUserPushToken(user.id);
+            const pushToken = await this.ledgerService.getUserPushTokenAsync(user.id);
             if (pushToken) {
               await sendPushNotification(pushToken, 'DEPOSIT_RECEIVED', {
                 amountUSDC: amount,
+                tokenSymbol: 'AUSD',
                 chain: 'Monad Testnet',
+                txHash: ev.txHash,
                 newBalance: newBal
               }).catch(err => console.warn('[DepositService] Push notification failed:', err));
             }

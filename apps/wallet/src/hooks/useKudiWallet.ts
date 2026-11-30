@@ -55,24 +55,31 @@ export function useKudiWallet() {
         });
       }
 
-      // 2. Trigger immediate background refetch for balance and transaction feed
+      // 2. Trigger immediate background refetch for balance, transactions, and notifications
       queryClient.refetchQueries({ queryKey: ['balance', userId] });
       queryClient.refetchQueries({ queryKey: ['transactions', userId] });
+      queryClient.refetchQueries({ queryKey: ['notifications', userId] });
 
       if (data && data.amountUSDC) {
-        const chainTitle = data.chain === 'monad' ? 'Monad Testnet' : 'Solana Network';
+        const isFiat = Number(data.amountNGN) > 0;
+        const chainTitle = isFiat
+          ? 'Bank Transfer'
+          : data.chain === 'monad'
+            ? 'Monad Testnet'
+            : 'Solana Network';
         setDepositNotification({
           amountUSDC: Number(data.amountUSDC),
-          chain: data.chain || 'solana',
-          txHash: data.txHash
+          chain: isFiat ? 'ngn' : (data.chain || 'solana'),
+          txHash: data.txHash || data.reference
         });
+
+        const bannerBody = isFiat
+          ? `+₦${Math.round(Number(data.amountNGN)).toLocaleString('en-NG')} (+${Number(data.amountUSDC).toFixed(2)} USDC) received via bank transfer. Balance updated.`
+          : `+${Number(data.amountUSDC).toFixed(2)} ${data.chain === 'monad' ? 'AUSD' : 'USDC'} landed on ${chainTitle}. Balance updated.`;
 
         // Trigger top-of-screen local push banner when app is in foreground
         import('../lib/notifications').then(({ triggerLocalTestNotification }) => {
-          triggerLocalTestNotification(
-            'Deposit Received! 💰',
-            `+${Number(data.amountUSDC).toFixed(2)} ${data.chain === 'monad' ? 'AUSD' : 'USDC'} landed on ${chainTitle}. Balance updated.`
-          ).catch(() => {});
+          triggerLocalTestNotification('Deposit Received', bannerBody).catch(() => {});
         });
 
         setTimeout(() => setDepositNotification(null), 6000);

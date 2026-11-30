@@ -26,12 +26,27 @@ function formatNGN(amount: number) {
 
 function buildNotificationPayload(type: NotificationEventType, payload: Record<string, unknown>): NotificationPayload {
   switch (type) {
-    case 'DEPOSIT_RECEIVED':
+    case 'DEPOSIT_RECEIVED': {
+      const amountUSDC = Number(payload.amountUSDC ?? 0);
+      const formattedUSDC = Number.isFinite(amountUSDC) ? amountUSDC.toFixed(2) : '0.00';
+      const amountNGN = Number(payload.amountNGN ?? 0);
+      const tokenSymbol = typeof payload.tokenSymbol === 'string' && payload.tokenSymbol ? payload.tokenSymbol : 'USDC';
+      const chain = typeof payload.chain === 'string' && payload.chain ? payload.chain : '';
+
+      if (Number.isFinite(amountNGN) && amountNGN > 0) {
+        return {
+          title: 'Deposit Received',
+          body: `You received ${formatNGN(amountNGN)} (${formattedUSDC} USDC) via bank transfer into your Kudi wallet.`,
+          data: { type: 'DEPOSIT_RECEIVED', depositKind: 'fiat', ...payload },
+        };
+      }
+
       return {
-        title: 'Deposit Received! 💰',
-        body: `You received ${payload.amountUSDC ?? 0} USDC into your Kudi wallet balance.`,
-        data: payload,
+        title: 'Deposit Received',
+        body: `You received ${formattedUSDC} ${tokenSymbol}${chain ? ` on ${chain}` : ''} into your Kudi wallet.`,
+        data: { type: 'DEPOSIT_RECEIVED', depositKind: 'crypto', ...payload },
       };
+    }
     case 'SPEND_COMPLETED':
       return {
         title: 'Instant Payout Completed 🚀',

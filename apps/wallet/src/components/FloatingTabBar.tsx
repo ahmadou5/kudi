@@ -12,10 +12,8 @@ import Animated, {
     useSharedValue,
     useAnimatedStyle,
     withSpring,
-    withSequence,
     withTiming,
-    useReducedMotion,
-    Easing
+    useReducedMotion
 } from 'react-native-reanimated';
 import { Home, CreditCard, Clock, LucideIcon, Settings, BarChart3 } from 'lucide-react-native';
 // npx expo install expo-glass-effect — official Expo wrapper around iOS 26's Liquid Glass
@@ -55,16 +53,15 @@ const DEFAULT_TABS: TabItemConfig[] = [
 // Lower (~0.15) for a barely-there wash, higher (~0.4) for a bolder duotone look.
 const ACTIVE_ICON_FILL_OPACITY = 0.28;
 
-// ── Liquid morph tuning ──────────────────────────────────────────────────────
-// The pill stretches horizontally while traveling between tabs (like a liquid
-// blob being pulled) and squashes vertically to preserve "volume", then settles
-// with a spring. These constants control that feel.
-const MAX_STRETCH = 1.55;       // peak horizontal scale during transit
-const MAX_SQUASH = 0.72;        // vertical squash at peak stretch (volume feel)
-const STRETCH_EASE = Easing.bezier(0.23, 1, 0.32, 1); // strong ease-out for the pull
-const STRETCH_DURATION = 130;   // ms to reach peak stretch
-const PILL_SPRING = { duration: 420, dampingRatio: 0.72 } as const;   // travel + settle
-const SETTLE_SPRING = { duration: 340, dampingRatio: 0.55 } as const; // bounce out of stretch
+// ── True two-edge liquid pill tuning ─────────────────────────────────────────
+// The leading edge springs quickly to the target tab while the trailing edge
+// follows slightly behind, naturally stretching the pill like liquid between
+// slots without distorting its rounded endcaps or causing Android scale seams.
+const PILL_HORIZONTAL_INSET = 6;
+const LEAD_SPRING = { damping: 21, stiffness: 320, mass: 0.7 } as const;
+const TRAIL_SPRING = { damping: 23, stiffness: 175, mass: 0.95 } as const;
+const PRESS_IN_SPRING = { damping: 22, stiffness: 420, mass: 0.6 } as const;
+const PRESS_OUT_SPRING = { damping: 18, stiffness: 300, mass: 0.7 } as const;
 
 interface FloatingTabBarProps {
     state?: any;
@@ -86,7 +83,6 @@ interface TabItemProps {
     inactiveColor: string;
     iconSize: number;
     showLabels: boolean;
-    onLayout: (e: LayoutChangeEvent) => void;
     onPress: () => void;
 }
 
@@ -97,36 +93,30 @@ function TabItem({
     inactiveColor,
     iconSize,
     showLabels,
-    onLayout,
     onPress
 }: TabItemProps) {
     const scale = useSharedValue(1);
     const TabIcon = tab.Icon;
 
     const animatedStyle = useAnimatedStyle(() => ({
-        transform: [{ scale: scale.get() }]
+        transform: [{ scale: scale.value }]
     }));
 
     const handlePressIn = () => {
-        // Instant squeeze — critically-damped, no overshoot (§1)
-        scale.set(withSpring(0.86, { duration: 90, dampingRatio: 1 }));
-        if (!isFocused && Platform.OS === 'ios') {
-            haptics.impact('light');
+        scale.value = withSpring(0.92, PRESS_IN_SPRING);
+        if (!isFocused) {
+            haptics.tap();
         }
     };
 
     const handlePressOut = () => {
-        // Gentle bounce back — physically appropriate on release
-        scale.set(withSpring(1, { duration: 280, dampingRatio: 0.6 }));
+        scale.value = withSpring(1, PRESS_OUT_SPRING);
     };
 
     const iconColor = isFocused ? activeColor : inactiveColor;
 
     return (
-        <Animated.View
-            onLayout={onLayout}
-            style={[styles.tabItemWrap, animatedStyle]}
-        >
+        <Animated.View style={[styles.tabItemWrap, animatedStyle]}>
             <TouchableOpacity
                 onPress={onPress}
                 onPressIn={handlePressIn}
@@ -142,7 +132,7 @@ function TabItem({
                     color={iconColor}
                     fill={isFocused ? activeColor : 'transparent'}
                     fillOpacity={isFocused ? ACTIVE_ICON_FILL_OPACITY : 1}
-                    strokeWidth={isFocused ? 1.8 : 1.6}
+                    strokeWidth={isFocused ? 2 : 1.65}
                 />
 
                 {showLabels && (
@@ -183,7 +173,7 @@ export function FloatingTabBar({
     descriptors,
     navigation,
     tabs = DEFAULT_TABS,
-    width = '72%',
+    width = '58%',
     showLabels = false,
     iconSize = 20,
     containerStyle
@@ -192,116 +182,106 @@ export function FloatingTabBar({
     const insets = useSafeAreaInsets();
     const reducedMotion = useReducedMotion();
 
-    // ── Liquid pill shared values ─────────────────────────────────────────────
-    const pillX = useSharedValue(0);        // translateX of the pill
-    const pillW = useSharedValue(0);        // width of the pill
-    const pillScaleX = useSharedValue(1);   // horizontal stretch during transit
-    const pillScaleY = useSharedValue(1);   // vertical squash during transit
+    // ── Deterministic two-edge liquid pill state ──────────────────────────────
+    // Measure the single bar track width once instead of fragile per-tab
+    // onLayout refs. Every flex:1 slot has width = innerWidth / tabs.length,
+    // so the active pill never disappears when returning from hidden routes
+    // (deposit / spend) or after layout updates.
+    const [trackWidth, setTrackWidth] = React.useState(0);
+    const leftEdge = useSharedValue(0);
+    const rightEdge = useSharedValue(0);
+    const pillOpacity = useSharedValue(0);
 
-    // Per-tab measured layouts (x + width relative to the slot row)
-    const layoutsRef = useRef<Array<{ x: number; width: number }>>([]);
-    // Tab-array index the pill currently sits on. Never use state.index for
-    // this: it points into state.routes, which also holds non-tab routes
-    // (card, deposit, …), so it drifts from the index within `tabs`.
     const prevIndexRef = useRef<number>(-1);
-    // First paint has no layout yet, so the initial placement is completed by
-    // measureTab; this flag tells the two paths apart.
-    const pillPositionedRef = useRef(false);
+    const hasSnappedRef = useRef(false);
 
-    // Which slot in `tabs` the active route maps to (-1 when it has no slot).
     const activeRouteName = state?.routes?.[state.index]?.name;
     const activeTabIdx = tabs.findIndex((t) => t.name === activeRouteName);
+    const isVisibleBar = Boolean(state && navigation && activeTabIdx >= 0);
+
+    const innerWidth = Math.max(0, trackWidth - PILL_HORIZONTAL_INSET * 2);
+    const slotWidth = tabs.length > 0 ? innerWidth / tabs.length : 0;
+
+    // Reset snap flag whenever the bar unmounts (navigating to deposit/spend)
+    // so returning to a tab cleanly snaps the pill into place immediately.
+    useEffect(() => {
+        if (!isVisibleBar) {
+            hasSnappedRef.current = false;
+            prevIndexRef.current = -1;
+            pillOpacity.value = 0;
+        }
+    }, [isVisibleBar, pillOpacity]);
 
     useEffect(() => {
-        if (activeTabIdx < 0) return;
-        const layout = layoutsRef.current[activeTabIdx];
-        if (!layout) return; // measureTab places the pill once layouts arrive
+        if (!isVisibleBar || slotWidth <= 0 || activeTabIdx < 0) return;
 
-        if (!pillPositionedRef.current) {
-            // First placement — snap, never animate from x=0/width=0.
-            pillX.set(layout.x);
-            pillW.set(layout.width);
-            pillScaleX.set(1);
-            pillScaleY.set(1);
-            pillPositionedRef.current = true;
+        const targetLeft = PILL_HORIZONTAL_INSET + activeTabIdx * slotWidth;
+        const targetRight = targetLeft + slotWidth;
+
+        if (!hasSnappedRef.current) {
+            // Initial paint or return from a hidden route — snap cleanly with no jump.
+            leftEdge.value = targetLeft;
+            rightEdge.value = targetRight;
+            pillOpacity.value = withTiming(1, { duration: 140 });
+            hasSnappedRef.current = true;
             prevIndexRef.current = activeTabIdx;
             return;
         }
 
         if (activeTabIdx === prevIndexRef.current) {
-            // Same tab — re-align if the slot was re-measured (resize etc).
-            if (pillX.get() !== layout.x || pillW.get() !== layout.width) {
-                pillX.set(layout.x);
-                pillW.set(layout.width);
-            }
+            // Same tab after resize/rotation — keep aligned without re-animating.
+            leftEdge.value = targetLeft;
+            rightEdge.value = targetRight;
+            pillOpacity.value = 1;
             return;
         }
 
         if (reducedMotion) {
-            pillX.set(layout.x);
-            pillW.set(layout.width);
-            pillScaleX.set(1);
-            pillScaleY.set(1);
+            leftEdge.value = targetLeft;
+            rightEdge.value = targetRight;
+            pillOpacity.value = 1;
             prevIndexRef.current = activeTabIdx;
             return;
         }
 
-        // ── Liquid morph ──────────────────────────────────────────────────────
-        const fromX = pillX.get();
-        const distance = Math.abs(layout.x - fromX);
-
-        // Stretch proportional to travel distance, capped at MAX_STRETCH.
-        // Adjacent tabs stretch a little; opposite-end tabs stretch a lot.
-        const stretch = Math.min(1 + distance / 120, MAX_STRETCH);
-        const squash = Math.max(1 / stretch, MAX_SQUASH);
-
-        // Phase 1: stretch out + travel (fast, ease-out pull), then
-        // Phase 2: settle back to rest with a bouncy spring.
-        pillScaleX.set(withSequence(
-            withTiming(stretch, { duration: STRETCH_DURATION, easing: STRETCH_EASE }),
-            withSpring(1, SETTLE_SPRING)
-        ));
-        pillScaleY.set(withSequence(
-            withTiming(squash, { duration: STRETCH_DURATION, easing: STRETCH_EASE }),
-            withSpring(1, SETTLE_SPRING)
-        ));
-        pillX.set(withSpring(layout.x, PILL_SPRING));
-        pillW.set(withSpring(layout.width, PILL_SPRING));
-        prevIndexRef.current = activeTabIdx;
-    }, [activeTabIdx, reducedMotion]);
-
-    // Measure each tab slot so the pill knows where to travel
-    const measureTab = useCallback((idx: number, e: LayoutChangeEvent) => {
-        const { x, width: w } = e.nativeEvent.layout;
-        layoutsRef.current[idx] = { x, width: w };
-
-        // Effects run before native layout events, so the initially-active
-        // tab is placed here as soon as it is measured — this is what makes
-        // the pill visible on app start. Also re-aligns when a slot
-        // re-measures (rotation, font change, …).
-        if (idx === activeTabIdx && (!pillPositionedRef.current || prevIndexRef.current === idx)) {
-            pillX.set(x);
-            pillW.set(w);
-            pillPositionedRef.current = true;
-            prevIndexRef.current = idx;
+        // True liquid morph: leading edge shoots forward quickly, trailing edge
+        // glides behind and catches up — stretching the pill organically.
+        const movingRight = activeTabIdx > prevIndexRef.current;
+        pillOpacity.value = 1;
+        if (movingRight) {
+            rightEdge.value = withSpring(targetRight, LEAD_SPRING);
+            leftEdge.value = withSpring(targetLeft, TRAIL_SPRING);
+        } else {
+            leftEdge.value = withSpring(targetLeft, LEAD_SPRING);
+            rightEdge.value = withSpring(targetRight, TRAIL_SPRING);
         }
-    }, [activeTabIdx]);
+        prevIndexRef.current = activeTabIdx;
+    }, [isVisibleBar, activeTabIdx, slotWidth, reducedMotion, leftEdge, rightEdge, pillOpacity]);
 
-    // ── Animated styles ───────────────────────────────────────────────────────
-    const pillStyle = useAnimatedStyle(() => ({
-        transform: [
-            { translateX: pillX.get() },
-            { scaleX: pillScaleX.get() },
-            { scaleY: pillScaleY.get() }
-        ],
-        width: pillW.get()
-    }));
+    const handleTrackLayout = useCallback((e: LayoutChangeEvent) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0 && Math.abs(w - trackWidth) > 0.5) {
+            setTrackWidth(w);
+        }
+    }, [trackWidth]);
 
-    if (!state || !navigation) return null;
+    const pillStyle = useAnimatedStyle(() => {
+        const x = Math.min(leftEdge.value, rightEdge.value);
+        const w = Math.max(slotWidth, Math.abs(rightEdge.value - leftEdge.value));
+        const extra = Math.max(0, w - slotWidth);
+        const squashY = slotWidth > 0 ? 1 - Math.min(extra / (slotWidth * 5), 0.14) : 1;
 
-    const currentRouteName = state.routes[state.index]?.name;
-    const isAllowedTab = ['index', 'card', 'history', 'insights'].includes(currentRouteName);
-    if (!isAllowedTab) return null;
+        return {
+            opacity: pillOpacity.value,
+            width: w,
+            transform: [
+                { translateX: x },
+                { scaleY: squashY }
+            ]
+        };
+    }, [slotWidth]);
+
+    if (!isVisibleBar) return null;
 
     const isDark = palette.scheme === 'dark';
 
@@ -344,37 +324,31 @@ export function FloatingTabBar({
                 {/* Glass pill shell — real UIVisualEffectView glass on iOS 26+, the previous
                     tinted look as a graceful fallback everywhere else */}
                 <GlassView
+                    onLayout={handleTrackLayout}
                     glassEffectStyle="regular"
                     tintColor={hasNativeGlass ? glassTint : undefined}
                     style={[
                         styles.pillTabBar,
                         { borderColor },
                         !hasNativeGlass && {
-                            backgroundColor: hexToRgba(palette.card, 0.82)
+                            backgroundColor: hexToRgba(palette.card, 0.86)
                         },
                         containerStyle
                     ]}
                 >
-                    {/* Bright top-edge inner highlight — simulates light catching the glass rim */}
-                    <View
-                        pointerEvents="none"
-                        style={[
-                            styles.topEdgeHighlight,
-                            { backgroundColor: hexToRgba('#FFFFFF', isDark ? 0.09 : 0.7) }
-                        ]}
-                    />
+                    {/* ── Active liquid pill — true two-edge stretch, zero seam artifacts ── */}
+                    {slotWidth > 0 && (
+                        <Animated.View
+                            pointerEvents="none"
+                            style={[
+                                styles.liquidPill,
+                                { backgroundColor: activePillBg },
+                                pillStyle
+                            ]}
+                        />
+                    )}
 
-                    {/* ── Liquid pill — single sliding indicator ────────────────── */}
-                    <Animated.View
-                        pointerEvents="none"
-                        style={[
-                            styles.liquidPill,
-                            { backgroundColor: activePillBg },
-                            pillStyle
-                        ]}
-                    />
-
-                    {tabs.map((tab, idx) => {
+                    {tabs.map((tab) => {
                         const route = state.routes.find((r: any) => r.name === tab.name);
                         const routeIndex = state.routes.findIndex((r: any) => r.name === tab.name);
                         const isFocused = routeIndex !== -1 && state.index === routeIndex;
@@ -403,7 +377,6 @@ export function FloatingTabBar({
                                 inactiveColor={inactiveColor}
                                 iconSize={iconSize}
                                 showLabels={showLabels}
-                                onLayout={(e) => measureTab(idx, e)}
                                 onPress={onPress}
                             />
                         );
@@ -424,6 +397,7 @@ const styles = StyleSheet.create({
         pointerEvents: 'box-none'
     },
     shadowWrapper: {
+        maxWidth: 240,
         borderRadius: 40,
         shadowOffset: { width: 0, height: 8 },
         shadowOpacity: 0.28,
@@ -435,24 +409,13 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-around',
-        paddingVertical: 7,
-        paddingHorizontal: 8,
+        paddingVertical: 6,
+        paddingHorizontal: PILL_HORIZONTAL_INSET,
         borderRadius: 40,
         borderWidth: 1,
         overflow: 'hidden'
     },
-    topEdgeHighlight: {
-        position: 'absolute',
-        top: 0,
-        left: 16,
-        right: 16,
-        height: 1,
-        borderRadius: 1,
-        zIndex: 1
-    },
     // The liquid pill — absolutely positioned behind the icons, animated by Reanimated.
-    // left must be 0: layout.x from onLayout already includes the parent's paddingHorizontal,
-    // so hardcoding left: 6 here double-counts it and shifts the pill off the icon center.
     liquidPill: {
         position: 'absolute',
         left: 0,

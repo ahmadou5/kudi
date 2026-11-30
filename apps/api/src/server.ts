@@ -182,7 +182,7 @@ const kycController = new KYCController(ledgerService);
 const payoutController = new PayoutController(paymentRegistry, ledgerService, rateService);
 const adminController = new AdminController(custodyManager, paymentRegistry, rateService, maintenanceService, ledgerService);
 const billsController = new BillsController(ledgerService, rateService);
-const webhooksController = new WebhooksController(ledgerService, rateService);
+const webhooksController = new WebhooksController(ledgerService, rateService, io);
 const depositsController = new DepositsController(depositService, sweepService);
 const referralController = new ReferralController();
 

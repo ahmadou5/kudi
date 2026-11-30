@@ -354,6 +354,8 @@ async function sendExpoPushNotification(pushToken: string, title: string, body: 
       body: JSON.stringify({
         to: pushToken,
         sound: 'default',
+        priority: 'high',
+        channelId: 'default',
         title,
         body,
         data: data || {}

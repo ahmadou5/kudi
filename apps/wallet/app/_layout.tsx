@@ -6,6 +6,7 @@ import { ThemeProvider } from '@react-navigation/native';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import { useAppPalette, buildNavigationTheme, isLight } from '../src/lib/theme';
@@ -19,6 +20,12 @@ import { PrivyProvider } from '@privy-io/expo';
 import { AppModalProvider } from '../src/components/ui/AppModal';
 import { MaintenanceOverlay } from '../src/components/MaintenanceOverlay';
 import { FullOverlayLoader } from '../src/components/ui/FullOverlayLoader';
+
+// Silence Reanimated 4 strict-mode warnings triggered internally by @gorhom/bottom-sheet v5
+configureReanimatedLogger({
+  level: ReanimatedLogLevel.warn,
+  strict: false,
+});
 
 // Prevent splash screen from auto-hiding until fonts are loaded (Percel pattern)
 SplashScreen.preventAutoHideAsync().catch(() => {});
