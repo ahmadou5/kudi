@@ -471,7 +471,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                   }
                 ]}
               >
-                <Text style={[Typography.currencySub, { color: palette.success, fontSize: 14, fontWeight: '700' }]}>
+                <Text style={[Typography.title3, { color: palette.success, fontSize: 14 }]}>
                   +${depositDelta.toFixed(2)} USDC
                 </Text>
               </Animated.View>
@@ -497,13 +497,13 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
               />{' '}
               NGN
             </Text>
-            <Text style={[Typography.footnote, { color: palette.textSecondary, fontSize: 12, lineHeight: 16 }]}>
+            <Text style={[Typography.title3, { color: palette.textSecondary, fontSize: 12, lineHeight: 12 }]}>
               1 USDC = ₦<AnimatedAmount
                 value={rateNGN}
                 format={(n) => n.toFixed(2)}
                 flash={false}
                 color={palette.textSecondary}
-                style={[Typography.footnote, { fontSize: 12, lineHeight: 16 }]}
+                style={[Typography.title3, { fontSize: 12, lineHeight: 12 }]}
               />
             </Text>
           </View>
