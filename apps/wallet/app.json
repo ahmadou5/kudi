@@ -7,6 +7,7 @@
     "icon": "./assets/images/kudi-icon.png",
     "scheme": "kudi",
     "userInterfaceStyle": "automatic",
+    "googleServicesFile": "./google-services.json",
     "splash": {
       "image": "./assets/images/kudi-adaptive-icon.png",
       "resizeMode": "contain",

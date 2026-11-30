@@ -146,14 +146,33 @@ export function useEnterRevealStyle(index: number) {
 
     cancelAnimation(progress);
     progress.value = 0;
-    progress.value = withDelay(
-      delay,
-      withSpring(1, {
+
+    // Schedule the spring on the next animation frame so Reanimated 4 never
+    // coalesces `progress.value = 0` with `withDelay(0, withSpring(1))` on the
+    // same tick (which could leave index={0} sections stuck at opacity: 0).
+    let rafId: number | null = null;
+    let failsafeTimer: ReturnType<typeof setTimeout> | null = null;
+
+    rafId = requestAnimationFrame(() => {
+      const spring = withSpring(1, {
         damping: SPRING.damping,
         mass: SPRING.mass,
         stiffness: SPRING.stiffness
-      })
-    );
+      });
+      progress.value = delay > 0 ? withDelay(delay, spring) : spring;
+    });
+
+    // Hard guarantee: a focused section can never remain stuck invisible.
+    failsafeTimer = setTimeout(() => {
+      if (progress.value < 0.99) {
+        progress.value = 1;
+      }
+    }, delay + 650);
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      if (failsafeTimer !== null) clearTimeout(failsafeTimer);
+    };
   }, [focused, reduced, delay, progress]);
 
   return useAnimatedStyle(() => ({
