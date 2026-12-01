@@ -7,7 +7,6 @@
     "icon": "./assets/images/kudi-icon.png",
     "scheme": "kudi",
     "userInterfaceStyle": "automatic",
-    "googleServicesFile": "./google-services.json",
     "splash": {
       "image": "./assets/images/kudi-adaptive-icon.png",
       "resizeMode": "contain",
@@ -22,6 +21,7 @@
     },
     "android": {
       "package": "com.kudi.app",
+      "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/kudi-adaptive-icon.png",
         "backgroundColor": "#090A0F"
@@ -46,6 +46,7 @@
       "expo-web-browser",
       "expo-secure-store",
       "expo-splash-screen",
+      "expo-notifications",
       [
         "expo-local-authentication",
         {

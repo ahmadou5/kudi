@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AppState, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { ArrowLeft, ChevronRight, Fingerprint, Key, KeyRound } from 'lucide-react-native';
@@ -8,34 +8,112 @@ import { usePreferencesStore, PreferencesState } from '../../src/store/preferenc
 import { useAuthStore } from '../../src/store/auth.store';
 import { Typography } from '../../src/constants/typography';
 import { Spacing } from '../../src/constants/spacing';
-import { authenticateBiometric, getBiometricAvailability } from '../../src/lib/localAuthentication';
+import {
+  authenticateBiometricDetailed,
+  getBiometricAvailability,
+  type BiometricAvailability
+} from '../../src/lib/localAuthentication';
+import { useGlobalAlert } from '../../src/components/ui/AppModal';
 import { EnterSection } from '../../src/lib/animations';
 
 export default function SecurityScreen() {
   const palette = useAppPalette();
+  const { showAlert } = useGlobalAlert();
   const appLockEnabled = usePreferencesStore((s: PreferencesState) => s.appLockEnabled);
   const setAppLockEnabled = usePreferencesStore((s: PreferencesState) => s.setAppLockEnabled);
   const biometricsEnabled = usePreferencesStore((s: PreferencesState) => s.biometricsEnabled);
   const setBiometricsEnabled = usePreferencesStore((s: PreferencesState) => s.setBiometricsEnabled);
   const hasPin = useAuthStore((s) => s.hasPin);
-  const [bioAvailable, setBioAvailable] = useState(false);
+  const [bioState, setBioState] = useState<BiometricAvailability>({
+    hasHardware: false,
+    enrolled: false,
+    available: false
+  });
+  const [bioChecking, setBioChecking] = useState(true);
+
+  const refreshBiometrics = useCallback(async () => {
+    const availability = await getBiometricAvailability();
+    setBioState(availability);
+    setBioChecking(false);
+  }, []);
 
   useEffect(() => {
-    getBiometricAvailability().then((a) => setBioAvailable(a.available));
-  }, []);
+    void refreshBiometrics();
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        void refreshBiometrics();
+      }
+    });
+    return () => sub.remove();
+  }, [refreshBiometrics]);
 
   const handleBiometricsToggle = async (enabled: boolean) => {
     if (!enabled) {
       setBiometricsEnabled(false);
       return;
     }
-    if (!bioAvailable || !hasPin) return;
-    const success = await authenticateBiometric('Enable fingerprint unlock for Kudi');
-    if (success) {
+
+    // Re-check live availability in case user just enrolled biometrics
+    const latest = await getBiometricAvailability();
+    setBioState(latest);
+
+    if (!latest.hasHardware) {
+      showAlert({
+        title: 'Biometrics Unavailable',
+        description: 'This device does not support fingerprint or face authentication.',
+        type: 'info',
+        primaryText: 'OK'
+      });
+      return;
+    }
+
+    if (!latest.enrolled) {
+      showAlert({
+        title: 'No Biometrics Enrolled',
+        description: 'Please add a fingerprint or face unlock in your phone Settings first, then return here.',
+        type: 'info',
+        primaryText: 'OK'
+      });
+      return;
+    }
+
+    if (!hasPin) {
+      showAlert({
+        title: 'Set a PIN First',
+        description: 'Create a 4-digit PIN first so you always have a fallback if biometrics cannot be used.',
+        type: 'info',
+        primaryText: 'Create PIN',
+        secondaryText: 'Cancel',
+        onPrimaryPress: () => router.push('/settings/set-pin')
+      });
+      return;
+    }
+
+    const result = await authenticateBiometricDetailed('Enable fingerprint / face unlock for Kudi');
+    if (result.success) {
       setBiometricsEnabled(true);
       setAppLockEnabled(true);
+    } else if (result.error && result.error !== 'user_cancel' && result.error !== 'system_cancel') {
+      showAlert({
+        title: 'Biometric Verification Failed',
+        description: 'Could not verify your fingerprint or face. Please try again.',
+        type: 'error',
+        primaryText: 'OK'
+      });
     }
   };
+
+  const bioSubtitle = bioChecking
+    ? 'Checking device support...'
+    : !bioState.hasHardware
+      ? 'Not supported on this device'
+      : !bioState.enrolled
+        ? 'Enroll fingerprint or face in phone Settings first'
+        : !hasPin
+          ? 'Set a 4-digit PIN first to enable biometrics'
+          : 'Unlock the app without typing your PIN';
+
+  const canEnableBio = bioState.available && hasPin;
 
   const tileTint = hexToRgba(palette.text, 0.07);
   const switchTrack = { false: hexToRgba(palette.text, 0.15), true: palette.success };
@@ -47,7 +125,7 @@ export default function SecurityScreen() {
         <Pressable
           onPress={() => router.back()}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,
@@ -93,29 +171,29 @@ export default function SecurityScreen() {
 
               <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-              <View style={styles.row}>
+              <Pressable
+                onPress={() => void handleBiometricsToggle(!biometricsEnabled)}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: biometricsEnabled }}
+                style={({ pressed }) => [styles.row, pressed && { backgroundColor: hexToRgba(palette.text, 0.05) }]}
+              >
                 <View style={[styles.iconTile, { backgroundColor: tileTint }]}>
                   <Fingerprint size={19} color={palette.textSecondary} strokeWidth={1.9} />
                 </View>
                 <View style={styles.rowCopy}>
                   <Text style={[Typography.currencySub, { color: palette.text }]}>Fingerprint / Face Unlock</Text>
                   <Text style={[Typography.footnote, { color: hexToRgba(palette.text, 0.5) }]}>
-                    {!bioAvailable
-                      ? 'Not available on this device'
-                      : !hasPin
-                        ? 'Set a PIN first to use biometrics'
-                        : 'Unlock the app without typing your PIN'}
+                    {bioSubtitle}
                   </Text>
                 </View>
                 <Switch
                   value={biometricsEnabled}
                   onValueChange={(v) => void handleBiometricsToggle(v)}
-                  disabled={!bioAvailable || !hasPin}
                   trackColor={switchTrack}
                   thumbColor="#FFFFFF"
-                  style={(!bioAvailable || !hasPin) && { opacity: 0.5 }}
+                  style={!canEnableBio && !biometricsEnabled ? { opacity: 0.55 } : undefined}
                 />
-              </View>
+              </Pressable>
 
               <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
