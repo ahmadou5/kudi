@@ -1,3 +1,4 @@
+import { Platform, Vibration } from 'react-native';
 import * as Haptics from 'expo-haptics';
 
 type ImpactStyle = 'light' | 'medium' | 'heavy' | 'rigid' | 'soft';
@@ -15,6 +16,14 @@ const NOTIFICATION_TYPES: Record<NotificationType, Haptics.NotificationFeedbackT
   success: Haptics.NotificationFeedbackType.Success,
   warning: Haptics.NotificationFeedbackType.Warning,
   error: Haptics.NotificationFeedbackType.Error
+};
+
+const ANDROID_VIBRATE_MS: Record<ImpactStyle, number> = {
+  light: 10,
+  soft: 10,
+  medium: 16,
+  rigid: 18,
+  heavy: 25
 };
 
 let failures = 0;
@@ -38,22 +47,70 @@ const failed = (action: string, err: unknown) => {
   }
 };
 
+const androidPulse = (ms: number | number[]) => {
+  if (Platform.OS !== 'android') return;
+  try {
+    Vibration.vibrate(ms);
+  } catch {
+    // ignore if VIBRATE permission unavailable
+  }
+};
+
+/**
+ * Cross-platform tactile haptics.
+ *
+ * On Android, `Haptics.selectionAsync()` maps to `CLOCK_TICK` which is often
+ * imperceptible or suppressed by OEM touch-feedback settings. Using
+ * `performAndroidHapticsAsync` / `impactAsync` with a short Vibration fallback
+ * ensures crisp, consistent tactile feedback on every button press.
+ */
 export const haptics = {
-  tap: () =>
-    Haptics.selectionAsync().then(
+  tap: () => {
+    if (Platform.OS === 'web') return Promise.resolve();
+    if (Platform.OS === 'android') {
+      const fn = (Haptics as any).performAndroidHapticsAsync;
+      const constant = (Haptics as any).AndroidHaptics?.Context_Click ?? (Haptics as any).AndroidHaptics?.Virtual_Key;
+      if (typeof fn === 'function' && constant) {
+        return fn(constant).then(
+          () => succeeded('tap:android'),
+          () => {
+            androidPulse(10);
+          }
+        );
+      }
+      return Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).then(
+        () => succeeded('tap:impact'),
+        (err) => {
+          failed('tap', err);
+          androidPulse(10);
+        }
+      );
+    }
+    return Haptics.selectionAsync().then(
       () => succeeded('tap'),
       (err) => failed('tap', err)
-    ),
-  impact: (style: ImpactStyle = 'light') =>
-    Haptics.impactAsync(IMPACT_STYLES[style]).then(
+    );
+  },
+  impact: (style: ImpactStyle = 'light') => {
+    if (Platform.OS === 'web') return Promise.resolve();
+    return Haptics.impactAsync(IMPACT_STYLES[style]).then(
       () => succeeded(`impact:${style}`),
-      (err) => failed(`impact:${style}`, err)
-    ),
-  notify: (type: NotificationType = 'success') =>
-    Haptics.notificationAsync(NOTIFICATION_TYPES[type]).then(
+      (err) => {
+        failed(`impact:${style}`, err);
+        androidPulse(ANDROID_VIBRATE_MS[style]);
+      }
+    );
+  },
+  notify: (type: NotificationType = 'success') => {
+    if (Platform.OS === 'web') return Promise.resolve();
+    return Haptics.notificationAsync(NOTIFICATION_TYPES[type]).then(
       () => succeeded(`notify:${type}`),
-      (err) => failed(`notify:${type}`, err)
-    )
+      (err) => {
+        failed(`notify:${type}`, err);
+        androidPulse(type === 'error' ? [0, 22, 40, 22] : 18);
+      }
+    );
+  }
 };
 
 export const hapticsDiagnostics = async () => {

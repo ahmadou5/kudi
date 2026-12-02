@@ -720,10 +720,10 @@ export default function NotificationsFeedScreen() {
                             </Text>
                           ) : (
                             <Text
-                              style={[Typography.subhead, { color: palette.textSecondary }]}
+                              style={[Typography.title3, { color: palette.textSecondary }]}
                               numberOfLines={1}
                             >
-                              {item.body}
+                              {item.body + 'HEyye'}
                             </Text>
                           )}
                         </View>
@@ -740,7 +740,7 @@ export default function NotificationsFeedScreen() {
                       >
                         <Text
                           style={[
-                            Typography.currencySub,
+                            Typography.title3,
                             { color: details.accentColor, fontSize: 10, letterSpacing: 0.5 }
                           ]}
                         >
@@ -753,7 +753,7 @@ export default function NotificationsFeedScreen() {
                     {details.amountText && (
                       <Text
                         style={[
-                          Typography.subhead,
+                          Typography.title3,
                           styles.cardMessage,
                           { color: palette.textSecondary }
                         ]}
@@ -969,7 +969,7 @@ export default function NotificationsFeedScreen() {
 
               <Text
                 style={[
-                  Typography.subhead,
+                  Typography.title3,
                   styles.heroBody,
                   { color: palette.textSecondary }
                 ]}

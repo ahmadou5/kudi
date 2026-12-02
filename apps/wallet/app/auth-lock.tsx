@@ -8,6 +8,8 @@ import { useAuthStore, AuthState } from '../src/store/auth.store';
 import { usePreferencesStore, PreferencesState } from '../src/store/preferences.store';
 import { CustomNumericKeypad } from '../src/components/ui/CustomNumericKeypad';
 import { authenticateBiometric, getBiometricAvailability } from '../src/lib/localAuthentication';
+import { getRestorableRoute, clearLastRoute } from '../src/lib/lastRoute';
+import { haptics } from '../src/lib/haptics';
 import { Avatar, userAvatarSeed } from '../src/components/Avatar';
 import { KudiLogo } from '../src/components/ui/KudiLogo';
 import { Typography } from '../src/constants/typography';
@@ -35,21 +37,27 @@ export default function AuthLockScreen() {
     getBiometricAvailability().then((availability) => setBioAvailable(availability.available));
   }, []);
 
+  const navigateBackToSession = useCallback(async () => {
+    const target = await getRestorableRoute();
+    router.replace(target as any);
+  }, []);
+
   useEffect(() => {
     if (!isAuthenticated) {
       router.replace('/(auth)/welcome');
     } else if (isUnlocked || !hasPin) {
-      router.replace('/(tabs)');
+      void navigateBackToSession();
     }
-  }, [isAuthenticated, isUnlocked, hasPin]);
+  }, [isAuthenticated, isUnlocked, hasPin, navigateBackToSession]);
 
   const handleBiometric = useCallback(async () => {
     const success = await authenticateBiometric('Unlock Kudi Wallet');
     if (success) {
+      haptics.notify('success');
       unlock();
-      router.replace('/(tabs)');
+      await navigateBackToSession();
     }
-  }, [unlock]);
+  }, [unlock, navigateBackToSession]);
 
   // Offer biometrics immediately when the user has them enabled
   useEffect(() => {
@@ -69,9 +77,11 @@ export default function AuthLockScreen() {
 
     if (nextPin.length === 4) {
       if (verifyPin(nextPin)) {
+        haptics.notify('success');
         unlock();
-        router.replace('/(tabs)');
+        void navigateBackToSession();
       } else {
+        haptics.notify('error');
         setError('Incorrect PIN. Please try again.');
         setPin('');
       }
@@ -98,7 +108,15 @@ export default function AuthLockScreen() {
     >
       {/* Top Bar */}
       <View style={styles.topBar}>
-        <TouchableOpacity onPress={() => logout()} style={styles.topAction} activeOpacity={0.7}>
+        <TouchableOpacity
+          onPress={() => {
+            haptics.tap();
+            void clearLastRoute();
+            logout();
+          }}
+          style={styles.topAction}
+          activeOpacity={0.7}
+        >
           <View style={styles.logoutRow}>
             <LogOut size={18} color={palette.error} />
             <Text style={[styles.logoutText, { color: palette.error }]}>Log out</Text>

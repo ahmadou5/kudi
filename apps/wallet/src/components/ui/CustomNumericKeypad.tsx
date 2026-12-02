@@ -3,6 +3,7 @@ import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
 import { Fingerprint, Delete } from 'lucide-react-native';
 import { useAppPalette } from '../../lib/theme';
 import { Typography } from '../../constants/typography';
+import { haptics } from '../../lib/haptics';
 
 export interface CustomNumericKeypadProps {
   onPressDigit: (digit: string) => void;
@@ -37,7 +38,10 @@ export const CustomNumericKeypad: React.FC<CustomNumericKeypadProps> = ({
                 <TouchableOpacity
                   key="bio"
                   disabled={disabled}
-                  onPress={onBiometricPress}
+                  onPress={() => {
+                    haptics.tap();
+                    onBiometricPress();
+                  }}
                   style={[styles.keyButton, { backgroundColor: palette.card, borderColor: palette.border }]}
                   activeOpacity={0.7}
                 >
@@ -51,7 +55,10 @@ export const CustomNumericKeypad: React.FC<CustomNumericKeypadProps> = ({
                 <TouchableOpacity
                   key="del"
                   disabled={disabled}
-                  onPress={onDelete}
+                  onPress={() => {
+                    haptics.tap();
+                    onDelete();
+                  }}
                   style={[styles.keyButton, { backgroundColor: palette.card, borderColor: palette.border }]}
                   activeOpacity={0.7}
                 >
@@ -64,7 +71,10 @@ export const CustomNumericKeypad: React.FC<CustomNumericKeypadProps> = ({
               <TouchableOpacity
                 key={item}
                 disabled={disabled}
-                onPress={() => onPressDigit(item)}
+                onPress={() => {
+                  haptics.tap();
+                  onPressDigit(item);
+                }}
                 style={[styles.keyButton, { backgroundColor: palette.card, borderColor: palette.border }]}
                 activeOpacity={0.7}
               >

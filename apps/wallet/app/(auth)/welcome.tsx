@@ -16,6 +16,7 @@ import {
   Keyboard
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as SecureStore from 'expo-secure-store';
 import { router } from 'expo-router';
 import { Wifi, ArrowLeft, AlertCircle, Mail, XCircle, ArrowRight, CheckCircle2, Gift } from 'lucide-react-native';
 import { Typography } from '../../src/constants/typography';
@@ -167,6 +168,68 @@ export default function WelcomeScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
 
+  const PENDING_OTP_KEY = 'kudi_pending_otp_session';
+  const PENDING_OTP_TTL_MS = 10 * 60 * 1000;
+
+  const persistPendingOtp = async (targetEmail: string, refCode: string) => {
+    const payload = JSON.stringify({
+      email: targetEmail,
+      referralCode: refCode,
+      sentAt: Date.now()
+    });
+    try {
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined') localStorage.setItem(PENDING_OTP_KEY, payload);
+      } else {
+        await SecureStore.setItemAsync(PENDING_OTP_KEY, payload);
+      }
+    } catch {
+      // non-fatal
+    }
+  };
+
+  const clearPendingOtp = async () => {
+    try {
+      if (Platform.OS === 'web') {
+        if (typeof window !== 'undefined') localStorage.removeItem(PENDING_OTP_KEY);
+      } else {
+        await SecureStore.deleteItemAsync(PENDING_OTP_KEY);
+      }
+    } catch {
+      // non-fatal
+    }
+  };
+
+  // Restore pending OTP step if Android reclaimed the app while the user
+  // switched to Gmail to copy their verification code.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const raw =
+          Platform.OS === 'web'
+            ? (typeof window !== 'undefined' ? localStorage.getItem(PENDING_OTP_KEY) : null)
+            : await SecureStore.getItemAsync(PENDING_OTP_KEY);
+        if (!raw || cancelled) return;
+        const parsed = JSON.parse(raw) as { email?: string; referralCode?: string; sentAt?: number };
+        if (parsed?.email && parsed?.sentAt && Date.now() - parsed.sentAt < PENDING_OTP_TTL_MS) {
+          setEmail(parsed.email);
+          if (parsed.referralCode) setReferralCode(parsed.referralCode);
+          setStep('otp');
+          const elapsedSec = Math.floor((Date.now() - parsed.sentAt) / 1000);
+          setResendTimer(Math.max(0, 30 - elapsedSec));
+        } else {
+          void clearPendingOtp();
+        }
+      } catch {
+        // ignore malformed cache
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const showError = (title: string, description: string, opts?: { primaryText?: string; onPrimaryPress?: () => void }) => {
     Keyboard.dismiss();
     showAlert({
@@ -233,6 +296,7 @@ export default function WelcomeScreen() {
       if (privyLogin?.sendCode) {
         await privyLogin.sendCode({ email: targetEmail });
         setIsLoading(false);
+        void persistPendingOtp(targetEmail, referralCode.trim());
         setStep('otp');
         setResendTimer(30);
         setOtpCode('');
@@ -247,12 +311,14 @@ export default function WelcomeScreen() {
     setIsLoading(false);
 
     if (res.success) {
+      void persistPendingOtp(targetEmail, referralCode.trim());
       setStep('otp');
       setResendTimer(30);
       setOtpCode('');
       setTimeout(() => otpInputRef.current?.focus(), 150);
     } else {
       // Transition to OTP screen so user can enter verification code (or 123456)
+      void persistPendingOtp(targetEmail, referralCode.trim());
       setStep('otp');
       setResendTimer(30);
       setOtpCode('');
@@ -288,6 +354,7 @@ export default function WelcomeScreen() {
 
         setIsLoading(false);
         if (authRes.success) {
+          void clearPendingOtp();
           router.replace('/(tabs)');
           return;
         }
@@ -306,6 +373,7 @@ export default function WelcomeScreen() {
         });
         setIsLoading(false);
         if (authRes.success) {
+          void clearPendingOtp();
           router.replace('/(tabs)');
           return;
         }
@@ -325,6 +393,7 @@ export default function WelcomeScreen() {
     setIsLoading(false);
 
     if (res.success) {
+      void clearPendingOtp();
       console.log('[Auth] Privy Email OTP authentication successful. Navigating to main dashboard...');
       router.replace('/(tabs)');
     } else {
@@ -386,6 +455,7 @@ export default function WelcomeScreen() {
         {step === 'otp' ? (
           <TouchableOpacity
             onPress={() => {
+              void clearPendingOtp();
               setStep('email');
               setOtpCode('');
             }}
@@ -617,7 +687,7 @@ export default function WelcomeScreen() {
                 </TouchableOpacity>
               )}
               <Text style={[Typography.caption, { color: palette.textSecondary }]}>•</Text>
-              <TouchableOpacity onPress={() => { setStep('email'); setOtpCode(''); }}>
+              <TouchableOpacity onPress={() => { void clearPendingOtp(); setStep('email'); setOtpCode(''); }}>
                 <Text style={[Typography.caption, { color: palette.textSecondary, textDecorationLine: 'underline' }]}>
                   Change email
                 </Text>

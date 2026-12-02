@@ -3,7 +3,7 @@ import React, { useEffect } from 'react';
 import { View, AppState } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@react-navigation/native';
-import { Stack } from 'expo-router';
+import { Stack, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
@@ -15,6 +15,7 @@ import { usePreferencesStore, PreferencesState } from '../src/store/preferences.
 import { useChainsStore } from '../src/store/chains.store';
 import { connectSocket, disconnectSocket } from '../src/lib/socket';
 import { hapticsDiagnostics } from '../src/lib/haptics';
+import { saveLastRoute } from '../src/lib/lastRoute';
 
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PrivyProvider } from '@privy-io/expo';
@@ -57,7 +58,15 @@ export default function RootLayout() {
   const user = useAuthStore((s: AuthState) => s.user);
   const accessToken = useAuthStore((s: AuthState) => s.accessToken);
   const isAuthenticated = useAuthStore((s: AuthState) => s.isAuthenticated);
+  const isUnlocked = useAuthStore((s: AuthState) => s.isUnlocked);
   const appLockEnabled = usePreferencesStore((s: PreferencesState) => s.appLockEnabled);
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (isAuthenticated && isUnlocked && pathname) {
+      void saveLastRoute(pathname);
+    }
+  }, [isAuthenticated, isUnlocked, pathname]);
 
   useEffect(() => {
     if (error) throw error;
@@ -82,14 +91,28 @@ export default function RootLayout() {
     if (__DEV__) void hapticsDiagnostics();
   }, []);
 
+  const backgroundedAtRef = React.useRef<number | null>(null);
+
   useEffect(() => {
-    if (!appLockEnabled) return;
+    if (!appLockEnabled) {
+      backgroundedAtRef.current = null;
+      return;
+    }
+    const GRACE_MS = 30_000;
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'background') {
-        const auth = useAuthStore.getState();
-        // Only lock when there is a PIN to verify against
-        if (auth.isUnlocked && auth.hasPin) {
-          auth.lock();
+        backgroundedAtRef.current = Date.now();
+      } else if (state === 'active') {
+        const bgAt = backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+        if (bgAt && Date.now() - bgAt >= GRACE_MS) {
+          const auth = useAuthStore.getState();
+          // Only lock when there is a PIN to verify against and the app was
+          // actually backgrounded beyond the grace window (so quick switches to
+          // Gmail/clipboard or system biometric sheets never lock the user out).
+          if (auth.isUnlocked && auth.hasPin) {
+            auth.lock();
+          }
         }
       }
     });
