@@ -8,7 +8,11 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Search, Users, ShieldCheck, ArrowRight, Wallet } from 'lucide-react';
+import { SegmentedDistributionBar } from '@/components/ui/charts';
+import { PageHeader, TableSkeleton } from '@/components/ui/skeleton';
+import { PageReveal, StaggerItem, AnimatedNumber } from '@/components/motion/primitives';
+import { formatNGN, formatUSDC, pluralize } from '@/lib/format';
+import { Search, Users, ArrowRight } from 'lucide-react';
 
 export default function UsersPage() {
   const [users, setUsers] = useState<AdminUser[]>([]);
@@ -36,157 +40,211 @@ export default function UsersPage() {
     return true;
   });
 
+  const tier2Count = users.filter((u) => u.kycTier === 'TIER_2').length;
+  const tier1Count = users.filter((u) => u.kycTier === 'TIER_1').length;
+  const unverifiedCount = users.filter((u) => u.kycTier === 'UNVERIFIED').length;
+  const totalFloatUSDC = users.reduce((acc, u) => acc + u.balanceUSDC, 0);
+  const hasFilters = tierFilter !== 'ALL' || searchQuery.trim().length > 0;
+
   return (
-    <div className="space-y-5 pb-12">
-      {/* Page Header */}
-      <div>
-        <h1 className="text-[20px] font-bold tracking-tight text-foreground">Users & Wallets</h1>
-        <p className="text-[13px] text-muted-foreground mt-0.5">
-          Customer directory, KYC tier status, multi-chain deposit addresses, and USDC float balances.
-        </p>
-      </div>
+    <PageReveal className="space-y-5 pb-12 min-w-0">
+      <PageHeader
+        title="Users & Wallets"
+        subtitle="Customer directory, KYC tier status, multi-chain deposit addresses, and USDC float balances."
+      />
 
-      {/* Unified Metric Strip */}
-      <div className="rounded-lg border border-border bg-card grid sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border">
-        <div className="p-4">
-          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground block">
-            Registered Users
-          </span>
-          <p className="font-mono text-2xl font-bold text-foreground mt-1">{users.length}</p>
-        </div>
-        <div className="p-4">
-          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground block">
-            Tier 2 Verified (BVN/NIN)
-          </span>
-          <p className="font-mono text-2xl font-bold text-emerald-400 mt-1">
-            {users.filter((u) => u.kycTier === 'TIER_2').length}
-          </p>
-        </div>
-        <div className="p-4">
-          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground block">
-            Total Float Balance
-          </span>
-          <p className="font-mono text-2xl font-bold text-foreground mt-1">
-            ${users.reduce((acc, u) => acc + u.balanceUSDC, 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USDC
-          </p>
-        </div>
-      </div>
+      {/* Unified 3-Column Metric Strip */}
+      <StaggerItem index={0}>
+        <section className="rounded-xl border border-border bg-card grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border overflow-hidden">
+          <div className="p-4">
+            <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground block">
+              Registered Users
+            </span>
+            <p className="font-mono text-[24px] font-bold text-foreground mt-1.5 leading-none tabular-nums">
+              <AnimatedNumber value={users.length} format={(n) => Math.round(n).toLocaleString()} />
+            </p>
+          </div>
+          <div className="p-4">
+            <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground block">
+              Tier 2 Verified (BVN/NIN)
+            </span>
+            <p className="font-mono text-[24px] font-bold text-emerald-700 dark:text-emerald-400 mt-1.5 leading-none tabular-nums">
+              <AnimatedNumber value={tier2Count} format={(n) => Math.round(n).toLocaleString()} />
+            </p>
+          </div>
+          <div className="p-4">
+            <span className="font-mono text-[10.5px] uppercase tracking-[0.08em] text-muted-foreground block">
+              Total Float Balance
+            </span>
+            <p className="font-mono text-[24px] font-bold text-foreground mt-1.5 leading-none tabular-nums">
+              <AnimatedNumber
+                value={totalFloatUSDC}
+                format={(n) => `${formatUSDC(n)} USDC`}
+              />
+            </p>
+          </div>
+        </section>
+      </StaggerItem>
 
-      {/* Search and Segmented Filters */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder="Search by customer name, email, or phone..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="pl-9 h-8 text-xs"
-          />
-        </div>
+      {/* Tier Distribution Segmented Bar */}
+      {users.length > 0 && (
+        <StaggerItem index={1}>
+          <div className="rounded-xl border border-border bg-card px-5 py-3.5">
+            <SegmentedDistributionBar
+              ariaLabel="User KYC tier distribution"
+              segments={[
+                { key: 'tier2', label: 'Tier 2', value: tier2Count, tone: 'success' },
+                { key: 'tier1', label: 'Tier 1', value: tier1Count, tone: 'warning' },
+                { key: 'unverified', label: 'Unverified', value: unverifiedCount, tone: 'muted' },
+              ]}
+            />
+          </div>
+        </StaggerItem>
+      )}
 
-        <div className="inline-flex items-center rounded-md border border-border bg-muted/60 p-0.5">
-          {['ALL', 'TIER_2', 'TIER_1', 'UNVERIFIED'].map((tier) => (
-            <button
-              key={tier}
-              onClick={() => setTierFilter(tier)}
-              className={`rounded px-2.5 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
-                tierFilter === tier
-                  ? 'bg-card text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {tier}
-            </button>
-          ))}
+      {/* Search & Segmented Tier Filter */}
+      <StaggerItem index={2}>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="relative flex-1 max-w-md min-w-0">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              placeholder="Search by customer name, email, or phone..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="pl-9 h-9 text-xs"
+            />
+          </div>
+
+          <div
+            role="group"
+            aria-label="Filter users by KYC tier"
+            className="inline-flex flex-wrap items-center rounded-lg border border-border bg-muted/50 p-0.5 self-start sm:self-auto"
+          >
+            {['ALL', 'TIER_2', 'TIER_1', 'UNVERIFIED'].map((tier) => (
+              <button
+                key={tier}
+                type="button"
+                onClick={() => setTierFilter(tier)}
+                className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  tierFilter === tier
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {tier}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      </StaggerItem>
 
       {/* Users Table */}
-      <Card className="p-0 overflow-hidden">
-        {filtered.length === 0 ? (
-          <EmptyState
-            icon={Users}
-            title="No users found"
-            description="No customer accounts matched your filter criteria."
-          />
+      <StaggerItem index={3}>
+        {loading && users.length === 0 ? (
+          <TableSkeleton rows={5} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-border/70 bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-3">Customer Profile</th>
-                  <th className="px-4 py-3 text-center">Role</th>
-                  <th className="px-4 py-3">Phone Number</th>
-                  <th className="px-4 py-3 text-center">KYC Tier</th>
-                  <th className="px-4 py-3 text-center">KYC Status</th>
-                  <th className="px-4 py-3 text-right">Float Balance</th>
-                  <th className="px-4 py-3 text-right">Total NGN Spent</th>
-                  <th className="px-4 py-3 text-center">Wallets</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/30">
-                {filtered.map((u) => (
-                  <tr key={u.id} className="hover:bg-muted/40 transition-colors">
-                    <td className="px-4 py-3.5">
-                      <div className="font-semibold text-foreground">{u.fullName}</div>
-                      <div className="font-mono text-[10px] text-muted-foreground">{u.email}</div>
-                    </td>
-                    <td className="px-4 py-3.5 text-center">
-                      <span className={`rounded-md px-2 py-0.5 font-mono text-[10px] font-bold ${
-                        u.role === 'ADMIN'
-                          ? 'border border-amber-500/40 bg-amber-500/10 text-amber-400'
-                          : 'border border-border/80 bg-muted text-muted-foreground'
-                      }`}>
-                        {u.role || 'USER'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 font-mono text-[11px] text-muted-foreground">
-                      {u.phoneNumber}
-                    </td>
-                    <td className="px-4 py-3.5 text-center">
-                      <span className="rounded-md border border-border/80 bg-muted px-2 py-0.5 font-mono text-[10px] font-bold text-foreground">
-                        {u.kycTier}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 text-center">
-                      <Badge
-                        variant={
-                          u.kycStatus === 'VERIFIED'
-                            ? 'success'
-                            : u.kycStatus === 'PENDING'
-                            ? 'warning'
-                            : 'secondary'
-                        }
-                        className="text-[10px]"
+          <Card noPadding className="overflow-hidden">
+            {filtered.length === 0 ? (
+              <EmptyState
+                icon={Users}
+                title="No users found"
+                description="No customer accounts matched your filter criteria."
+                action={
+                  hasFilters ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setTierFilter('ALL');
+                        setSearchQuery('');
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  ) : null
+                }
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[860px] text-left text-[12px]">
+                  <thead className="sticky top-0 z-10 border-b border-border bg-muted/50 font-mono text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="px-4 py-2.5">Customer Profile</th>
+                      <th className="px-3 py-2.5 text-center">Role</th>
+                      <th className="px-3 py-2.5">Phone Number</th>
+                      <th className="px-3 py-2.5 text-center">KYC Tier</th>
+                      <th className="px-3 py-2.5 text-center">KYC Status</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Float Balance</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Total NGN Spent</th>
+                      <th className="px-3 py-2.5 text-center whitespace-nowrap">Wallets</th>
+                      <th className="px-4 py-2.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filtered.map((u) => (
+                      <tr
+                        key={u.id}
+                        className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors"
                       >
-                        {u.kycStatus}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3.5 text-right font-mono font-bold text-foreground whitespace-nowrap">
-                      ${u.balanceUSDC.toFixed(2)} USDC
-                    </td>
-                    <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">
-                      ₦{u.totalSpendNGN.toLocaleString('en-NG')}
-                    </td>
-                    <td className="px-4 py-3.5 text-center font-mono text-[11px] text-muted-foreground">
-                      {u.wallets.length} chains
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
-                      <Link href={`/users/${u.id}`}>
-                        <Button variant="ghost" size="sm" className="gap-1 text-silver-300 hover:text-foreground text-xs">
-                          <span>Manage</span>
-                          <ArrowRight className="h-3 w-3" />
-                        </Button>
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                        <td className="px-4 py-3">
+                          <div className="font-bold text-foreground whitespace-nowrap">
+                            {u.fullName}
+                          </div>
+                          <div className="font-mono text-[10.5px] text-muted-foreground truncate max-w-[190px]" title={u.email}>
+                            {u.email}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <Badge variant={u.role === 'ADMIN' ? 'warning' : 'silver'}>
+                            {u.role || 'USER'}
+                          </Badge>
+                        </td>
+                        <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap tabular-nums">
+                          {u.phoneNumber}
+                        </td>
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <Badge variant="outline">{u.kycTier}</Badge>
+                        </td>
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <Badge
+                            dot
+                            variant={
+                              u.kycStatus === 'VERIFIED'
+                                ? 'success'
+                                : u.kycStatus === 'PENDING'
+                                  ? 'warning'
+                                  : 'secondary'
+                            }
+                          >
+                            {u.kycStatus}
+                          </Badge>
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono font-bold text-foreground whitespace-nowrap tabular-nums">
+                          {formatUSDC(u.balanceUSDC)} USDC
+                        </td>
+                        <td className="px-3 py-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap tabular-nums">
+                          {formatNGN(u.totalSpendNGN)}
+                        </td>
+                        <td className="px-3 py-3 text-center font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                          {pluralize(u.wallets.length, 'chain')}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <Link href={`/users/${u.id}`}>
+                            <Button variant="ghost" size="sm">
+                              <span>Manage</span>
+                              <ArrowRight className="h-3 w-3" />
+                            </Button>
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
         )}
-      </Card>
-    </div>
+      </StaggerItem>
+    </PageReveal>
   );
 }

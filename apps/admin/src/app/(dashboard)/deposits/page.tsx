@@ -374,17 +374,17 @@ export default function DepositsPage() {
               />
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[820px] text-left text-[12px]">
-                  <thead className="sticky top-0 z-10 border-b border-border bg-muted/50 font-mono text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                <table className="w-full min-w-[780px] text-left text-[11.5px]">
+                  <thead className="sticky top-0 z-10 border-b border-border bg-muted/50 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                     <tr>
-                      <th className="px-4 py-2.5">Tx Hash</th>
-                      <th className="px-3 py-2.5">Chain</th>
-                      <th className="px-3 py-2.5">Customer</th>
-                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Amount</th>
-                      <th className="px-3 py-2.5 text-center whitespace-nowrap">Confs</th>
-                      <th className="px-3 py-2.5 text-center">Credit</th>
-                      <th className="px-3 py-2.5">Sweep</th>
-                      <th className="px-4 py-2.5 text-right whitespace-nowrap">Time</th>
+                      <th className="px-3 py-2.5">Tx Hash</th>
+                      <th className="px-2.5 py-2.5">Chain</th>
+                      <th className="px-2.5 py-2.5">Customer</th>
+                      <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Amount</th>
+                      <th className="px-2 py-2.5 text-center whitespace-nowrap">Confs</th>
+                      <th className="px-2 py-2.5 text-center">Credit</th>
+                      <th className="px-2.5 py-2.5">Sweep</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Time</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -398,9 +398,9 @@ export default function DepositsPage() {
                           onClick={() => setSelectedDeposit(dep)}
                           className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors cursor-pointer"
                         >
-                          <td className="px-4 py-3 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5 font-mono text-[11.5px] font-bold text-foreground">
-                              <span title={dep.txHash}>{truncateHash(dep.txHash, 8, 6)}</span>
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-foreground">
+                              <span title={dep.txHash}>{truncateHash(dep.txHash, 6, 4)}</span>
                               <button
                                 type="button"
                                 aria-label="Open transaction in block explorer"
@@ -418,7 +418,7 @@ export default function DepositsPage() {
                               </button>
                             </div>
                           </td>
-                          <td className="px-3 py-3 whitespace-nowrap">
+                          <td className="px-2.5 py-3 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
                               <span className="font-medium text-foreground">{dep.chain}</span>
                               <Badge variant={dep.chain.includes('Monad') ? 'silver' : 'outline'}>
@@ -426,25 +426,25 @@ export default function DepositsPage() {
                               </Badge>
                             </div>
                           </td>
-                          <td className="px-3 py-3 font-medium text-foreground whitespace-nowrap">
+                          <td className="px-2.5 py-3 font-medium text-foreground whitespace-nowrap">
                             {dep.userName}
                           </td>
-                          <td className="px-3 py-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap tabular-nums">
+                          <td className="px-2.5 py-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap tabular-nums">
                             {formatUSDC(dep.amount, { signed: true, suffix: dep.token })}
                           </td>
-                          <td className="px-3 py-3 text-center font-mono text-[11px] text-muted-foreground whitespace-nowrap tabular-nums">
+                          <td className="px-2 py-3 text-center font-mono text-[11px] text-muted-foreground whitespace-nowrap tabular-nums">
                             <span className="inline-flex items-center gap-1">
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
                               <span>{dep.confirmations}</span>
                             </span>
                           </td>
-                          <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <td className="px-2 py-3 text-center whitespace-nowrap">
                             <Badge variant="success" dot>
                               CREDITED
                             </Badge>
                           </td>
-                          <td className="px-3 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center gap-2">
+                          <td className="px-2.5 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-1.5">
                               <Badge
                                 dot
                                 variant={
@@ -460,35 +460,36 @@ export default function DepositsPage() {
                                 {dep.sweepStatus || 'PENDING'}
                               </Badge>
                               {dep.sweepStatus !== 'SWEPT' && (
-                                <div className="inline-flex items-center gap-1">
+                                <div className="inline-flex items-center gap-0.5">
                                   {['SWEEP_FAILED', 'SWEEP_BLOCKED'].includes(dep.sweepStatus || '') && (
                                     <Button
                                       variant="ghost"
                                       size="sm"
-                                      className="h-6 px-2 text-[10.5px]"
+                                      className="h-6 px-1.5 text-[10px]"
                                       disabled={requeueing === dep.txHash || rechecking === dep.txHash}
                                       onClick={() => handleRequeue(dep.txHash)}
                                     >
                                       <RotateCcw className="h-3 w-3" />
-                                      <span>{requeueing === dep.txHash ? 'Retrying' : 'Retry'}</span>
+                                      <span>{requeueing === dep.txHash ? '...' : 'Retry'}</span>
                                     </Button>
                                   )}
                                   <Button
                                     variant="ghost"
-                                    size="sm"
-                                    className="h-6 px-2 text-[10.5px]"
+                                    size="icon"
+                                    title="Recheck sweep status"
+                                    aria-label="Recheck sweep status"
+                                    className="h-6 w-6"
                                     disabled={requeueing === dep.txHash || rechecking === dep.txHash}
                                     onClick={() => handleRecheck(dep.txHash)}
                                   >
-                                    <RefreshCw className="h-3 w-3" />
-                                    <span>{rechecking === dep.txHash ? 'Checking' : 'Recheck'}</span>
+                                    <RefreshCw className={`h-3 w-3 ${rechecking === dep.txHash ? 'animate-spin' : ''}`} />
                                   </Button>
                                 </div>
                               )}
                             </div>
                           </td>
-                          <td className="px-4 py-3 text-right font-mono text-[11px] text-muted-foreground whitespace-nowrap">
-                            <RelativeTime value={dep.createdAt} showAbsolute />
+                          <td className="px-3 py-3 text-right font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                            <RelativeTime value={dep.createdAt} />
                           </td>
                         </tr>
                       );
