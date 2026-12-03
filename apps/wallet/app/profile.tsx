@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { safeGoBack } from '../src/lib/lastRoute';
 import {
   ArrowLeft,
   Check,
@@ -68,7 +69,7 @@ export default function ProfileScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => safeGoBack(router)}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}

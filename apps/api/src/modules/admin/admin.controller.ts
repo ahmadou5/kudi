@@ -919,13 +919,27 @@ export class AdminController {
   };
 
 
+  private formatChainLabel(chain: unknown): string {
+    const value = typeof chain === 'string' ? chain.trim() : '';
+    if (!value) return 'Unknown';
+    if (value === 'solana') return 'Solana';
+    if (value === 'monad' || value === 'monad-testnet') return 'Monad Testnet';
+    return value;
+  }
+
   public getDeposits = async (request: FastifyRequest, reply: FastifyReply) => {
     const rows: any[] = await prisma.$queryRaw`
       SELECT
         d.id, d."userId", COALESCE(u."fullName", u.email, u."phoneNumber", d."userId") AS "userName",
         d.chain, d."tokenSymbol", d."amountUSDC", d.signature, d."blockNumber", d."creditStatus",
-        d."sweepStatus", d."sweepTxHash", d."sweepError", d."sweepAttemptCount", d."nextSweepAttemptAt",
-        d."creditedAt", d."sweptAt", d."walletAddress", d."privyWalletId", d."createdAt",
+        d."cashOutStatus" AS "sweepStatus",
+        d."cashOutTxHash" AS "sweepTxHash",
+        NULL::text AS "sweepError",
+        0::int AS "sweepAttemptCount",
+        NULL::timestamp AS "nextSweepAttemptAt",
+        d."creditedAt",
+        CASE WHEN d."cashOutStatus" = 'CONFIRMED' THEN d."updatedAt" ELSE NULL END AS "sweptAt",
+        d."walletAddress", d."privyWalletId", d."createdAt",
         w."privyWalletId" AS "walletPrivyWalletId", w."custodyType" AS "walletCustodyType"
       FROM "Deposit" d
       LEFT JOIN "User" u ON u.id = d."userId"
@@ -938,7 +952,7 @@ export class AdminController {
       id: row.id,
       userId: row.userId,
       userName: row.userName,
-      chain: row.chain === 'solana' ? 'Solana' : 'Monad Testnet',
+      chain: this.formatChainLabel(row.chain),
       txHash: row.signature,
       token: row.tokenSymbol,
       amount: Number(row.amountUSDC || 0),
@@ -978,7 +992,12 @@ export class AdminController {
 
     const exhaustedRows: any[] = await prisma.$queryRaw`
       SELECT
-        id, "userId", chain, "tokenSymbol", "amountUSDC", signature, "cashOutStatus", "cashOutTxHash",
+        id, "userId", chain, "tokenSymbol", "amountUSDC", signature,
+        "cashOutStatus" AS "sweepStatus",
+        "cashOutTxHash" AS "sweepTxHash",
+        NULL::text AS "sweepError",
+        0::int AS "sweepAttemptCount",
+        NULL::timestamp AS "nextSweepAttemptAt",
         "cashOutType", "payoutTxId", "payoutProvider", "payoutBankCode", "payoutAccount", "payoutAmountNGN",
         "createdAt"
       FROM "Deposit"
@@ -989,7 +1008,7 @@ export class AdminController {
 
     const accessibilityRows: any[] = await prisma.$queryRaw`
       SELECT
-        d."cashOutStatus",
+        d."cashOutStatus" AS "sweepStatus",
         d.chain,
         CASE
           WHEN w."privyWalletId" IS NULL THEN 'NO_PRIVY_WALLET_ID'
@@ -1108,7 +1127,7 @@ export class AdminController {
       WHERE signature = ${signature}
         AND "cashOutStatus" IS NOT NULL
         AND "cashOutStatus" <> 'CONFIRMED'
-      RETURNING signature, "cashOutStatus"
+      RETURNING signature, "cashOutStatus" AS "sweepStatus"
     `;
 
     if (rows.length === 0) {
@@ -1160,23 +1179,41 @@ export class AdminController {
     return typeof value === 'string' ? value : new Date().toISOString();
   }
 
+  private inferLedgerCategory(type: unknown): 'FIAT_PAYOUT' | 'ONCHAIN_OUT' | 'DEPOSIT' | 'TRANSFER' {
+    const normalized = String(type || '').toUpperCase();
+    if (normalized.includes('DEPOSIT')) return 'DEPOSIT';
+    if (normalized.includes('WITHDRAW')) return 'ONCHAIN_OUT';
+    if (normalized.includes('SPEND') || normalized.includes('PAYOUT') || normalized.includes('BILL')) return 'FIAT_PAYOUT';
+    return 'TRANSFER';
+  }
+
   private mapLedgerTransaction(row: any, rate: number) {
     const amountUSDC = Math.abs(Number(row.amountUSDC || 0));
+    const category = this.inferLedgerCategory(row.type);
+    const chain = row.depositChain ? this.formatChainLabel(row.depositChain) : null;
+    const txHash = row.depositSignature || (category === 'DEPOSIT' ? row.referenceId : null);
+    const toAddress = row.depositWalletAddress || null;
     return {
       id: row.id,
       reference: row.referenceId,
+      category,
       userId: row.userId,
       userName: row.userName,
       userEmail: row.userEmail || '',
       amountUSDC,
       exchangeRateNGN: rate,
-      amountNGN: amountUSDC * rate,
+      amountNGN: Math.round(amountUSDC * rate),
       feeNGN: 0,
       recipientBankName: row.type,
       recipientBankCode: '',
       recipientAccountNumber: '',
       recipientAccountName: row.type,
+      recipientName: row.type,
       payoutProvider: 'LEDGER',
+      provider: 'LEDGER',
+      chain,
+      toAddress,
+      txHash,
       status: 'SUCCESS',
       createdAt: this.formatDate(row.createdAt),
       sweepStatus: row.sweepStatus || undefined,
@@ -1191,7 +1228,7 @@ export class AdminController {
       id: row.id,
       userId: row.userId,
       userName: row.userName,
-      chain: row.chain === 'solana' ? 'Solana' : 'Monad Testnet',
+      chain: this.formatChainLabel(row.chain),
       txHash: row.signature,
       token: row.tokenSymbol,
       amount: Number(row.amountUSDC || 0),
@@ -1216,28 +1253,168 @@ export class AdminController {
       { id: 'BACHS', name: 'Bachs Virtual Accounts', active: activeId === 'bachs', balanceNGN: 0, latencyMs: 0, successRate: 0, supportedRails: ['Virtual Accounts'] }
     ];
 
-    const [userStats, balanceStats, depositStats, recentDeposits, recentTransactions] = await Promise.all([
+    const [
+      userStats,
+      balanceStats,
+      depositStats,
+      recentDeposits,
+      recentTransactions,
+      dailyDeposits,
+      dailySpends,
+      dailyWithdrawals
+    ] = await Promise.all([
       prisma.$queryRawUnsafe<any[]>("SELECT COUNT(*)::int AS total, COALESCE(SUM(CASE WHEN \"kycTier\" = 'TIER_1' THEN 1 ELSE 0 END), 0)::int AS tier1, COALESCE(SUM(CASE WHEN \"kycTier\" = 'TIER_2' THEN 1 ELSE 0 END), 0)::int AS tier2, COALESCE(SUM(CASE WHEN \"kycStatus\" = 'VERIFIED' THEN 1 ELSE 0 END), 0)::int AS verified FROM \"User\""),
       prisma.$queryRawUnsafe<any[]>("SELECT COALESCE(SUM(\"availableUSDC\"), 0) AS \"availableUSDC\", COUNT(*)::int AS wallets FROM \"BalanceAccount\""),
-      prisma.$queryRawUnsafe<any[]>("SELECT COALESCE(SUM(\"amountUSDC\"), 0) AS \"depositUSDC\", COUNT(*)::int AS count, COALESCE(SUM(CASE WHEN \"cashOutStatus\" = 'CONFIRMED' THEN \"amountUSDC\" ELSE 0 END), 0) AS \"sweptUSDC\", COALESCE(SUM(CASE WHEN \"cashOutStatus\" IS NULL OR \"cashOutStatus\" = 'PENDING' THEN \"amountUSDC\" ELSE 0 END), 0) AS \"unsweptUSDC\" FROM \"Deposit\" WHERE \"createdAt\" >= NOW() - INTERVAL '24 hours'"),
-      prisma.$queryRawUnsafe<any[]>("SELECT d.id, d.\"userId\", COALESCE(u.\"fullName\", u.email, u.\"phoneNumber\", d.\"userId\") AS \"userName\", d.chain, d.\"tokenSymbol\", d.\"amountUSDC\", d.signature, d.\"blockNumber\", d.\"creditStatus\", d.\"sweepStatus\", d.\"sweepTxHash\", d.\"sweepError\", d.\"sweepAttemptCount\", d.\"nextSweepAttemptAt\", d.\"sweptAt\", d.\"createdAt\" FROM \"Deposit\" d LEFT JOIN \"User\" u ON u.id = d.\"userId\" ORDER BY d.\"createdAt\" DESC LIMIT 10"),
-      prisma.$queryRawUnsafe<any[]>("SELECT le.id, le.\"referenceId\", le.\"userId\", COALESCE(u.\"fullName\", u.email, u.\"phoneNumber\", le.\"userId\") AS \"userName\", u.email AS \"userEmail\", le.type, le.\"amountUSDC\", le.\"createdAt\", d.\"sweepStatus\", d.\"sweepTxHash\", d.\"sweepError\", d.\"sweepAttemptCount\" FROM \"LedgerEntry\" le LEFT JOIN \"User\" u ON u.id = le.\"userId\" LEFT JOIN \"Deposit\" d ON d.signature = le.\"referenceId\" ORDER BY le.\"createdAt\" DESC LIMIT 10")
+      prisma.$queryRawUnsafe<any[]>(`
+        SELECT
+          COALESCE(SUM(CASE WHEN "createdAt" >= NOW() - INTERVAL '24 hours' THEN "amountUSDC" ELSE 0 END), 0)::float AS "depositUSDC",
+          COUNT(CASE WHEN "createdAt" >= NOW() - INTERVAL '24 hours' THEN 1 END)::int AS count,
+          COALESCE(SUM("amountUSDC"), 0)::float AS "totalDepositUSDC",
+          COUNT(*)::int AS "totalCount",
+          COALESCE(SUM(CASE WHEN "cashOutStatus" = 'CONFIRMED' THEN "amountUSDC" ELSE 0 END), 0)::float AS "sweptUSDC",
+          COALESCE(SUM(CASE WHEN "cashOutStatus" IS NULL OR "cashOutStatus" = 'PENDING' THEN "amountUSDC" ELSE 0 END), 0)::float AS "unsweptUSDC"
+        FROM "Deposit"
+      `),
+      prisma.$queryRawUnsafe<any[]>(`
+        SELECT
+          d.id, d."userId",
+          COALESCE(u."fullName", u.email, u."phoneNumber", d."userId") AS "userName",
+          d.chain, d."tokenSymbol", d."amountUSDC", d.signature, d."blockNumber", d."creditStatus",
+          d."cashOutStatus" AS "sweepStatus",
+          d."cashOutTxHash" AS "sweepTxHash",
+          NULL::text AS "sweepError",
+          0::int AS "sweepAttemptCount",
+          NULL::timestamp AS "nextSweepAttemptAt",
+          CASE WHEN d."cashOutStatus" = 'CONFIRMED' THEN d."updatedAt" ELSE NULL END AS "sweptAt",
+          d."createdAt"
+        FROM "Deposit" d
+        LEFT JOIN "User" u ON u.id = d."userId"
+        ORDER BY d."createdAt" DESC
+        LIMIT 10
+      `),
+      prisma.$queryRawUnsafe<any[]>(`
+        SELECT
+          le.id, le."referenceId", le."userId",
+          COALESCE(u."fullName", u.email, u."phoneNumber", le."userId") AS "userName",
+          u.email AS "userEmail",
+          le.type, le."amountUSDC", le."createdAt",
+          d.chain AS "depositChain",
+          d."walletAddress" AS "depositWalletAddress",
+          d.signature AS "depositSignature",
+          d."cashOutStatus" AS "sweepStatus",
+          d."cashOutTxHash" AS "sweepTxHash",
+          NULL::text AS "sweepError",
+          0::int AS "sweepAttemptCount"
+        FROM "LedgerEntry" le
+        LEFT JOIN "User" u ON u.id = le."userId"
+        LEFT JOIN "Deposit" d ON d.signature = le."referenceId"
+        ORDER BY le."createdAt" DESC
+        LIMIT 10
+      `),
+      prisma.$queryRawUnsafe<any[]>(`
+        SELECT TO_CHAR(DATE("createdAt"), 'YYYY-MM-DD') AS day,
+               COALESCE(SUM("amountUSDC"), 0)::float AS "depositUSDC"
+        FROM "Deposit"
+        WHERE "createdAt" >= CURRENT_DATE - INTERVAL '6 days'
+        GROUP BY DATE("createdAt")
+      `).catch(() => []),
+      prisma.$queryRawUnsafe<any[]>(`
+        SELECT TO_CHAR(DATE("createdAt"), 'YYYY-MM-DD') AS day,
+               COALESCE(SUM("amountUSDC"), 0)::float AS "spendUSDC",
+               COALESCE(SUM("amountNGN"), 0)::float AS "spendNGN"
+        FROM "SpendTransaction"
+        WHERE "createdAt" >= CURRENT_DATE - INTERVAL '6 days'
+          AND status <> 'FAILED'
+        GROUP BY DATE("createdAt")
+      `).catch(() => []),
+      prisma.$queryRawUnsafe<any[]>(`
+        SELECT TO_CHAR(DATE("createdAt"), 'YYYY-MM-DD') AS day,
+               COALESCE(SUM("amountUSDC"), 0)::float AS "withdrawalUSDC"
+        FROM "Withdrawal"
+        WHERE "createdAt" >= CURRENT_DATE - INTERVAL '6 days'
+          AND status <> 'FAILED'
+        GROUP BY DATE("createdAt")
+      `).catch(() => [])
     ]);
+
+    const depositByDay = new Map<string, number>();
+    for (const row of dailyDeposits) {
+      depositByDay.set(String(row.day), Number(row.depositUSDC || 0));
+    }
+    const spendByDay = new Map<string, { usdc: number; ngn: number }>();
+    for (const row of dailySpends) {
+      spendByDay.set(String(row.day), {
+        usdc: Number(row.spendUSDC || 0),
+        ngn: Number(row.spendNGN || 0)
+      });
+    }
+    const withdrawalByDay = new Map<string, number>();
+    for (const row of dailyWithdrawals) {
+      withdrawalByDay.set(String(row.day), Number(row.withdrawalUSDC || 0));
+    }
+
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const volumeChart: Array<{
+      label: string;
+      usdc: number;
+      ngn: number;
+      depositUSDC: number;
+      spendUSDC: number;
+      volumeNGN: number;
+    }> = [];
+    const now = new Date();
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - offset));
+      const key = d.toISOString().slice(0, 10);
+      const depositUSDCVal = depositByDay.get(key) ?? 0;
+      const spendEntry = spendByDay.get(key) ?? { usdc: 0, ngn: 0 };
+      const withdrawalUSDCVal = withdrawalByDay.get(key) ?? 0;
+      const spendUSDCVal = spendEntry.usdc + withdrawalUSDCVal;
+      const totalUSDCVal = depositUSDCVal + spendUSDCVal;
+      const volumeNGNVal = Math.round(spendEntry.ngn + (depositUSDCVal + withdrawalUSDCVal) * rate);
+
+      volumeChart.push({
+        label: dayNames[d.getUTCDay()],
+        usdc: Number(totalUSDCVal.toFixed(2)),
+        ngn: volumeNGNVal,
+        depositUSDC: Number(depositUSDCVal.toFixed(2)),
+        spendUSDC: Number(spendUSDCVal.toFixed(2)),
+        volumeNGN: volumeNGNVal
+      });
+    }
 
     const users = userStats[0] || {};
     const balances = balanceStats[0] || {};
     const deposits = depositStats[0] || {};
     const totalUsers = Number(users.total || 0);
     const depositUSDC = Number(deposits.depositUSDC || 0);
+    const totalDepositUSDC = Number(deposits.totalDepositUSDC || 0);
+    const count24h = Number(deposits.count || 0);
+    const totalCount = Number(deposits.totalCount || 0);
 
     return successResponse({
       kpis: [
-        { label: '24h Deposit Volume', value: '$' + depositUSDC.toFixed(2), delta: Number(deposits.count || 0) + ' deposits', tone: 'primary', description: 'NGN ' + Math.round(depositUSDC * rate).toLocaleString() + ' equivalent' },
+        {
+          label: 'Deposit Volume',
+          value: '$' + (depositUSDC > 0 ? depositUSDC : totalDepositUSDC).toFixed(2),
+          delta: count24h > 0 ? `${count24h} (24h) · ${totalCount} total` : `${totalCount} all-time deposits`,
+          tone: 'primary',
+          description:
+            depositUSDC > 0
+              ? `24h · $${totalDepositUSDC.toFixed(2)} all-time (NGN ${Math.round(depositUSDC * rate).toLocaleString()})`
+              : `All-time · NGN ${Math.round(totalDepositUSDC * rate).toLocaleString()} equivalent`
+        },
         { label: 'User Liabilities', value: '$' + Number(balances.availableUSDC || 0).toFixed(2), delta: Number(balances.wallets || 0) + ' accounts', tone: 'success', description: 'Current internal available USDC liability' },
-        { label: 'Live Exchange Rate', value: 'NGN ' + rate.toFixed(2), delta: "LIVE", tone: 'warning', description: 'Current rate engine value' },
-        { label: 'Unswept Exposure', value: '$' + Number(deposits.unsweptUSDC || 0).toFixed(2), delta: '$' + Number(deposits.sweptUSDC || 0).toFixed(2) + ' swept', tone: 'muted', description: '24h deposits not marked SWEPT' }
+        { label: 'Live Exchange Rate', value: 'NGN ' + rate.toFixed(2), delta: 'LIVE', tone: 'warning', description: 'Current rate engine value' },
+        { label: 'Unswept Exposure', value: '$' + Number(deposits.unsweptUSDC || 0).toFixed(2), delta: '$' + Number(deposits.sweptUSDC || 0).toFixed(2) + ' swept', tone: 'muted', description: 'Deposits not marked CONFIRMED' }
       ],
-      volumeChart: [],
+      totals: {
+        depositUSDC24h: depositUSDC,
+        depositCount24h: count24h,
+        allTimeDepositUSDC: totalDepositUSDC,
+        allTimeDepositCount: totalCount
+      },
+      volumeChart,
       recentTransactions: recentTransactions.map((row) => this.mapLedgerTransaction(row, rate)),
       recentDeposits: recentDeposits.map((row) => this.mapDeposit(row)),
       rateState,
@@ -1250,11 +1427,13 @@ export class AdminController {
   public getUsers = async (_request: FastifyRequest, _reply: FastifyReply) => {
     const rate = this.rateService.getRateState().currentRateNGN;
     try {
-      const rows: any[] = await prisma.$queryRawUnsafe("SELECT u.id, u.\"fullName\", u.email, u.\"phoneNumber\", COALESCE(u.\"role\", 'USER') AS \"role\", COALESCE(u.\"status\", 'ACTIVE') AS \"status\", u.\"kycTier\", u.\"kycStatus\", u.\"createdAt\", COALESCE(ba.\"availableUSDC\", 0) AS \"balanceUSDC\", COALESCE(SUM(CASE WHEN le.\"amountUSDC\" < 0 THEN ABS(le.\"amountUSDC\") ELSE 0 END), 0) AS \"totalSpendUSDC\", COUNT(CASE WHEN le.\"amountUSDC\" < 0 THEN 1 END)::int AS \"spendCount\" FROM \"User\" u LEFT JOIN \"BalanceAccount\" ba ON ba.\"userId\" = u.id AND ba.asset = 'USDC' LEFT JOIN \"LedgerEntry\" le ON le.\"userId\" = u.id GROUP BY u.id, ba.\"availableUSDC\" ORDER BY u.\"createdAt\" DESC LIMIT 100");
+      const rows: any[] = await prisma.$queryRawUnsafe("SELECT u.id, u.\"fullName\", u.username, u.\"avatarUrl\", u.email, u.\"phoneNumber\", COALESCE(u.\"role\", 'USER') AS \"role\", COALESCE(u.\"status\", 'ACTIVE') AS \"status\", u.\"kycTier\", u.\"kycStatus\", u.\"createdAt\", COALESCE(ba.\"availableUSDC\", 0) AS \"balanceUSDC\", COALESCE(SUM(CASE WHEN le.\"amountUSDC\" < 0 THEN ABS(le.\"amountUSDC\") ELSE 0 END), 0) AS \"totalSpendUSDC\", COUNT(CASE WHEN le.\"amountUSDC\" < 0 THEN 1 END)::int AS \"spendCount\" FROM \"User\" u LEFT JOIN \"BalanceAccount\" ba ON ba.\"userId\" = u.id AND ba.asset = 'USDC' LEFT JOIN \"LedgerEntry\" le ON le.\"userId\" = u.id GROUP BY u.id, ba.\"availableUSDC\" ORDER BY u.\"createdAt\" DESC LIMIT 100");
       if (rows && rows.length > 0) {
         return successResponse(rows.map((row) => ({
           id: row.id,
           fullName: row.fullName || row.email || row.phoneNumber || row.id,
+          username: row.username || null,
+          avatarUrl: row.avatarUrl || null,
           email: row.email || '',
           phoneNumber: row.phoneNumber || '',
           role: row.role || 'USER',
@@ -1278,6 +1457,8 @@ export class AdminController {
     return successResponse(inMem.map((u) => ({
       id: u.id,
       fullName: u.fullName || u.email || u.phoneNumber || u.id,
+      username: (u as any).username || null,
+      avatarUrl: (u as any).avatarUrl || null,
       email: u.email || '',
       phoneNumber: u.phoneNumber || '',
       role: u.role || 'USER',
@@ -1331,9 +1512,135 @@ export class AdminController {
   };
 
   public getTransactions = async (_request: FastifyRequest, _reply: FastifyReply) => {
-    const rows: any[] = await prisma.$queryRawUnsafe("SELECT le.id, le.\"referenceId\", le.\"userId\", COALESCE(u.\"fullName\", u.email, u.\"phoneNumber\", le.\"userId\") AS \"userName\", u.email AS \"userEmail\", le.type, le.\"amountUSDC\", le.\"createdAt\", d.\"sweepStatus\", d.\"sweepTxHash\", d.\"sweepError\", d.\"sweepAttemptCount\" FROM \"LedgerEntry\" le LEFT JOIN \"User\" u ON u.id = le.\"userId\" LEFT JOIN \"Deposit\" d ON d.signature = le.\"referenceId\" ORDER BY le.\"createdAt\" DESC LIMIT 100");
     const rate = this.rateService.getRateState().currentRateNGN;
-    return successResponse(rows.map((row) => this.mapLedgerTransaction(row, rate)));
+
+    const [spendRows, withdrawalRows, ledgerRows] = await Promise.all([
+      prisma.$queryRawUnsafe<any[]>(`
+        SELECT
+          st.id, st.reference, st."userId",
+          COALESCE(u."fullName", u.email, u."phoneNumber", st."userId") AS "userName",
+          COALESCE(u.email, '') AS "userEmail",
+          st."amountUSDC", st."exchangeRateNGN", st."amountNGN", st."feeNGN",
+          st."recipientBankCode", st."recipientAccountNumber", st."recipientAccountName",
+          st."payoutProvider", st."providerReference", st.status, st."failureReason", st."createdAt"
+        FROM "SpendTransaction" st
+        LEFT JOIN "User" u ON u.id = st."userId"
+        ORDER BY st."createdAt" DESC
+        LIMIT 150
+      `).catch(() => []),
+      prisma.$queryRawUnsafe<any[]>(`
+        SELECT
+          w.id, w.reference, w."userId",
+          COALESCE(u."fullName", u.email, u."phoneNumber", w."userId") AS "userName",
+          COALESCE(u.email, '') AS "userEmail",
+          w."amountUSDC", w."feeUSDC", w."toAddress", w.chain,
+          w.status, w."txHash", w."failureReason", w."createdAt"
+        FROM "Withdrawal" w
+        LEFT JOIN "User" u ON u.id = w."userId"
+        ORDER BY w."createdAt" DESC
+        LIMIT 150
+      `).catch(() => []),
+      prisma.$queryRawUnsafe<any[]>(`
+        SELECT
+          le.id, le."referenceId", le."userId",
+          COALESCE(u."fullName", u.email, u."phoneNumber", le."userId") AS "userName",
+          COALESCE(u.email, '') AS "userEmail",
+          le.type, le."amountUSDC", le."createdAt",
+          d.chain AS "depositChain",
+          d."walletAddress" AS "depositWalletAddress",
+          d.signature AS "depositSignature",
+          d."cashOutStatus" AS "sweepStatus",
+          d."cashOutTxHash" AS "sweepTxHash",
+          NULL::text AS "sweepError",
+          0::int AS "sweepAttemptCount"
+        FROM "LedgerEntry" le
+        LEFT JOIN "User" u ON u.id = le."userId"
+        LEFT JOIN "Deposit" d ON d.signature = le."referenceId"
+        ORDER BY le."createdAt" DESC
+        LIMIT 150
+      `).catch(() => [])
+    ]);
+
+    const seenReferences = new Set<string>();
+    const combined: Array<Record<string, unknown>> = [];
+
+    for (const row of spendRows) {
+      const ref = String(row.reference || row.id);
+      seenReferences.add(ref);
+      combined.push({
+        id: row.id,
+        reference: ref,
+        category: 'FIAT_PAYOUT',
+        userId: row.userId,
+        userName: row.userName,
+        userEmail: row.userEmail || '',
+        amountUSDC: Number(row.amountUSDC || 0),
+        exchangeRateNGN: Number(row.exchangeRateNGN || rate),
+        amountNGN: Number(row.amountNGN || 0),
+        feeNGN: Number(row.feeNGN || 0),
+        recipientBankName: row.recipientBankCode || '',
+        recipientBankCode: row.recipientBankCode || '',
+        recipientAccountNumber: row.recipientAccountNumber || '',
+        recipientAccountName: row.recipientAccountName || '',
+        recipientName: row.recipientAccountName || '',
+        payoutProvider: row.payoutProvider || '',
+        provider: row.payoutProvider || '',
+        chain: null,
+        toAddress: null,
+        txHash: row.providerReference || null,
+        status: row.status || 'PENDING',
+        failureReason: row.failureReason || undefined,
+        createdAt: this.formatDate(row.createdAt)
+      });
+    }
+
+    for (const row of withdrawalRows) {
+      const ref = String(row.reference || row.id);
+      seenReferences.add(ref);
+      const amountUSDC = Number(row.amountUSDC || 0);
+      const chainLabel = this.formatChainLabel(row.chain);
+      combined.push({
+        id: row.id,
+        reference: ref,
+        category: 'ONCHAIN_OUT',
+        userId: row.userId,
+        userName: row.userName,
+        userEmail: row.userEmail || '',
+        amountUSDC,
+        feeUSDC: Number(row.feeUSDC || 0),
+        exchangeRateNGN: rate,
+        amountNGN: Math.round(amountUSDC * rate),
+        feeNGN: 0,
+        recipientBankName: chainLabel,
+        recipientBankCode: '',
+        recipientAccountNumber: row.toAddress || '',
+        recipientAccountName: row.toAddress || '',
+        recipientName: row.toAddress || '',
+        payoutProvider: 'ONCHAIN',
+        provider: 'ONCHAIN',
+        chain: chainLabel,
+        toAddress: row.toAddress || null,
+        txHash: row.txHash || null,
+        status: row.status || 'PENDING',
+        failureReason: row.failureReason || undefined,
+        createdAt: this.formatDate(row.createdAt)
+      });
+    }
+
+    for (const row of ledgerRows) {
+      const ref = String(row.referenceId || row.id);
+      if (seenReferences.has(ref)) continue;
+      seenReferences.add(ref);
+      combined.push(this.mapLedgerTransaction(row, rate));
+    }
+
+    combined.sort((a, b) => {
+      const ta = new Date(String(a.createdAt || 0)).getTime();
+      const tb = new Date(String(b.createdAt || 0)).getTime();
+      return tb - ta;
+    });
+
+    return successResponse(combined.slice(0, 150));
   };
 
   public getUserDetail = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -1348,6 +1655,7 @@ export class AdminController {
           balanceAccounts: true,
           spends: { orderBy: { createdAt: 'desc' }, take: 25 },
           deposits: { orderBy: { createdAt: 'desc' }, take: 25 },
+          withdrawals: { orderBy: { createdAt: 'desc' }, take: 25 },
           ledger: { orderBy: { createdAt: 'desc' }, take: 25 }
         }
       });
@@ -1359,6 +1667,8 @@ export class AdminController {
       return successResponse({
         id: user.id,
         fullName: user.fullName || user.email || user.phoneNumber || user.id,
+        username: user.username || null,
+        avatarUrl: user.avatarUrl || null,
         email: user.email || '',
         phoneNumber: user.phoneNumber || '',
         role: user.role || 'USER',
@@ -1398,6 +1708,18 @@ export class AdminController {
           txHash: d.signature,
           status: d.creditStatus,
           createdAt: d.createdAt.toISOString()
+        })),
+        recentWithdrawals: user.withdrawals.map((w) => ({
+          id: w.id,
+          reference: w.reference,
+          amountUSDC: Number(w.amountUSDC),
+          feeUSDC: Number(w.feeUSDC),
+          toAddress: w.toAddress,
+          chain: w.chain,
+          status: w.status,
+          txHash: w.txHash || null,
+          failureReason: w.failureReason || null,
+          createdAt: w.createdAt.toISOString()
         })),
         recentLedger: user.ledger.map((l) => ({
           id: l.id,
@@ -1618,6 +1940,7 @@ export class AdminController {
       body?: unknown;
       audience?: unknown;
       channel?: unknown;
+      route?: unknown;
     };
 
     const title = typeof rawBody.title === 'string' ? rawBody.title.trim() : '';
@@ -1626,6 +1949,24 @@ export class AdminController {
       return reply
         .status(400)
         .send(errorResponse('INVALID_BODY', 'Fields "title" and "body" are required non-empty strings', 400));
+    }
+
+    let route: string | undefined;
+    if (rawBody.route !== undefined && rawBody.route !== null && rawBody.route !== '') {
+      if (typeof rawBody.route !== 'string') {
+        return reply
+          .status(400)
+          .send(errorResponse('INVALID_BODY', 'Field "route" must be a string starting with "/" and at most 120 characters', 400));
+      }
+      const trimmedRoute = rawBody.route.trim();
+      if (trimmedRoute.length > 0) {
+        if (!trimmedRoute.startsWith('/') || trimmedRoute.length > 120) {
+          return reply
+            .status(400)
+            .send(errorResponse('INVALID_BODY', 'Field "route" must start with "/" and be at most 120 characters', 400));
+        }
+        route = trimmedRoute;
+      }
     }
 
     const rawAudience =
@@ -1685,7 +2026,7 @@ export class AdminController {
           title,
           body: messageBody,
           read: false,
-          data: JSON.stringify({ audience, channel, broadcastId }),
+          data: JSON.stringify({ audience, channel, broadcastId, ...(route ? { route } : {}) }),
         })),
       });
     }
@@ -1699,6 +2040,7 @@ export class AdminController {
       const pushResult = await sendBulkPushNotifications(tokens, title, messageBody, {
         type: 'ADMIN_BROADCAST',
         broadcastId,
+        ...(route ? { route } : {}),
       });
       pushSent = pushResult.sent;
       pushFailed = pushResult.failed;
@@ -1713,6 +2055,7 @@ export class AdminController {
       body: messageBody,
       audience,
       channel,
+      ...(route ? { route } : {}),
       sentAt,
       targetedUsers,
       pushSent,
@@ -1752,6 +2095,7 @@ export class AdminController {
         title,
         audience,
         channel,
+        ...(route ? { route } : {}),
         targetedUsers,
         pushSent,
         pushFailed,

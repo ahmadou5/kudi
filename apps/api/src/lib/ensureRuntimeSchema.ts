@@ -63,6 +63,7 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
     "amountUSDC" DOUBLE PRECISION NOT NULL,
     signature TEXT NOT NULL UNIQUE,
     "blockNumber" INTEGER,
+    "privyWalletId" TEXT,
     "creditStatus" TEXT NOT NULL DEFAULT 'CREDITED',
     "cashOutType" TEXT,
     "cashOutStatus" TEXT,
@@ -76,6 +77,7 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
+  addColumnIfMissing('Deposit', 'privyWalletId', 'TEXT'),
   `CREATE INDEX IF NOT EXISTS "Deposit_userId_createdAt_idx" ON "Deposit" ("userId", "createdAt")`,
   `CREATE INDEX IF NOT EXISTS "Deposit_cashOutStatus_createdAt_idx" ON "Deposit" ("cashOutStatus", "createdAt")`,
   `CREATE INDEX IF NOT EXISTS "Deposit_chain_createdAt_idx" ON "Deposit" (chain, "createdAt")`,

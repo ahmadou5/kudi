@@ -16,18 +16,47 @@ import {
   CopyButton,
   RelativeTime,
 } from '@/components/motion/primitives';
-import { formatNGN, formatUSDC } from '@/lib/format';
+import { formatNGN, formatUSDC, truncateHash } from '@/lib/format';
 import {
   Search,
   Download,
   Repeat,
   FileText,
   RefreshCw,
+  ArrowUpRight,
+  ArrowDownLeft,
 } from 'lucide-react';
+
+type TxCategoryFilter = 'ALL' | 'FIAT_PAYOUT' | 'ONCHAIN_OUT' | 'DEPOSIT';
+
+const CATEGORY_FILTERS: Array<{ key: TxCategoryFilter; label: string }> = [
+  { key: 'ALL', label: 'All' },
+  { key: 'FIAT_PAYOUT', label: 'Fiat Payouts' },
+  { key: 'ONCHAIN_OUT', label: 'On-Chain Out' },
+  { key: 'DEPOSIT', label: 'Deposits' },
+];
+
+function getTxCategory(tx: AdminSpendTransaction): 'FIAT_PAYOUT' | 'ONCHAIN_OUT' | 'DEPOSIT' | 'TRANSFER' {
+  const raw = (tx.category || '').toUpperCase();
+  if (raw === 'ONCHAIN_OUT' || raw === 'WITHDRAWAL') return 'ONCHAIN_OUT';
+  if (raw === 'DEPOSIT') return 'DEPOSIT';
+  if (raw === 'TRANSFER') return 'TRANSFER';
+  if (raw === 'FIAT_PAYOUT') return 'FIAT_PAYOUT';
+  if (tx.toAddress && tx.chain && !tx.recipientAccountNumber) return 'ONCHAIN_OUT';
+  return 'FIAT_PAYOUT';
+}
+
+function getStatusVariant(status: string): 'success' | 'warning' | 'destructive' {
+  const upper = (status || '').toUpperCase();
+  if (upper === 'SUCCESS' || upper === 'CONFIRMED' || upper === 'COMPLETED') return 'success';
+  if (upper === 'PENDING' || upper === 'PROCESSING') return 'warning';
+  return 'destructive';
+}
 
 export default function TransactionsPage() {
   const [transactions, setTransactions] = useState<AdminSpendTransaction[]>([]);
   const [loading, setLoading] = useState(true);
+  const [categoryFilter, setCategoryFilter] = useState<TxCategoryFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SUCCESS' | 'PENDING' | 'FAILED'>('ALL');
   const [providerFilter, setProviderFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -53,8 +82,10 @@ export default function TransactionsPage() {
   );
 
   const filteredTxs = transactions.filter((tx) => {
+    const cat = getTxCategory(tx);
+    if (categoryFilter !== 'ALL' && cat !== categoryFilter) return false;
     if (statusFilter !== 'ALL' && tx.status !== statusFilter) return false;
-    if (providerFilter !== 'ALL' && tx.payoutProvider !== providerFilter) return false;
+    if (providerFilter !== 'ALL' && (tx.payoutProvider || tx.chain || '') !== providerFilter) return false;
     if (fromDate || toDate) {
       const txTime = new Date(tx.createdAt).getTime();
       if (!Number.isNaN(txTime)) {
@@ -65,10 +96,14 @@ export default function TransactionsPage() {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       return (
-        tx.reference.toLowerCase().includes(q) ||
-        tx.userName.toLowerCase().includes(q) ||
-        tx.recipientAccountNumber.includes(q) ||
-        tx.recipientBankName.toLowerCase().includes(q)
+        (tx.reference || '').toLowerCase().includes(q) ||
+        (tx.userName || '').toLowerCase().includes(q) ||
+        (tx.userEmail || '').toLowerCase().includes(q) ||
+        (tx.recipientAccountNumber || '').includes(q) ||
+        (tx.recipientBankName || '').toLowerCase().includes(q) ||
+        (tx.toAddress || '').toLowerCase().includes(q) ||
+        (tx.txHash || '').toLowerCase().includes(q) ||
+        (tx.chain || '').toLowerCase().includes(q)
       );
     }
     return true;
@@ -83,6 +118,7 @@ export default function TransactionsPage() {
   const failedCount = transactions.filter((t) => t.status === 'FAILED').length;
 
   const hasFilters =
+    categoryFilter !== 'ALL' ||
     statusFilter !== 'ALL' ||
     providerFilter !== 'ALL' ||
     Boolean(searchQuery.trim()) ||
@@ -101,8 +137,8 @@ export default function TransactionsPage() {
     <PageReveal className="space-y-5 pb-12 min-w-0">
       {/* Header with single wrapping-safe control cluster (no awkward second-row Export orphan) */}
       <PageHeader
-        title="Spend Payouts"
-        subtitle="Stablecoin-to-NGN bank disbursements with rate audit trail and CSV reconciliation."
+        title="Transactions & Payouts"
+        subtitle="Stablecoin-to-NGN bank disbursements, on-chain outgoing withdrawals, and deposits with audit trail."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center rounded-lg border border-border bg-card px-2 h-8 gap-1.5">
@@ -158,21 +194,49 @@ export default function TransactionsPage() {
 
       {/* Filter Toolbar */}
       <StaggerItem index={1}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
-            <div className="relative w-full max-w-sm">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                type="text"
-                placeholder="Search reference, customer, or account..."
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setPage(1);
-                }}
-                className="pl-9 h-9 text-xs"
-              />
+        <div className="space-y-3">
+          {/* Category Filter Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Filter by transaction category"
+              className="inline-flex flex-wrap items-center rounded-lg border border-border bg-muted/50 p-0.5"
+            >
+              {CATEGORY_FILTERS.map((cat) => (
+                <button
+                  key={cat.key}
+                  type="button"
+                  onClick={() => {
+                    setCategoryFilter(cat.key);
+                    setPage(1);
+                  }}
+                  className={`rounded-md px-3 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    categoryFilter === cat.key
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {cat.label}
+                </button>
+              ))}
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 flex-1 min-w-0">
+              <div className="relative w-full max-w-sm">
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  type="text"
+                  placeholder="Search reference, customer, account, address, or tx hash..."
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setPage(1);
+                  }}
+                  className="pl-9 h-9 text-xs"
+                />
+              </div>
 
             <div
               role="group"
@@ -230,6 +294,7 @@ export default function TransactionsPage() {
             </select>
           </div>
         </div>
+        </div>
       </StaggerItem>
 
       {/* Master Payouts Table */}
@@ -253,6 +318,7 @@ export default function TransactionsPage() {
                       variant="outline"
                       size="sm"
                       onClick={() => {
+                        setCategoryFilter('ALL');
                         setStatusFilter('ALL');
                         setProviderFilter('ALL');
                         setSearchQuery('');
@@ -278,83 +344,134 @@ export default function TransactionsPage() {
                     <tr>
                       <th className="px-4 py-2.5">Reference</th>
                       <th className="px-3 py-2.5">Customer</th>
-                      <th className="px-3 py-2.5">Beneficiary</th>
+                      <th className="px-3 py-2.5">Beneficiary / Destination</th>
                       <th className="px-3 py-2.5 text-right whitespace-nowrap">USDC</th>
-                      <th className="px-3 py-2.5 text-right whitespace-nowrap">NGN Disbursed</th>
-                      <th className="px-3 py-2.5 text-center">Rail</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Settlement / Tx</th>
+                      <th className="px-3 py-2.5 text-center">Rail / Chain</th>
                       <th className="px-3 py-2.5 text-center">Status</th>
                       <th className="px-4 py-2.5 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
-                    {paginatedTxs.map((tx) => (
-                      <tr
-                        key={tx.id}
-                        onClick={() => setSelectedTx(tx)}
-                        className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors cursor-pointer"
-                      >
-                        <td className="px-4 py-3 whitespace-nowrap">
-                          <div className="font-mono font-bold text-foreground text-[11px]">
-                            {tx.reference}
-                          </div>
-                          <div className="font-mono text-[10px] text-muted-foreground mt-0.5">
-                            <RelativeTime value={tx.createdAt} showAbsolute />
-                          </div>
-                        </td>
-                        <td className="px-3 py-3">
-                          <div className="font-bold text-foreground whitespace-nowrap">
-                            {tx.userName}
-                          </div>
-                          <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[155px]" title={tx.userEmail}>
-                            {tx.userEmail}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3">
-                          <div className="font-medium text-foreground truncate max-w-[165px]">
-                            {tx.recipientBankName}
-                          </div>
-                          <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[165px]">
-                            {tx.recipientAccountNumber} · {tx.recipientAccountName}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono font-bold text-foreground whitespace-nowrap tabular-nums">
-                          {formatUSDC(tx.amountUSDC)}
-                        </td>
-                        <td className="px-3 py-3 text-right font-mono whitespace-nowrap tabular-nums">
-                          <div className="font-bold text-emerald-700 dark:text-emerald-400">
-                            {formatNGN(tx.amountNGN)}
-                          </div>
-                          <div className="text-[10px] text-muted-foreground">
-                            @ {formatNGN(tx.exchangeRateNGN, { decimals: 2 })} · Fee {formatNGN(tx.feeNGN)}
-                          </div>
-                        </td>
-                        <td className="px-3 py-3 text-center whitespace-nowrap">
-                          <Badge variant="outline">{tx.payoutProvider}</Badge>
-                        </td>
-                        <td className="px-3 py-3 text-center whitespace-nowrap">
-                          <Badge
-                            dot
-                            variant={
-                              tx.status === 'SUCCESS'
-                                ? 'success'
-                                : tx.status === 'PENDING'
-                                  ? 'warning'
-                                  : 'destructive'
-                            }
-                          >
-                            {tx.status}
-                          </Badge>
-                        </td>
-                        <td
-                          className="px-4 py-3 text-right whitespace-nowrap"
-                          onClick={(e) => e.stopPropagation()}
+                    {paginatedTxs.map((tx) => {
+                      const cat = getTxCategory(tx);
+                      const isOnChainOut = cat === 'ONCHAIN_OUT';
+                      const isDeposit = cat === 'DEPOSIT';
+                      const isOnChain = isOnChainOut || isDeposit;
+                      return (
+                        <tr
+                          key={tx.id}
+                          onClick={() => setSelectedTx(tx)}
+                          className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors cursor-pointer"
                         >
-                          <Button variant="ghost" size="sm" onClick={() => setSelectedTx(tx)}>
-                            Details
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-bold text-foreground text-[11px]">
+                                {tx.reference}
+                              </span>
+                              {isOnChainOut && (
+                                <Badge variant="warning" className="text-[9px] px-1.5 py-0">
+                                  <ArrowUpRight className="h-2.5 w-2.5" />
+                                  ON-CHAIN
+                                </Badge>
+                              )}
+                              {isDeposit && (
+                                <Badge variant="success" className="text-[9px] px-1.5 py-0">
+                                  <ArrowDownLeft className="h-2.5 w-2.5" />
+                                  DEPOSIT
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="font-mono text-[10px] text-muted-foreground mt-0.5">
+                              <RelativeTime value={tx.createdAt} showAbsolute />
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            <div className="font-bold text-foreground whitespace-nowrap">
+                              {tx.userName}
+                            </div>
+                            <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[155px]" title={tx.userEmail}>
+                              {tx.userEmail}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            {isOnChainOut ? (
+                              <div>
+                                <div className="font-mono font-medium text-foreground text-[11px]" title={tx.toAddress || ''}>
+                                  {truncateHash(tx.toAddress, 8, 6)}
+                                </div>
+                                <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[175px]">
+                                  External Wallet · {tx.chain || 'On-Chain'}
+                                </div>
+                              </div>
+                            ) : isDeposit ? (
+                              <div>
+                                <div className="font-medium text-foreground text-[11px]">
+                                  On-Chain Deposit
+                                </div>
+                                <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[175px]" title={tx.txHash || ''}>
+                                  {tx.txHash ? truncateHash(tx.txHash, 8, 6) : tx.chain || 'Custody Wallet'}
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="font-medium text-foreground truncate max-w-[165px]">
+                                  {tx.recipientBankName}
+                                </div>
+                                <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[165px]">
+                                  {tx.recipientAccountNumber} · {tx.recipientAccountName}
+                                </div>
+                              </>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono font-bold text-foreground whitespace-nowrap tabular-nums">
+                            {formatUSDC(tx.amountUSDC)}
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono whitespace-nowrap tabular-nums">
+                            {isOnChain ? (
+                              <div>
+                                <div className="font-bold text-foreground text-[11px]">
+                                  {isOnChainOut ? 'On-Chain Out' : 'On-Chain In'}
+                                </div>
+                                <div
+                                  className="text-[10px] text-muted-foreground"
+                                  title={tx.txHash || undefined}
+                                >
+                                  {tx.txHash ? `Tx ${truncateHash(tx.txHash, 6, 4)}` : 'Pending hash'}
+                                </div>
+                              </div>
+                            ) : (
+                              <>
+                                <div className="font-bold text-emerald-700 dark:text-emerald-400">
+                                  {formatNGN(tx.amountNGN)}
+                                </div>
+                                <div className="text-[10px] text-muted-foreground">
+                                  @ {formatNGN(tx.exchangeRateNGN, { decimals: 2 })} · Fee {formatNGN(tx.feeNGN)}
+                                </div>
+                              </>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-center whitespace-nowrap">
+                            <Badge variant={isOnChain ? 'silver' : 'outline'}>
+                              {isOnChain ? tx.chain || tx.payoutProvider || 'ON-CHAIN' : tx.payoutProvider}
+                            </Badge>
+                          </td>
+                          <td className="px-3 py-3 text-center whitespace-nowrap">
+                            <Badge dot variant={getStatusVariant(tx.status)}>
+                              {tx.status}
+                            </Badge>
+                          </td>
+                          <td
+                            className="px-4 py-3 text-right whitespace-nowrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <Button variant="ghost" size="sm" onClick={() => setSelectedTx(tx)}>
+                              Details
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
 
@@ -401,16 +518,7 @@ export default function TransactionsPage() {
         subtitle={selectedTx?.reference}
         headerBadge={
           selectedTx ? (
-            <Badge
-              dot
-              variant={
-                selectedTx.status === 'SUCCESS'
-                  ? 'success'
-                  : selectedTx.status === 'PENDING'
-                    ? 'warning'
-                    : 'destructive'
-              }
-            >
+            <Badge dot variant={getStatusVariant(selectedTx.status)}>
               {selectedTx.status}
             </Badge>
           ) : null
@@ -418,16 +526,18 @@ export default function TransactionsPage() {
         footer={
           selectedTx ? (
             <>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() =>
-                  window.open(`http://localhost:4000/api/v1/payout/receipt/${selectedTx.reference}`, '_blank')
-                }
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span>Digital Receipt</span>
-              </Button>
+              {getTxCategory(selectedTx) === 'FIAT_PAYOUT' && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    window.open(`http://localhost:4000/api/v1/payout/receipt/${selectedTx.reference}`, '_blank')
+                  }
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Digital Receipt</span>
+                </Button>
+              )}
               <Button variant="primary" size="sm" onClick={() => setSelectedTx(null)}>
                 Close
               </Button>
@@ -435,30 +545,37 @@ export default function TransactionsPage() {
           ) : null
         }
       >
-        {selectedTx && (
+        {selectedTx && (() => {
+          const selectedCat = getTxCategory(selectedTx);
+          const isSelectedOnChain = selectedCat === 'ONCHAIN_OUT' || selectedCat === 'DEPOSIT';
+          return (
           <div className="space-y-5 text-xs">
-            {/* Hero Disbursed Amount & Rail */}
+            {/* Hero Amount & Rail/Chain */}
             <div className="grid grid-cols-2 divide-x divide-border border-b border-border pb-4">
               <div className="pr-4">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
-                  Disbursed Amount
+                  {isSelectedOnChain ? 'On-Chain Amount' : 'Disbursed Amount'}
                 </span>
                 <p className="font-mono text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">
-                  {formatNGN(selectedTx.amountNGN)}
+                  {isSelectedOnChain ? formatUSDC(selectedTx.amountUSDC, { suffix: 'USDC' }) : formatNGN(selectedTx.amountNGN)}
                 </p>
                 <p className="text-[11px] font-mono text-muted-foreground mt-0.5 tabular-nums">
-                  {formatUSDC(selectedTx.amountUSDC)} @ {formatNGN(selectedTx.exchangeRateNGN, { decimals: 2 })}
+                  {isSelectedOnChain
+                    ? selectedCat === 'ONCHAIN_OUT'
+                      ? 'Outgoing On-Chain Withdrawal'
+                      : 'Confirmed On-Chain Deposit'
+                    : `${formatUSDC(selectedTx.amountUSDC)} @ ${formatNGN(selectedTx.exchangeRateNGN, { decimals: 2 })}`}
                 </p>
               </div>
               <div className="pl-4">
                 <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
-                  Rail &amp; Router
+                  {isSelectedOnChain ? 'Network / Chain' : 'Rail & Router'}
                 </span>
                 <p className="font-mono text-xl font-bold text-foreground mt-1">
-                  {selectedTx.payoutProvider}
+                  {isSelectedOnChain ? selectedTx.chain || selectedTx.payoutProvider || 'ON-CHAIN' : selectedTx.payoutProvider}
                 </p>
                 <p className="text-[11px] font-mono text-muted-foreground mt-0.5 tabular-nums">
-                  Fee: {formatNGN(selectedTx.feeNGN)}
+                  {isSelectedOnChain ? `Category: ${selectedCat}` : `Fee: ${formatNGN(selectedTx.feeNGN)}`}
                 </p>
               </div>
             </div>
@@ -514,27 +631,62 @@ export default function TransactionsPage() {
                   {selectedTx.userName} ({selectedTx.userEmail})
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <span className="text-muted-foreground">Beneficiary Bank</span>
-                <span className="text-foreground text-right">
-                  {selectedTx.recipientBankName} ({selectedTx.recipientBankCode})
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <span className="text-muted-foreground">Account Number</span>
-                <div className="flex items-center gap-1">
-                  <span className="font-mono font-bold text-foreground">
-                    {selectedTx.recipientAccountNumber}
-                  </span>
-                  <CopyButton value={selectedTx.recipientAccountNumber} label="Copy account number" />
-                </div>
-              </div>
-              <div className="flex items-center justify-between gap-3 py-2.5">
-                <span className="text-muted-foreground">Account Name</span>
-                <span className="text-foreground font-medium text-right">
-                  {selectedTx.recipientAccountName}
-                </span>
-              </div>
+              {isSelectedOnChain ? (
+                <>
+                  {selectedTx.chain && (
+                    <div className="flex items-center justify-between gap-3 py-2.5">
+                      <span className="text-muted-foreground">Chain</span>
+                      <Badge variant="outline">{selectedTx.chain}</Badge>
+                    </div>
+                  )}
+                  {selectedTx.toAddress && (
+                    <div className="flex items-center justify-between gap-3 py-2.5">
+                      <span className="text-muted-foreground">Destination Address</span>
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className="font-mono font-bold text-foreground truncate" title={selectedTx.toAddress}>
+                          {truncateHash(selectedTx.toAddress, 10, 8)}
+                        </span>
+                        <CopyButton value={selectedTx.toAddress} label="Copy destination address" />
+                      </div>
+                    </div>
+                  )}
+                  {selectedTx.txHash && (
+                    <div className="flex items-center justify-between gap-3 py-2.5">
+                      <span className="text-muted-foreground">Transaction Hash</span>
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className="font-mono text-emerald-700 dark:text-emerald-400 truncate" title={selectedTx.txHash}>
+                          {truncateHash(selectedTx.txHash, 10, 8)}
+                        </span>
+                        <CopyButton value={selectedTx.txHash} label="Copy transaction hash" />
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <span className="text-muted-foreground">Beneficiary Bank</span>
+                    <span className="text-foreground text-right">
+                      {selectedTx.recipientBankName} ({selectedTx.recipientBankCode})
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <span className="text-muted-foreground">Account Number</span>
+                    <div className="flex items-center gap-1">
+                      <span className="font-mono font-bold text-foreground">
+                        {selectedTx.recipientAccountNumber}
+                      </span>
+                      <CopyButton value={selectedTx.recipientAccountNumber} label="Copy account number" />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 py-2.5">
+                    <span className="text-muted-foreground">Account Name</span>
+                    <span className="text-foreground font-medium text-right">
+                      {selectedTx.recipientAccountName}
+                    </span>
+                  </div>
+                </>
+              )}
               <div className="flex items-center justify-between gap-3 py-2.5">
                 <span className="text-muted-foreground">Created At</span>
                 <RelativeTime value={selectedTx.createdAt} showAbsolute className="text-foreground" />
@@ -548,7 +700,8 @@ export default function TransactionsPage() {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
       </DrawerPanel>
     </PageReveal>
   );

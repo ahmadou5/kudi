@@ -25,6 +25,9 @@ function formatNGN(amount: number) {
 }
 
 function buildNotificationPayload(type: NotificationEventType, payload: Record<string, unknown>): NotificationPayload {
+  const resolveRoute = (fallback: string) =>
+    typeof payload.route === 'string' && payload.route.trim().length > 0 ? payload.route.trim() : fallback;
+
   switch (type) {
     case 'DEPOSIT_RECEIVED': {
       const amountUSDC = Number(payload.amountUSDC ?? 0);
@@ -37,39 +40,39 @@ function buildNotificationPayload(type: NotificationEventType, payload: Record<s
         return {
           title: 'Deposit Received',
           body: `You received ${formatNGN(amountNGN)} (${formattedUSDC} USDC) via bank transfer into your Kudi wallet.`,
-          data: { type: 'DEPOSIT_RECEIVED', depositKind: 'fiat', ...payload },
+          data: { type: 'DEPOSIT_RECEIVED', depositKind: 'fiat', ...payload, route: resolveRoute('/(tabs)/history') },
         };
       }
 
       return {
         title: 'Deposit Received',
         body: `You received ${formattedUSDC} ${tokenSymbol}${chain ? ` on ${chain}` : ''} into your Kudi wallet.`,
-        data: { type: 'DEPOSIT_RECEIVED', depositKind: 'crypto', ...payload },
+        data: { type: 'DEPOSIT_RECEIVED', depositKind: 'crypto', ...payload, route: resolveRoute('/(tabs)/history') },
       };
     }
     case 'SPEND_COMPLETED':
       return {
         title: 'Instant Payout Completed 🚀',
         body: `Successfully sent ${formatNGN(Number(payload.amountNGN ?? 0))} to ${payload.recipientAccountName ?? 'recipient'}.`,
-        data: payload,
+        data: { type: 'SPEND_COMPLETED', ...payload, route: resolveRoute('/(tabs)/history') },
       };
     case 'KYC_APPROVED':
       return {
         title: 'KYC Verified ✅',
         body: `Congratulations! Your identity has been verified and your dedicated Virtual Account is ready.`,
-        data: payload,
+        data: { type: 'KYC_APPROVED', ...payload, route: resolveRoute('/kyc') },
       };
     case 'KYC_REJECTED':
       return {
         title: 'KYC Action Required ⚠️',
         body: `Your identity verification could not be completed. Reason: ${payload.reason ?? 'Verification issue'}.`,
-        data: payload,
+        data: { type: 'KYC_REJECTED', ...payload, route: resolveRoute('/kyc') },
       };
     case 'BILL_PAYMENT_SUCCESS':
       return {
         title: 'Bill Payment Successful ⚡',
         body: `Your ${payload.billType ?? 'utility'} payment of ${formatNGN(Number(payload.amountNGN ?? 0))} was completed.`,
-        data: payload,
+        data: { type: 'BILL_PAYMENT_SUCCESS', ...payload, route: resolveRoute('/(tabs)/history') },
       };
     case 'VIRTUAL_CARD_CREATED':
       return {

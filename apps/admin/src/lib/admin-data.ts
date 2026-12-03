@@ -19,6 +19,8 @@ export type KpiCard = {
 export type AdminUser = {
   id: string;
   fullName: string;
+  username?: string | null;
+  avatarUrl?: string | null;
   email: string;
   phoneNumber: string;
   role?: string;
@@ -55,6 +57,18 @@ export type AdminUser = {
     status: string;
     createdAt: string;
   }>;
+  recentWithdrawals?: Array<{
+    id: string;
+    reference: string;
+    amountUSDC: number;
+    feeUSDC?: number;
+    toAddress: string;
+    chain: string;
+    status: string;
+    txHash?: string | null;
+    failureReason?: string | null;
+    createdAt: string;
+  }>;
   recentLedger?: Array<{
     id: string;
     type: string;
@@ -88,6 +102,10 @@ export type AdminSpendTransaction = {
   sweepTxHash?: string | null;
   sweepError?: string | null;
   sweepAttemptCount?: number;
+  category?: 'FIAT_PAYOUT' | 'ONCHAIN_OUT' | 'DEPOSIT' | 'TRANSFER' | string;
+  chain?: string | null;
+  toAddress?: string | null;
+  txHash?: string | null;
   createdAt: string;
 };
 
@@ -241,6 +259,7 @@ export type AdminNotification = {
   targetedUsers?: number;
   pushSent?: number;
   pushFailed?: number;
+  route?: string | null;
 };
 
 export type AdminSettings = {

@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageHeader } from '@/components/ui/skeleton';
 import { PageReveal, StaggerItem, RelativeTime } from '@/components/motion/primitives';
-import { Megaphone, Send, CheckCircle2, AlertCircle, Smartphone, Mail, Bell } from 'lucide-react';
+import { Megaphone, Send, CheckCircle2, AlertCircle, Smartphone, Mail, Bell, Link2 } from 'lucide-react';
 
 function getAuthToken(): string | null {
   if (typeof document !== 'undefined') {
@@ -26,16 +26,31 @@ const AUDIENCE_LABELS: Record<'ALL' | 'TIER_2' | 'ACTIVE_DEPOSITORS', string> = 
   ACTIVE_DEPOSITORS: 'Active Depositors',
 };
 
+const ROUTE_PRESETS: Array<{ label: string; value: string }> = [
+  { label: 'None (Open App)', value: '' },
+  { label: 'Recent Activity (/(tabs)/history)', value: '/(tabs)/history' },
+  { label: 'Notifications (/notifications)', value: '/notifications' },
+  { label: 'Deposit (/(tabs)/deposit)', value: '/(tabs)/deposit' },
+  { label: 'Insights (/(tabs)/insights)', value: '/(tabs)/insights' },
+  { label: 'Settings (/settings)', value: '/settings' },
+  { label: 'Referral (/referral)', value: '/referral' },
+  { label: 'Custom...', value: '__CUSTOM__' },
+];
+
 export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<AdminNotification[]>([]);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [audience, setAudience] = useState<'ALL' | 'TIER_2' | 'ACTIVE_DEPOSITORS'>('ALL');
   const [channel, setChannel] = useState<'PUSH' | 'EMAIL' | 'IN_APP'>('PUSH');
+  const [routePreset, setRoutePreset] = useState<string>('');
+  const [customRoute, setCustomRoute] = useState<string>('');
   const [sending, setSending] = useState(false);
   const [sentSuccess, setSentSuccess] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const selectedRoute = routePreset === '__CUSTOM__' ? customRoute.trim() : routePreset;
 
   useEffect(() => {
     loadNotifications().then(setNotifications);
@@ -64,6 +79,7 @@ export default function NotificationsPage() {
           body: trimmedBody,
           audience,
           channel,
+          route: selectedRoute || undefined,
         }),
       });
 
@@ -78,9 +94,14 @@ export default function NotificationsPage() {
       }
 
       const record = (payload?.data ?? payload) as AdminNotification;
-      setNotifications((prev) => [record, ...prev]);
+      setNotifications((prev) => [
+        { ...record, route: record.route ?? (selectedRoute || null) },
+        ...prev,
+      ]);
       setTitle('');
       setBody('');
+      setRoutePreset('');
+      setCustomRoute('');
       setSentSuccess(true);
       setTimeout(() => setSentSuccess(false), 1200);
 
@@ -219,6 +240,50 @@ export default function NotificationsPage() {
                 />
               </div>
 
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="broadcast-route"
+                    className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block"
+                  >
+                    Tap Action / Deep-Link Route <span className="normal-case opacity-75">(Optional)</span>
+                  </label>
+                  {selectedRoute && (
+                    <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                      → {selectedRoute}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="Target deep-link route presets">
+                  {ROUTE_PRESETS.map((preset) => {
+                    const active = routePreset === preset.value;
+                    return (
+                      <button
+                        key={preset.value || 'none'}
+                        type="button"
+                        onClick={() => setRoutePreset(preset.value)}
+                        className={`rounded-md border px-2.5 py-1 font-mono text-[10.5px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                          active
+                            ? 'border-emerald-500/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 font-bold'
+                            : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {routePreset === '__CUSTOM__' && (
+                  <Input
+                    id="broadcast-route"
+                    placeholder="e.g., /settings/rates or /(tabs)/history"
+                    value={customRoute}
+                    onChange={(e) => setCustomRoute(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                )}
+              </div>
+
               <div className="flex justify-end pt-1">
                 <Button
                   type="submit"
@@ -279,6 +344,14 @@ export default function NotificationsPage() {
                 <p className="text-[11.5px] text-muted-foreground leading-relaxed break-words">
                   {previewBody}
                 </p>
+                {selectedRoute && (
+                  <div className="pt-1">
+                    <span className="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                      <Link2 className="h-2.5 w-2.5 shrink-0" />
+                      <span>Tap → {selectedRoute}</span>
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="border-t border-border pt-3 flex items-center justify-between text-[11px] font-mono text-muted-foreground">
@@ -338,6 +411,13 @@ export default function NotificationsPage() {
                         <div className="text-[11px] text-muted-foreground mt-0.5 line-clamp-2">
                           {n.body}
                         </div>
+                        {n.route && (
+                          <div className="mt-1.5">
+                            <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                              <span>→ {n.route}</span>
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3.5 text-center whitespace-nowrap">
                         <Badge variant="outline">{n.audience}</Badge>

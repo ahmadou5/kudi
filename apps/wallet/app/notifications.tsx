@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
+import { safeGoBack } from '../src/lib/lastRoute';
 import * as Clipboard from 'expo-clipboard';
 import {
   ArrowLeft,
@@ -479,7 +480,7 @@ export default function NotificationsFeedScreen() {
     <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.bg }]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => safeGoBack(router)}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           hitSlop={12}
