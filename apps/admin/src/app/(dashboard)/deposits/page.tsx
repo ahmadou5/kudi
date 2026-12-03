@@ -1,7 +1,18 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { loadDeposits, loadOperatorAlerts, loadSweepHealth, loadPublicSweepHealth, requeueSweep, recheckSweep, AdminDeposit, OperatorAlert, SweepHealth } from '@/lib/admin-data';
+import {
+  loadDeposits,
+  loadOperatorAlerts,
+  loadSweepHealth,
+  loadPublicSweepHealth,
+  requeueSweep,
+  recheckSweep,
+  resolveOperatorAlert,
+  AdminDeposit,
+  OperatorAlert,
+  SweepHealth,
+} from '@/lib/admin-data';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -29,7 +40,20 @@ export default function DepositsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [requeueing, setRequeueing] = useState<string | null>(null);
   const [rechecking, setRechecking] = useState<string | null>(null);
+  const [resolvingAlertId, setResolvingAlertId] = useState<string | null>(null);
   const [selectedDeposit, setSelectedDeposit] = useState<AdminDeposit | null>(null);
+
+  async function handleResolveAlert(alertId: string) {
+    setResolvingAlertId(alertId);
+    try {
+      await resolveOperatorAlert(alertId);
+      setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    } catch {
+      // keep visible if failed
+    } finally {
+      setResolvingAlertId(null);
+    }
+  }
 
   async function refreshDeposits() {
     const [data, alertData, healthData, publicHealthData] = await Promise.all([
@@ -91,35 +115,29 @@ export default function DepositsPage() {
 
   return (
     <div className="space-y-6 pb-12">
-      {/* Header Info Banner */}
-      <div className="rounded-2xl border border-silver-400/20 bg-muted/40 p-5 backdrop-blur-md">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <h3 className="font-display text-xl font-bold text-foreground">Multi-Chain Custody Listeners</h3>
-              <Badge variant="silver" className="font-mono text-[10px]">
-                Track A · Privy KMS
-              </Badge>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1 max-w-2xl leading-relaxed">
-              Deposits are polled via EVM RPC & Solana SPL WebSocket listeners in{' '}
-              <span className="font-mono text-foreground">apps/worker/chainDepositProcessor.ts</span>. Confirmed deposits
-              instantly credit customer balances in the float ledger. Sweep state below shows whether treasury backing is complete or needs operator action.
-            </p>
+      {/* Page Header (Expo.dev style) */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-[20px] font-bold tracking-tight text-foreground">On-Chain Deposits</h1>
+            <Badge variant="outline">Track A · Privy KMS</Badge>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
-            <div className="rounded-xl border border-border/60 bg-card p-3 text-right">
-              <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider block">Swept</span>
-              <span className="font-mono text-base font-bold text-emerald-400">
-                {sweepHealth ? `$${sweepHealth.summary.sweptUSDC.toFixed(0)}` : (sweepSummary.SWEPT || 0)}
-              </span>
-            </div>
-            <div className="rounded-xl border border-border/60 bg-card p-3 text-right">
-              <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider block">Needs Action</span>
-              <span className="font-mono text-base font-bold text-amber-300">
-                {sweepHealth ? sweepHealth.summary.exhaustedCount : exhausted.length}
-              </span>
-            </div>
+          <p className="text-[13px] text-muted-foreground mt-0.5">
+            Multi-chain custody inflows, ledger credits, and treasury sweep backing status.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="rounded-md border border-border bg-card px-3 py-1.5 text-right">
+            <span className="font-mono text-[10px] uppercase text-muted-foreground block">Swept</span>
+            <span className="font-mono text-sm font-bold text-emerald-400">
+              {sweepHealth ? `$${sweepHealth.summary.sweptUSDC.toFixed(0)}` : (sweepSummary.SWEPT || 0)}
+            </span>
+          </div>
+          <div className="rounded-md border border-border bg-card px-3 py-1.5 text-right">
+            <span className="font-mono text-[10px] uppercase text-muted-foreground block">Needs Action</span>
+            <span className="font-mono text-sm font-bold text-amber-400">
+              {sweepHealth ? sweepHealth.summary.exhaustedCount : exhausted.length}
+            </span>
           </div>
         </div>
       </div>
@@ -217,12 +235,23 @@ export default function DepositsPage() {
                   <div key={alert.id} className="rounded-lg border border-border/60 bg-card/70 p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-xs font-semibold text-foreground">{alert.title}</span>
-                      <Badge
-                        variant={alert.severity === 'HIGH' || alert.severity === 'CRITICAL' ? 'warning' : 'silver'}
-                        className="text-[10px]"
-                      >
-                        {alert.severity}
-                      </Badge>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Badge
+                          variant={alert.severity === 'HIGH' || alert.severity === 'CRITICAL' ? 'warning' : 'silver'}
+                          className="text-[10px]"
+                        >
+                          {alert.severity}
+                        </Badge>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={resolvingAlertId === alert.id}
+                          onClick={() => void handleResolveAlert(alert.id)}
+                          className="h-6 px-2 text-[10px]"
+                        >
+                          {resolvingAlertId === alert.id ? '...' : 'Resolve'}
+                        </Button>
+                      </div>
                     </div>
                     <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{alert.body}</p>
                   </div>
@@ -252,19 +281,21 @@ export default function DepositsPage() {
             <RefreshCw className="h-3.5 w-3.5" />
             Refresh
           </Button>
-          {['ALL', 'Monad', 'Solana', 'Polygon'].map((chain) => (
-            <button
-              key={chain}
-              onClick={() => setChainFilter(chain)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                chainFilter === chain
-                  ? 'bg-foreground text-background shadow-xs'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              {chain}
-            </button>
-          ))}
+          <div className="inline-flex items-center rounded-lg border border-border bg-muted/60 p-0.5">
+            {['ALL', 'Monad', 'Solana', 'Polygon'].map((chain) => (
+              <button
+                key={chain}
+                onClick={() => setChainFilter(chain)}
+                className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                  chainFilter === chain
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {chain}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -279,34 +310,34 @@ export default function DepositsPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-border/70 bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              <thead className="border-b border-border bg-muted/40 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-3">Transaction Hash</th>
-                  <th className="px-4 py-3">Chain & Token</th>
-                  <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3 text-right">Amount Received</th>
-                  <th className="px-4 py-3 text-center">Confirmations</th>
-                  <th className="px-4 py-3 text-center">Ledger Credit</th>
-                  <th className="px-4 py-3 text-center">Sweep</th>
-                  <th className="px-4 py-3 text-right">Timestamp</th>
+                  <th className="px-3 py-2.5">Tx Hash</th>
+                  <th className="px-3 py-2.5">Chain</th>
+                  <th className="px-3 py-2.5">Customer</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Amount</th>
+                  <th className="px-3 py-2.5 text-center whitespace-nowrap">Confs</th>
+                  <th className="px-3 py-2.5 text-center">Credit</th>
+                  <th className="px-3 py-2.5 text-center">Sweep</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Time</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/30">
+              <tbody className="divide-y divide-border">
                 {filtered.map((dep) => (
                   <tr
                     key={dep.id}
-                    className="hover:bg-muted/40 transition-colors cursor-pointer"
+                    className="hover:bg-muted/30 transition-colors cursor-pointer"
                     onClick={() => setSelectedDeposit(dep)}
                   >
-                    <td className="px-4 py-3.5">
-                      <div className="flex items-center gap-2 font-mono text-[11px] font-semibold text-foreground">
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-foreground">
                         <span>
-                          {dep.txHash.length > 24
-                            ? `${dep.txHash.slice(0, 16)}...${dep.txHash.slice(-8)}`
+                          {dep.txHash.length > 16
+                            ? `${dep.txHash.slice(0, 8)}...${dep.txHash.slice(-6)}`
                             : dep.txHash}
                         </span>
                         <ExternalLink
-                          className="h-3 w-3 text-muted-foreground opacity-60 hover:opacity-100 cursor-pointer"
+                          className="h-3 w-3 text-muted-foreground opacity-60 hover:opacity-100 cursor-pointer shrink-0"
                           onClick={(e) => {
                             e.stopPropagation();
                             const isSolana = dep.chain.toLowerCase().includes('solana');
@@ -318,10 +349,10 @@ export default function DepositsPage() {
                         />
                       </div>
                     </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-foreground">{dep.chain}</span>
-                        <Badge variant={dep.chain.includes('Monad') ? 'silver' : 'outline'} className="text-[10px]">
+                    <td className="px-3 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-medium text-foreground">{dep.chain}</span>
+                        <Badge variant={dep.chain.includes('Monad') ? 'silver' : 'outline'}>
                           {dep.token}
                         </Badge>
                       </div>

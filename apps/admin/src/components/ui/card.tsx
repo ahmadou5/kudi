@@ -11,18 +11,26 @@ export function Card({ className, title, subtitle, headerAction, children, ...pr
   return (
     <div
       className={cn(
-        'rounded-2xl border border-border/70 bg-card/90 p-5 shadow-xs backdrop-blur-md transition-all',
+        'rounded-lg border border-border bg-card p-5',
         className
       )}
       {...props}
     >
       {(title || subtitle || headerAction) && (
-        <div className="flex items-start justify-between gap-4 mb-4 pb-3 border-b border-border/40">
-          <div>
-            {title && <h3 className="font-display text-xl font-bold tracking-tight text-foreground">{title}</h3>}
-            {subtitle && <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>}
+        <div className="flex items-start justify-between gap-4 mb-4 pb-3 border-b border-border">
+          <div className="min-w-0">
+            {title && (
+              <h3 className="text-[14px] font-semibold tracking-tight text-foreground leading-snug">
+                {title}
+              </h3>
+            )}
+            {subtitle && (
+              <p className="text-[12px] text-muted-foreground mt-0.5 leading-normal">
+                {subtitle}
+              </p>
+            )}
           </div>
-          {headerAction && <div>{headerAction}</div>}
+          {headerAction && <div className="shrink-0">{headerAction}</div>}
         </div>
       )}
       {children}

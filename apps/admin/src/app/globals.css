@@ -1,83 +1,61 @@
-@import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Smooch+Sans:wght@300;400;500;600;700;800;900&family=Inter:wght@300;400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* ─── DARK THEME (Default for Metropolis Obsidian Console) ─── */
-:root {
-  --background: 232 25% 4%;       /* #090A0F */
-  --foreground: 210 40% 98%;      /* #F8FAFC */
-  --card: 228 20% 8%;             /* #11131A */
-  --card-foreground: 210 40% 98%;
-  --popover: 228 20% 8%;
-  --popover-foreground: 210 40% 98%;
-  --primary: 215 28% 85%;         /* #CBD5E1 Metallic Silver */
-  --primary-foreground: 222 47% 11%;
-  --secondary: 228 15% 14%;       /* #1E222D */
-  --secondary-foreground: 210 40% 98%;
-  --muted: 228 15% 12%;           /* #161822 */
-  --muted-foreground: 215 16% 65%;/* #94A3B8 */
-  --accent: 215 28% 85%;
-  --accent-foreground: 222 47% 11%;
-  --destructive: 0 84% 60%;       /* #EF4444 */
-  --destructive-foreground: 0 0% 100%;
-  --border: 220 15% 16%;          /* rgba(255,255,255,0.12) */
-  --input: 220 15% 16%;
-  --ring: 215 28% 85%;
-  --success: 152 76% 40%;         /* #10B981 */
-  --warning: 38 92% 50%;          /* #F59E0B */
-  --radius: 1rem;
-}
-
-/* ─── EXPLICIT DARK CLASS ─── */
+/* ─── EXPO.DEV-INSPIRED DARK THEME + KUDI WALLET TYPOGRAPHY ─── */
+:root,
 .dark {
-  --background: 232 25% 4%;
-  --foreground: 210 40% 98%;
-  --card: 228 20% 8%;
-  --card-foreground: 210 40% 98%;
-  --popover: 228 20% 8%;
-  --popover-foreground: 210 40% 98%;
-  --primary: 215 28% 85%;
-  --primary-foreground: 222 47% 11%;
-  --secondary: 228 15% 14%;
-  --secondary-foreground: 210 40% 98%;
-  --muted: 228 15% 12%;
-  --muted-foreground: 215 16% 65%;
-  --accent: 215 28% 85%;
-  --accent-foreground: 222 47% 11%;
-  --destructive: 0 84% 60%;
-  --destructive-foreground: 0 0% 100%;
-  --border: 220 15% 16%;
-  --input: 220 15% 16%;
-  --ring: 215 28% 85%;
-  --success: 152 76% 40%;
-  --warning: 38 92% 50%;
+  --background: 210 10% 6%;        /* #0D0F10 — Inset main canvas (matches expo.dev) */
+  --sidebar: 210 9% 8.5%;          /* #141618 — Outer shell & collapsible rail */
+  --foreground: 210 20% 96%;       /* #F2F4F7 */
+  --card: 210 10% 8%;              /* #121416 — Flat crisp panel */
+  --card-foreground: 210 20% 96%;
+  --popover: 210 10% 10.5%;        /* #181B1E — Floating popovers/menus */
+  --popover-foreground: 210 20% 96%;
+  --primary: 210 20% 96%;          /* #F2F4F7 — High-contrast monochrome pill CTA */
+  --primary-foreground: 210 10% 6%;
+  --secondary: 210 9% 13.5%;       /* #1F2226 */
+  --secondary-foreground: 210 20% 94%;
+  --muted: 210 9% 11.5%;           /* #1B1E21 */
+  --muted-foreground: 210 8% 58%;  /* #8B939C */
+  --accent: 152 69% 48%;           /* #26CF7E — Kudi Emerald */
+  --accent-foreground: 210 10% 6%;
+  --destructive: 0 78% 65%;        /* #EB5E5E */
+  --destructive-foreground: 210 20% 98%;
+  --border: 210 9% 16%;            /* #25292D — Subtle 1px hairline */
+  --input: 210 9% 18%;
+  --ring: 210 20% 88%;
+  --success: 152 69% 48%;
+  --warning: 40 94% 55%;
+  --radius: 0.75rem;
 }
 
-/* ─── LIGHT THEME (White + Dark Slate + Metallic Silver) ─── */
+/* ─── LIGHT THEME ─── */
 html:not(.dark) {
-  --background: 0 0% 100%;        /* Pure White #FFFFFF */
-  --foreground: 222 47% 11%;      /* Dark Slate #0F172A */
-  --card: 210 40% 98%;            /* Ultra Light Gray #F8FAFC */
-  --card-foreground: 222 47% 11%;
+  --background: 0 0% 100%;
+  --sidebar: 210 16% 97%;
+  --foreground: 210 20% 10%;
+  --card: 0 0% 100%;
+  --card-foreground: 210 20% 10%;
   --popover: 0 0% 100%;
-  --popover-foreground: 222 47% 11%;
-  --primary: 222 47% 11%;         /* Dark Slate Primary in Light mode */
+  --popover-foreground: 210 20% 10%;
+  --primary: 210 20% 10%;
   --primary-foreground: 0 0% 100%;
-  --secondary: 214 32% 93%;
-  --secondary-foreground: 222 47% 11%;
-  --muted: 210 40% 95%;
-  --muted-foreground: 215 16% 47%;/* #64748B */
-  --accent: 215 28% 50%;
+  --secondary: 210 14% 94%;
+  --secondary-foreground: 210 20% 12%;
+  --muted: 210 16% 96%;
+  --muted-foreground: 210 10% 45%;
+  --accent: 158 76% 36%;
   --accent-foreground: 0 0% 100%;
-  --destructive: 0 84% 55%;
+  --destructive: 0 78% 54%;
   --destructive-foreground: 0 0% 100%;
-  --border: 214 32% 88%;
-  --input: 214 32% 88%;
-  --ring: 222 47% 11%;
-  --success: 152 76% 36%;
-  --warning: 38 92% 44%;
+  --border: 210 14% 89%;
+  --input: 210 14% 85%;
+  --ring: 210 20% 10%;
+  --success: 158 76% 36%;
+  --warning: 38 92% 48%;
 }
 
 * {
@@ -94,47 +72,59 @@ html:not(.dark) {
 }
 
 body {
-  @apply bg-background text-foreground antialiased font-sans;
+  @apply bg-sidebar text-foreground antialiased font-mono text-[12.5px] leading-5;
+  font-family: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: -0.015em;
   min-height: 100vh;
-  transition: background-color 0.25s ease, color 0.25s ease;
 }
 
+/* Wallet-aligned Space Mono display & headings (SpaceMono_400Regular) */
 h1, h2, h3, h4, .font-display {
-  font-family: 'Smooch Sans', sans-serif;
-  letter-spacing: -0.01em;
+  font-family: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 400;
+  letter-spacing: -0.02em;
 }
 
 .font-mono {
-  font-family: 'Share Tech Mono', monospace;
+  font-family: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
 }
 
-/* Animations */
+/* Expo.dev-style smooth shimmer loading skeleton */
+@keyframes kudiShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    hsl(var(--muted)) 25%,
+    hsl(var(--secondary)) 50%,
+    hsl(var(--muted)) 75%
+  );
+  background-size: 200% 100%;
+  animation: kudiShimmer 1.6s ease-in-out infinite;
+}
+
 @keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes slideUp {
-  from {
-    opacity: 0;
-    transform: translateY(12px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.25s ease-out forwards;
+  animation: fadeIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .animate-slide-up {
-  animation: slideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: slideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }

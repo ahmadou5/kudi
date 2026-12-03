@@ -1,17 +1,19 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { loadPayoutRails, AdminPayoutRail } from '@/lib/admin-data';
+import { loadPayoutRails, setActivePayoutProvider, AdminPayoutRail } from '@/lib/admin-data';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Building2, CheckCircle2, Download, ShieldCheck, Zap, ArrowRight } from 'lucide-react';
+import { Building2, CheckCircle2, AlertCircle, Download, ArrowRight } from 'lucide-react';
 
 export default function WalletRailsPage() {
   const [rails, setRails] = useState<AdminPayoutRail[]>([]);
-  const [activeRailId, setActiveRailId] = useState<string>('PAYSTACK');
+  const [activeRailId, setActiveRailId] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [switching, setSwitching] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     loadPayoutRails().then((data) => {
@@ -23,45 +25,39 @@ export default function WalletRailsPage() {
   }, []);
 
   const handleSetActive = async (id: string) => {
+    setSwitching(id);
+    setError(null);
+    setFeedback(null);
     try {
-      await fetch('/api/admin/set-active-provider', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ providerId: id }),
-      });
+      await setActivePayoutProvider(id);
       setActiveRailId(id);
       setRails((prev) => prev.map((r) => ({ ...r, active: r.id === id })));
-      setFeedback(`Active primary payout rail switched to ${id}`);
+      setFeedback(`Active primary payout rail switched to ${id}.`);
       setTimeout(() => setFeedback(null), 4000);
-    } catch {
-      setActiveRailId(id);
-      setRails((prev) => prev.map((r) => ({ ...r, active: r.id === id })));
-      setFeedback(`Active primary payout rail switched to ${id} (mock mode)`);
-      setTimeout(() => setFeedback(null), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Failed to switch payout rail to ${id}`);
+    } finally {
+      setSwitching(null);
     }
   };
 
   const exportCSV = () => {
-    window.open('http://localhost:4000/api/v1/admin/reconciliation/export-csv', '_blank');
+    window.open('/api/admin/reconciliation/export-csv', '_blank');
   };
 
   return (
     <div className="space-y-6 pb-12">
-      {/* Information and Quick Export Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 rounded-2xl border border-silver-400/20 bg-muted/40 p-5 backdrop-blur-md">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2">
-            <Building2 className="h-5 w-5 text-emerald-400" />
-            <h3 className="font-display text-xl font-bold text-foreground">Multi-Provider Payout Rails & Treasury</h3>
-          </div>
-          <p className="text-xs text-muted-foreground mt-1 max-w-2xl leading-relaxed">
-            Transfers are routed via the primary active provider. If timeouts or gateway downtime occurs, the registry
-            automatically fails over through the configured sequence: Bachs → Squad.
+          <h1 className="text-[20px] font-bold tracking-tight text-foreground">Payout Rails & Treasury</h1>
+          <p className="text-[13px] text-muted-foreground mt-0.5">
+            Primary NGN disbursement provider selection and hot automatic failover order.
           </p>
         </div>
-        <Button variant="primary" onClick={exportCSV} className="gap-2 shrink-0 text-xs font-semibold">
-          <Download className="h-4 w-4" />
-          <span>Export Compliance Audit CSV</span>
+        <Button variant="primary" size="sm" onClick={exportCSV}>
+          <Download className="h-3.5 w-3.5" />
+          <span>Export Audit CSV</span>
         </Button>
       </div>
 
@@ -72,8 +68,15 @@ export default function WalletRailsPage() {
         </div>
       )}
 
+      {error && (
+        <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-400 font-semibold flex items-center gap-2 animate-fade-in">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
       {/* Provider Rails Cards Grid */}
-      <div className="grid gap-6 md:grid-cols-3">
+      <div className={`grid gap-6 ${rails.length <= 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
         {rails.map((rail) => {
           const isPrimary = activeRailId === rail.id;
           return (

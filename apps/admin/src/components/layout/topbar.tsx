@@ -3,10 +3,22 @@
 import { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { LogOut, Search, Bell, Sun, Moon, Download, AlertTriangle } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { LogOut, Search, Sun, Moon, Download, ChevronRight } from 'lucide-react';
 import { CommandSearchModal } from './command-search-modal';
 import { loadMaintenanceConfig } from '@/lib/admin-data';
+
+const ROUTE_LABELS: Record<string, { section: string; label: string }> = {
+  '/dashboard': { section: 'Overview', label: 'Dashboard' },
+  '/transactions': { section: 'Overview', label: 'Spend Payouts' },
+  '/deposits': { section: 'Overview', label: 'On-Chain Deposits' },
+  '/users': { section: 'Overview', label: 'Users & Wallets' },
+  '/kyc': { section: 'Overview', label: 'KYC Compliance' },
+  '/wallet': { section: 'Treasury', label: 'Payout Rails' },
+  '/rates': { section: 'Treasury', label: 'FX Rate Engine' },
+  '/chains': { section: 'Treasury', label: 'Chains & Custody' },
+  '/notifications': { section: 'System', label: 'Broadcasts' },
+  '/settings': { section: 'System', label: 'Settings & Audit' },
+};
 
 export function Topbar() {
   const pathname = usePathname();
@@ -18,15 +30,14 @@ export function Topbar() {
   useEffect(() => {
     let active = true;
     const check = () => {
-      loadMaintenanceConfig().then((m) => {
-        if (active && m) {
-          setMaintenanceActive(Boolean(m.enabled));
-        }
-      }).catch(() => {});
+      loadMaintenanceConfig()
+        .then((m) => {
+          if (active && m) setMaintenanceActive(Boolean(m.enabled));
+        })
+        .catch(() => {});
     };
-
     check();
-    const interval = setInterval(check, 15000);
+    const interval = setInterval(check, 20000);
     return () => {
       active = false;
       clearInterval(interval);
@@ -56,59 +67,9 @@ export function Topbar() {
     }
   };
 
-  const titleMap: Record<string, { title: string; subtitle: string }> = {
-    '/dashboard': {
-      title: 'Operations Dashboard',
-      subtitle: 'Real-time telemetry for multi-chain deposits, rate oracle feeds, and NGN payouts',
-    },
-    '/transactions': {
-      title: 'Spend & Payout Transactions',
-      subtitle: 'Audit log of crypto-to-Naira disbursements to Nigerian commercial bank accounts',
-    },
-    '/deposits': {
-      title: 'On-Chain Custody Deposits',
-      subtitle: 'Live listener feeds from Monad Metropolis Testnet (AUSD) and Solana (USDC)',
-    },
-    '/users': {
-      title: 'Customer Directory & Accounts',
-      subtitle: 'Manage user profiles, linked deposit wallets, virtual accounts, and ledger float',
-    },
-    '/kyc': {
-      title: 'KYC Compliance Desk',
-      subtitle: 'Dojah / Sumsub BVN & NIN identity verification review queue',
-    },
-    '/wallet': {
-      title: 'Payout Rails & Failover',
-      subtitle: 'Configure primary payout rail (Bachs, Squad) and treasury liquidity',
-    },
-    '/rates': {
-      title: 'Rate Engine & Spreads',
-      subtitle: 'Live Binance & Bybit P2P market price polling and manual rate overrides',
-    },
-    '/chains': {
-      title: 'Custody & Chain Configuration',
-      subtitle: 'Manage RPC endpoints, token contracts, and confirmation thresholds dynamically',
-    },
-    '/notifications': {
-      title: 'Broadcast Alerts & Push Notifications',
-      subtitle: 'Dispatch transactional alerts and marketing messages to Expo mobile wallets',
-    },
-    '/settings': {
-      title: 'System Health & Settings',
-      subtitle: 'Platform infrastructure status, maintenance mode toggles, and compliance audit logs',
-    },
-  };
-
-  const section = pathname.split('/').filter(Boolean)[0] ?? 'dashboard';
-  const pageMeta =
-    pathname.includes('/users/')
-      ? { title: 'User Account Details', subtitle: 'Detailed profile, custody addresses, and ledger activity' }
-      : pathname.includes('/transactions/')
-      ? { title: 'Transaction Details', subtitle: 'Disbursement settlement trail and banking proof of payment' }
-      : titleMap[pathname] ?? titleMap[`/${section}`] ?? {
-          title: 'Operations Console',
-          subtitle: 'Kudi Metropolis admin operations and treasury management',
-        };
+  const baseSegment = '/' + (pathname.split('/').filter(Boolean)[0] ?? 'dashboard');
+  const routeInfo = ROUTE_LABELS[baseSegment] ?? { section: 'Console', label: 'Operations' };
+  const isUserDetail = pathname.startsWith('/users/') && pathname.split('/').filter(Boolean).length > 1;
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });
@@ -117,97 +78,84 @@ export function Topbar() {
   }
 
   const handleExportCSV = () => {
-    window.open('http://localhost:4000/api/v1/admin/reconciliation/export-csv', '_blank');
+    window.open('/api/admin/reconciliation/export-csv', '_blank');
   };
 
   return (
     <>
       {maintenanceActive && (
-        <div className="sticky top-0 z-40 bg-rose-500/15 border-b border-rose-500/30 px-4 py-2 text-rose-300 text-xs font-medium flex items-center justify-between backdrop-blur-md">
+        <div className="bg-destructive/15 border-b border-destructive/30 px-4 py-1.5 text-destructive text-xs font-medium flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span className="flex h-2 w-2 rounded-full bg-rose-500 animate-pulse" />
-            <span>
-              <strong>MAINTENANCE MODE ACTIVE:</strong> Customer mobile apps are locked behind the upgrade screen.
-            </span>
+            <span className="h-1.5 w-1.5 rounded-full bg-destructive" />
+            <span>Maintenance mode is active. Customer mobile apps are locked.</span>
           </div>
-          <Link
-            href="/settings"
-            className="text-[11px] underline hover:text-white font-bold transition-colors"
-          >
-            Manage Status &rarr;
+          <Link href="/settings" className="underline hover:opacity-80 font-semibold">
+            Manage
           </Link>
         </div>
       )}
 
-      <header className="sticky top-0 z-30 border-b border-border/80 bg-background/90 px-4 py-3 backdrop-blur-xl md:px-6 lg:px-8">
-        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-4">
-          {/* Title & Subtitle */}
-          <div>
-            <h1 className="font-display text-2xl font-bold tracking-tight text-foreground md:text-3xl">
-              {pageMeta.title}
-            </h1>
-            <p className="text-xs text-muted-foreground hidden sm:block">
-              {pageMeta.subtitle}
-            </p>
-          </div>
+      <header className="sticky top-0 z-30 h-14 border-b border-border bg-background/95 px-4 md:px-6 flex items-center justify-between gap-4">
+        {/* Expo.dev-style Breadcrumbs */}
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-[13px] min-w-0">
+          <Link href="/dashboard" className="text-muted-foreground hover:text-foreground transition-colors">
+            {routeInfo.section}
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+          {isUserDetail ? (
+            <>
+              <Link href="/users" className="text-muted-foreground hover:text-foreground transition-colors">
+                {routeInfo.label}
+              </Link>
+              <ChevronRight className="h-3.5 w-3.5 text-muted-foreground/60 shrink-0" />
+              <span className="font-medium text-foreground truncate">Account Detail</span>
+            </>
+          ) : (
+            <span className="font-medium text-foreground truncate">{routeInfo.label}</span>
+          )}
+        </nav>
 
-          {/* Header Action Controls */}
-          <div className="flex items-center gap-2.5">
-            {/* Command Search Bar Pill */}
-            <button
-              id="global-search-trigger"
-              onClick={() => setSearchOpen(true)}
-              className="flex items-center gap-2.5 rounded-xl border border-border/80 bg-card px-3.5 py-2 text-xs font-medium text-muted-foreground shadow-xs transition-all hover:border-silver-400/40 hover:text-foreground focus:outline-none cursor-pointer"
-            >
-              <Search className="h-3.5 w-3.5 text-muted-foreground" />
-              <span className="hidden sm:inline">Search anything...</span>
-              <kbd className="ml-1 rounded border border-border/80 bg-muted px-1.5 py-0.5 text-[10px] font-mono text-muted-foreground">
-                ⌘K
-              </kbd>
-            </button>
+        {/* Right Controls */}
+        <div className="flex items-center gap-2">
+          <button
+            id="global-search-trigger"
+            onClick={() => setSearchOpen(true)}
+            className="flex items-center gap-2 h-8 rounded-md border border-border bg-card px-2.5 text-xs text-muted-foreground hover:text-foreground hover:border-muted-foreground/40 transition-colors cursor-pointer"
+          >
+            <Search className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Search...</span>
+            <kbd className="rounded border border-border bg-muted px-1 py-0.5 text-[10px] font-mono text-muted-foreground">
+              ⌘K
+            </kbd>
+          </button>
 
-            {/* Quick Export Button */}
-            <button
-              onClick={handleExportCSV}
-              title="Download Compliance Audit CSV"
-              className="hidden md:flex items-center gap-1.5 rounded-xl border border-border/80 bg-card px-3 py-2 text-xs font-medium text-muted-foreground transition-all hover:bg-muted hover:text-foreground shadow-xs cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Audit CSV</span>
-            </button>
+          <button
+            onClick={handleExportCSV}
+            title="Download Compliance Audit CSV"
+            className="hidden md:inline-flex items-center gap-1.5 h-8 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Audit CSV</span>
+          </button>
 
-            {/* Theme Toggler Button */}
-            <button
-              onClick={toggleTheme}
-              title={isDark ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
-              className="grid h-9 w-9 place-items-center rounded-xl border border-border/80 bg-card text-foreground transition-all hover:bg-muted focus:outline-none shadow-xs cursor-pointer"
-            >
-              {isDark ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-foreground" />}
-            </button>
+          <button
+            onClick={toggleTheme}
+            title={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+            className="grid h-8 w-8 place-items-center rounded-md border border-border bg-card text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+          >
+            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
 
-            {/* Notification Bell Badge */}
-            <button
-              onClick={() => router.push('/notifications')}
-              className="relative grid h-9 w-9 place-items-center rounded-xl border border-border/80 bg-card text-muted-foreground transition-colors hover:text-foreground shadow-xs cursor-pointer"
-            >
-              <Bell className="h-4 w-4" />
-              <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            </button>
-
-            {/* Sign Out Trigger */}
-            <Button
-              variant="secondary"
-              onClick={handleLogout}
-              className="h-9 rounded-xl px-3 text-xs font-semibold text-destructive hover:bg-destructive/10 border-border/80 shadow-xs"
-            >
-              <LogOut className="mr-1.5 h-3.5 w-3.5" />
-              Sign Out
-            </Button>
-          </div>
+          <button
+            onClick={handleLogout}
+            className="inline-flex items-center gap-1.5 h-8 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-muted-foreground hover:text-destructive hover:border-destructive/40 transition-colors cursor-pointer"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Sign out</span>
+          </button>
         </div>
       </header>
 
-      {/* Global Command Search Modal */}
       <CommandSearchModal isOpen={searchOpen} onClose={() => setSearchOpen(false)} />
     </>
   );

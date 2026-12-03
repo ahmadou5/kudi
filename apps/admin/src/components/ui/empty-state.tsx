@@ -1,13 +1,13 @@
 import * as React from 'react';
 import { cn } from '@/lib/cn';
-import { Layers } from 'lucide-react';
+import { Inbox } from 'lucide-react';
 
 export function EmptyState({
-  icon: Icon = Layers,
+  icon: Icon = Inbox,
   title,
   description,
   action,
-  className
+  className,
 }: {
   icon?: React.ElementType;
   title: string;
@@ -16,12 +16,12 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={cn('flex min-h-[260px] flex-col items-center justify-center rounded-2xl border border-dashed border-border/80 p-8 text-center bg-card/30', className)}>
-      <div className="grid h-12 w-12 place-items-center rounded-2xl border border-border/80 bg-muted/60 text-muted-foreground mb-4">
-        <Icon className="h-6 w-6" />
+    <div className={cn('flex min-h-[210px] flex-col items-center justify-center p-8 text-center', className)}>
+      <div className="grid h-10 w-10 place-items-center rounded-lg border border-border bg-secondary/50 text-muted-foreground mb-3">
+        <Icon className="h-5 w-5" strokeWidth={1.6} />
       </div>
-      <h4 className="font-display text-lg font-bold text-foreground">{title}</h4>
-      <p className="mt-1 max-w-sm text-xs text-muted-foreground">{description}</p>
+      <h4 className="text-[14px] font-bold text-foreground">{title}</h4>
+      <p className="mt-1 max-w-sm text-xs text-muted-foreground leading-relaxed">{description}</p>
       {action && <div className="mt-4">{action}</div>}
     </div>
   );

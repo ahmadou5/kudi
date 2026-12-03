@@ -25,11 +25,44 @@ export type AdminUser = {
   status?: string;
   kycTier: 'UNVERIFIED' | 'TIER_1' | 'TIER_2';
   kycStatus: 'NOT_STARTED' | 'PENDING' | 'VERIFIED' | 'REJECTED';
+  kycMethod?: string | null;
   balanceUSDC: number;
+  reservedUSDC?: number;
+  liveRateNGN?: number;
   totalSpendNGN: number;
   spendCount: number;
-  wallets: Array<{ chain: string; address: string }>;
+  wallets: Array<{ chain: string; address: string; custodyType?: string }>;
   virtualAccounts: Array<{ bankName: string; accountNumber: string; accountName: string }>;
+  recentSpends?: Array<{
+    id: string;
+    reference: string;
+    amountUSDC: number;
+    amountNGN: number;
+    exchangeRateNGN: number;
+    recipientBankCode: string;
+    recipientAccountNumber: string;
+    recipientAccountName: string;
+    payoutProvider: string;
+    status: string;
+    createdAt: string;
+  }>;
+  recentDeposits?: Array<{
+    id: string;
+    chain: string;
+    token: string;
+    amount: number;
+    txHash: string;
+    status: string;
+    createdAt: string;
+  }>;
+  recentLedger?: Array<{
+    id: string;
+    type: string;
+    amountUSDC: number;
+    resultingBalanceUSDC: number;
+    referenceId: string;
+    createdAt: string;
+  }>;
   createdAt: string;
   lastActive: string;
 };
@@ -113,8 +146,17 @@ export type AdminRateState = {
   bybitP2PRate: number;
   spreadMarginPct: number;
   isOverridden: boolean;
+  isStale?: boolean;
+  source?: string;
   overrideExpiry?: string;
   lastPolledAt: string;
+  history?: Array<{
+    source: string;
+    bidRate: number;
+    askRate: number;
+    blendedRate: number;
+    createdAt: string;
+  }>;
 };
 
 export type ChainMode = 'SINGLE' | 'MULTI';
@@ -840,8 +882,68 @@ export async function loadUsers(): Promise<AdminUser[]> {
 }
 
 export async function getUserDetail(id: string): Promise<AdminUser | null> {
+  const direct = await adminFetch<AdminUser | null>('/users/' + encodeURIComponent(id), null);
+  if (direct && direct.id) return direct;
   const users = await loadUsers();
   return users.find((u) => u.id === id) ?? null;
+}
+
+export async function updateUserStatus(
+  userId: string,
+  status: 'ACTIVE' | 'FROZEN' | 'SUSPENDED',
+  reason?: string
+): Promise<{ userId: string; status: string }> {
+  return adminMutate('/users/' + encodeURIComponent(userId) + '/status', 'POST', { status, reason });
+}
+
+export async function submitKycDecision(
+  userId: string,
+  decision: 'VERIFIED' | 'REJECTED',
+  tier?: 'UNVERIFIED' | 'TIER_1' | 'TIER_2',
+  reason?: string
+): Promise<{ userId: string; kycStatus: string; kycTier: string }> {
+  return adminMutate('/kyc/' + encodeURIComponent(userId) + '/decision', 'POST', { decision, tier, reason });
+}
+
+export async function setRateOverride(newRateNGN: number): Promise<{ rateState: Record<string, unknown> }> {
+  return adminMutate('/rate-override', 'POST', { newRateNGN });
+}
+
+export async function clearRateOverride(): Promise<{ rateState: Record<string, unknown> }> {
+  return adminMutate('/rate-override', 'DELETE');
+}
+
+export async function updateRateSpread(spreadPercentage: number): Promise<{ spreadMarginPct: number; rateState: Record<string, unknown> }> {
+  return adminMutate('/rates/spread', 'POST', { spreadPercentage });
+}
+
+export async function setActivePayoutProvider(providerId: string): Promise<Record<string, unknown>> {
+  return adminMutate('/set-active-provider', 'POST', { providerId });
+}
+
+export async function updateComplianceLimits(
+  tier2DailyLimitNGN: number,
+  tier1DailyLimitNGN?: number
+): Promise<{ tier1DailyLimitNGN: number; tier2DailyLimitNGN: number }> {
+  return adminMutate('/settings/compliance', 'POST', { tier2DailyLimitNGN, tier1DailyLimitNGN });
+}
+
+export async function updateFailoverConfig(
+  autoFailoverEnabled: boolean,
+  failoverOrder?: string[]
+): Promise<{ autoFailoverEnabled: boolean; failoverOrder: string[] }> {
+  return adminMutate('/settings/failover', 'POST', { autoFailoverEnabled, failoverOrder });
+}
+
+export async function resolveOperatorAlert(id: string): Promise<{ id: string; status: string }> {
+  return adminMutate('/operator-alerts/' + encodeURIComponent(id) + '/resolve', 'POST');
+}
+
+export async function testChainRpc(
+  rpcUrl: string,
+  expectedChainId?: number
+): Promise<{ ok: boolean; chainId?: number; latencyMs: number; error: string | null }> {
+  return adminMutate('/chains/test-rpc', 'POST', { rpcUrl, expectedChainId });
 }
 
 export async function updateUserRole(userId: string, role: string): Promise<boolean> {

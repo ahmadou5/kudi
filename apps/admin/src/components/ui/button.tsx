@@ -12,22 +12,22 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant = 'primary', size = 'md', loading = false, disabled, children, ...props }, ref) => {
     const variantStyles = {
       primary:
-        'bg-foreground text-background hover:opacity-90 active:scale-[0.98] shadow-xs font-semibold',
+        'bg-primary text-primary-foreground hover:opacity-90 font-bold shadow-xs',
       secondary:
-        'bg-secondary text-secondary-foreground hover:bg-muted active:scale-[0.98] border border-border/80',
+        'bg-secondary text-secondary-foreground hover:bg-secondary/80 border border-border font-medium',
       outline:
-        'border border-border/80 bg-card/60 hover:bg-muted text-foreground active:scale-[0.98]',
+        'border border-border bg-transparent hover:bg-muted text-foreground font-medium',
       destructive:
-        'bg-destructive/15 text-destructive border border-destructive/20 hover:bg-destructive/25 active:scale-[0.98]',
+        'bg-destructive/12 text-destructive border border-destructive/30 hover:bg-destructive/20 font-medium',
       ghost:
-        'text-muted-foreground hover:text-foreground hover:bg-muted active:scale-[0.98]',
+        'text-muted-foreground hover:text-foreground hover:bg-muted font-medium',
     }[variant];
 
     const sizeStyles = {
-      sm: 'h-8 px-3 text-xs rounded-lg gap-1.5',
-      md: 'h-9 px-4 text-xs font-medium rounded-xl gap-2',
-      lg: 'h-11 px-6 text-sm font-medium rounded-xl gap-2.5',
-      icon: 'h-9 w-9 p-0 rounded-xl justify-center',
+      sm: 'h-8 px-3.5 text-[12px] rounded-full gap-1.5',
+      md: 'h-9 px-4 text-[12px] rounded-full gap-2',
+      lg: 'h-10 px-5 text-[13px] rounded-full gap-2',
+      icon: 'h-8 w-8 p-0 rounded-full justify-center',
     }[size];
 
     return (
@@ -35,7 +35,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         ref={ref}
         disabled={disabled || loading}
         className={cn(
-          'inline-flex items-center justify-center whitespace-nowrap transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
+          'inline-flex items-center justify-center whitespace-nowrap font-mono transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 cursor-pointer',
           variantStyles,
           sizeStyles,
           className

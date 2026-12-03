@@ -72,6 +72,24 @@ export class RateService {
     return this.state;
   }
 
+  public async clearRateOverride(): Promise<RateState> {
+    this.state.isManualOverride = false;
+    this.lastRefreshAttemptAt = 0;
+    await this.fetchLiveRate();
+    this.notifyListeners();
+    return this.state;
+  }
+
+  public setSpreadPercentage(spreadPercentage: number): RateState {
+    this.state.spreadPercentage = spreadPercentage;
+    if (!this.state.isManualOverride && this.state.rawP2PRateNGN > 0) {
+      this.state.currentRateNGN = Number((this.state.rawP2PRateNGN * (1 - spreadPercentage / 100)).toFixed(2));
+    }
+    this.state.lastUpdated = new Date().toISOString();
+    this.notifyListeners();
+    return this.state;
+  }
+
   public onRateUpdate(listener: (state: RateState) => void) {
     this.rateUpdateListeners.push(listener);
   }

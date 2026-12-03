@@ -18,6 +18,7 @@ import {
   ExternalLink,
   X,
   FileText,
+  RefreshCw,
 } from 'lucide-react';
 
 export default function TransactionsPage() {
@@ -26,18 +27,35 @@ export default function TransactionsPage() {
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'SUCCESS' | 'PENDING' | 'FAILED'>('ALL');
   const [providerFilter, setProviderFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [page, setPage] = useState(1);
+  const PAGE_SIZE = 20;
   const [selectedTx, setSelectedTx] = useState<AdminSpendTransaction | null>(null);
 
+  const refreshTransactions = async () => {
+    setLoading(true);
+    const data = await loadTransactions();
+    setTransactions(data);
+    setLoading(false);
+  };
+
   useEffect(() => {
-    loadTransactions().then((data) => {
-      setTransactions(data);
-      setLoading(false);
-    });
+    void refreshTransactions();
   }, []);
+
+  const availableProviders = Array.from(new Set(transactions.map((t) => t.payoutProvider).filter(Boolean)));
 
   const filteredTxs = transactions.filter((tx) => {
     if (statusFilter !== 'ALL' && tx.status !== statusFilter) return false;
     if (providerFilter !== 'ALL' && tx.payoutProvider !== providerFilter) return false;
+    if (fromDate || toDate) {
+      const txTime = new Date(tx.createdAt).getTime();
+      if (!Number.isNaN(txTime)) {
+        if (fromDate && txTime < new Date(fromDate).getTime()) return false;
+        if (toDate && txTime > new Date(toDate + 'T23:59:59').getTime()) return false;
+      }
+    }
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       return (
@@ -50,63 +68,106 @@ export default function TransactionsPage() {
     return true;
   });
 
+  const totalPages = Math.max(1, Math.ceil(filteredTxs.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const paginatedTxs = filteredTxs.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+
   const exportCSV = () => {
-    window.open('http://localhost:4000/api/v1/admin/reconciliation/export-csv', '_blank');
+    const params = new URLSearchParams();
+    if (fromDate) params.set('from', fromDate);
+    if (toDate) params.set('to', toDate);
+    const qs = params.toString();
+    window.open(`/api/admin/reconciliation/export-csv${qs ? `?${qs}` : ''}`, '_blank');
   };
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Search and Action Bar */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-1 items-center gap-2 max-w-md">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              type="text"
-              placeholder="Search reference, customer, or account number..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9"
-            />
-          </div>
+    <div className="space-y-5 pb-12">
+      {/* Page Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-[20px] font-bold tracking-tight text-foreground">Spend Payouts</h1>
+          <p className="text-[13px] text-muted-foreground mt-0.5">
+            Stablecoin-to-NGN bank disbursements with rate audit trail and CSV reconciliation.
+          </p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <Button variant="outline" onClick={exportCSV} className="gap-2 text-xs">
-            <Download className="h-4 w-4" />
-            <span>Export Reconciliation CSV</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={fromDate}
+            onChange={(e) => { setFromDate(e.target.value); setPage(1); }}
+            className="h-8 w-[132px] rounded-md border border-input bg-card px-2 font-mono text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+            aria-label="From date"
+          />
+          <input
+            type="date"
+            value={toDate}
+            onChange={(e) => { setToDate(e.target.value); setPage(1); }}
+            className="h-8 w-[132px] rounded-md border border-input bg-card px-2 font-mono text-[11px] text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+            aria-label="To date"
+          />
+          <Button variant="outline" size="sm" onClick={refreshTransactions}>
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </Button>
+          <Button variant="primary" size="sm" onClick={exportCSV}>
+            <Download className="h-3.5 w-3.5" />
+            <span>Export CSV</span>
           </Button>
         </div>
       </div>
 
-      {/* Filter Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border/70 pb-3">
-        <div className="flex items-center gap-1.5">
-          {(['ALL', 'SUCCESS', 'PENDING', 'FAILED'] as const).map((st) => (
-            <button
-              key={st}
-              onClick={() => setStatusFilter(st)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
-                statusFilter === st
-                  ? 'bg-foreground text-background shadow-xs'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              {st}
-            </button>
-          ))}
+      {/* Filter Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[260px]">
+          <div className="relative w-full max-w-sm">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              type="text"
+              placeholder="Search reference, customer, or account..."
+              value={searchQuery}
+              onChange={(e) => { setSearchQuery(e.target.value); setPage(1); }}
+              className="pl-9 h-8 text-xs"
+            />
+          </div>
+          <div className="inline-flex items-center rounded-md border border-border bg-muted/60 p-0.5">
+            {(['ALL', 'SUCCESS', 'PENDING', 'FAILED'] as const).map((st) => (
+              <button
+                key={st}
+                onClick={() => { setStatusFilter(st); setPage(1); }}
+                className={`rounded px-2.5 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                  statusFilter === st
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <span>Filter Rail:</span>
+          <span className="font-mono text-[11px]">Rail:</span>
           <select
             value={providerFilter}
-            onChange={(e) => setProviderFilter(e.target.value)}
-            className="rounded-lg border border-border/80 bg-card px-2.5 py-1 text-xs text-foreground focus:outline-none"
+            onChange={(e) => { setProviderFilter(e.target.value); setPage(1); }}
+            className="h-8 rounded-md border border-border bg-card px-2.5 font-mono text-[11px] text-foreground focus:outline-none"
           >
             <option value="ALL">All Providers</option>
-            <option value="SQUAD">Squad</option>
-            <option value="BACHS">Bachs</option>
+            {availableProviders.length > 0 ? (
+              availableProviders.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))
+            ) : (
+              <>
+                <option value="SQUAD">Squad</option>
+                <option value="BACHS">Bachs</option>
+                <option value="PAYSTACK">Paystack</option>
+                <option value="MONNIFY">Monnify</option>
+              </>
+            )}
           </select>
         </div>
       </div>
@@ -122,55 +183,52 @@ export default function TransactionsPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-border/70 bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+              <thead className="border-b border-border bg-muted/40 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-3">Reference / Date</th>
-                  <th className="px-4 py-3">Customer</th>
-                  <th className="px-4 py-3">Beneficiary Account</th>
-                  <th className="px-4 py-3 text-right">Crypto Sent</th>
-                  <th className="px-4 py-3 text-right">Rate & Fee</th>
-                  <th className="px-4 py-3 text-right">Naira Disbursed</th>
-                  <th className="px-4 py-3 text-center">Provider</th>
-                  <th className="px-4 py-3 text-center">Status</th>
-                  <th className="px-4 py-3 text-center">Sweep</th>
-                  <th className="px-4 py-3 text-right">Action</th>
+                  <th className="px-3 py-2.5">Reference</th>
+                  <th className="px-3 py-2.5">Customer</th>
+                  <th className="px-3 py-2.5">Beneficiary</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">USDC</th>
+                  <th className="px-3 py-2.5 text-right whitespace-nowrap">NGN Disbursed</th>
+                  <th className="px-3 py-2.5 text-center">Rail</th>
+                  <th className="px-3 py-2.5 text-center">Status</th>
+                  <th className="px-3 py-2.5 text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/30">
-                {filteredTxs.map((tx) => (
-                  <tr key={tx.id} className="hover:bg-muted/40 transition-colors">
-                    <td className="px-4 py-3.5">
-                      <div className="font-mono font-bold text-foreground text-[11px]">
+              <tbody className="divide-y divide-border">
+                {paginatedTxs.map((tx) => (
+                  <tr key={tx.id} className="hover:bg-muted/30 transition-colors">
+                    <td className="px-3 py-3">
+                      <div className="font-mono font-bold text-foreground text-[11px] whitespace-nowrap">
                         {tx.reference}
                       </div>
-                      <div className="text-[10px] text-muted-foreground mt-0.5">{tx.createdAt}</div>
+                      <div className="font-mono text-[10px] text-muted-foreground mt-0.5 whitespace-nowrap">
+                        {tx.createdAt}
+                      </div>
                     </td>
-                    <td className="px-4 py-3.5">
-                      <div className="font-semibold text-foreground">{tx.userName}</div>
-                      <div className="font-mono text-[10px] text-muted-foreground">{tx.userEmail}</div>
+                    <td className="px-3 py-3">
+                      <div className="font-medium text-foreground whitespace-nowrap">{tx.userName}</div>
+                      <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[155px]">{tx.userEmail}</div>
                     </td>
-                    <td className="px-4 py-3.5">
-                      <div className="font-medium text-foreground">{tx.recipientBankName}</div>
-                      <div className="font-mono text-[10px] text-muted-foreground">
+                    <td className="px-3 py-3">
+                      <div className="font-medium text-foreground truncate max-w-[160px]">{tx.recipientBankName}</div>
+                      <div className="font-mono text-[10px] text-muted-foreground truncate max-w-[160px]">
                         {tx.recipientAccountNumber} · {tx.recipientAccountName}
                       </div>
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono font-bold text-foreground">
-                      ${tx.amountUSDC.toFixed(2)} USDC
+                    <td className="px-3 py-3 text-right font-mono font-bold text-foreground whitespace-nowrap">
+                      ${tx.amountUSDC.toFixed(2)}
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-muted-foreground text-[11px]">
-                      <div>₦{tx.exchangeRateNGN.toFixed(2)}/USDC</div>
-                      <div className="text-[10px] text-muted-foreground/80">Fee: ₦{tx.feeNGN}</div>
+                    <td className="px-3 py-3 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">
+                      <div>₦{tx.amountNGN.toLocaleString('en-NG')}</div>
+                      <div className="text-[10px] font-normal text-muted-foreground">
+                        @ ₦{tx.exchangeRateNGN.toFixed(2)} · Fee ₦{tx.feeNGN}
+                      </div>
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-400">
-                      ₦{tx.amountNGN.toLocaleString('en-NG')}
+                    <td className="px-3 py-3 text-center">
+                      <Badge variant="outline">{tx.payoutProvider}</Badge>
                     </td>
-                    <td className="px-4 py-3.5 text-center">
-                      <span className="rounded-md border border-border/60 bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                        {tx.payoutProvider}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 text-center">
+                    <td className="px-3 py-3 text-center">
                       <Badge
                         variant={
                           tx.status === 'SUCCESS'
@@ -179,41 +237,52 @@ export default function TransactionsPage() {
                             ? 'warning'
                             : 'destructive'
                         }
-                        className="text-[10px]"
                       >
                         {tx.status}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3.5 text-center">
-                      {tx.sweepStatus ? (
-                        <div className="flex flex-col items-center gap-1">
-                          <Badge variant={tx.sweepStatus === 'SWEPT' ? 'success' : tx.sweepStatus === 'SWEEP_PROCESSING' ? 'silver' : 'warning'} className="text-[10px]">
-                            {tx.sweepStatus}
-                          </Badge>
-                          {tx.sweepTxHash ? (
-                            <span className="max-w-[130px] truncate font-mono text-[10px] text-emerald-300" title={tx.sweepTxHash}>
-                              {tx.sweepTxHash.slice(0, 8)}...{tx.sweepTxHash.slice(-5)}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : (
-                        <span className="text-[10px] text-muted-foreground">-</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5 text-right">
+                    <td className="px-3 py-3 text-right whitespace-nowrap">
                       <Button
                         variant="ghost"
                         size="sm"
                         onClick={() => setSelectedTx(tx)}
-                        className="text-xs text-silver-300 hover:text-foreground"
+                        className="text-xs"
                       >
-                        View Detail
+                        Details
                       </Button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            {filteredTxs.length > PAGE_SIZE && (
+              <div className="flex items-center justify-between border-t border-border px-4 py-3 text-xs text-muted-foreground">
+                <span>
+                  Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, filteredTxs.length)} of {filteredTxs.length}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  >
+                    Previous
+                  </Button>
+                  <span className="font-mono">
+                    {safePage} / {totalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </Card>
