@@ -1,15 +1,32 @@
+import type { Metadata } from 'next';
+import { Space_Mono } from 'next/font/google';
 import './globals.css';
-import React from 'react';
+import { MotionProvider } from '@/components/motion-primitives';
 
-export const metadata = {
-  title: 'Kudi — Deposit Crypto & Instant Spend to NGN',
-  description: 'Deposit USDC or Monad Metropolis AUSD and spend instantly to any Nigerian bank account at live P2P rates.'
+const spaceMono = Space_Mono({
+  subsets: ['latin'],
+  weight: ['400', '700'],
+  variable: '--font-space-mono',
+  display: 'swap',
+  fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+});
+
+export const metadata: Metadata = {
+  title: 'Kudi — Hold Stablecoins. Spend Naira to Any Bank.',
+  description:
+    'Deposit Solana USDC or Monad AUSD and pay any of 284 Nigerian bank accounts in seconds at live P2P rates. Download the Kudi Android APK.',
+  icons: {
+    icon: '/logos/kudi-icon.png',
+    apple: '/logos/kudi-icon.png',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" data-theme="dark">
-      <body>{children}</body>
+    <html lang="en" data-theme="dark" className={`dark ${spaceMono.variable}`} suppressHydrationWarning>
+      <body className="bg-background text-foreground antialiased font-mono">
+        <MotionProvider>{children}</MotionProvider>
+      </body>
     </html>
   );
 }
