@@ -3,7 +3,7 @@ import React, { useEffect } from 'react';
 import { View, AppState } from 'react-native';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from '@react-navigation/native';
-import { Stack, usePathname } from 'expo-router';
+import { Stack, router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { configureReanimatedLogger, ReanimatedLogLevel } from 'react-native-reanimated';
@@ -16,6 +16,7 @@ import { useChainsStore } from '../src/store/chains.store';
 import { connectSocket, disconnectSocket } from '../src/lib/socket';
 import { hapticsDiagnostics } from '../src/lib/haptics';
 import { saveLastRoute } from '../src/lib/lastRoute';
+import { subscribeNotificationTaps } from '../src/lib/notifications';
 
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { PrivyProvider } from '@privy-io/expo';
@@ -35,6 +36,17 @@ SplashScreen.preventAutoHideAsync().catch(() => {});
 const queryClient = new QueryClient();
 const PRIVY_APP_ID = process.env.EXPO_PUBLIC_PRIVY_APP_ID || 'cmtqc3mw8007e0cjxtcsip65e';
 const PRIVY_CLIENT_ID = process.env.EXPO_PUBLIC_PRIVY_CLIENT_ID || 'client-WY6d7bumUviAdiKw67Rrr6AgPhAdW31F6a48vndbCeTBK';
+
+const TAB_ROUTES = new Set([
+  '/(tabs)',
+  '/(tabs)/index',
+  '/(tabs)/history',
+  '/(tabs)/insights',
+  '/(tabs)/card',
+  '/history',
+  '/insights',
+  '/card',
+]);
 
 export default function RootLayout() {
   const [loaded, error] = useFonts({
@@ -67,6 +79,30 @@ export default function RootLayout() {
       void saveLastRoute(pathname);
     }
   }, [isAuthenticated, isUnlocked, pathname]);
+
+  useEffect(() => {
+    if (!loaded || !isAuthenticated || !isUnlocked) return;
+
+    return subscribeNotificationTaps((target) => {
+      try {
+        if (TAB_ROUTES.has(target.pathname)) {
+          router.push(target.pathname as any);
+          return;
+        }
+
+        if (!router.canGoBack()) {
+          router.replace('/(tabs)' as any);
+          setTimeout(() => {
+            router.push({ pathname: target.pathname as any, params: target.params });
+          }, 0);
+        } else {
+          router.push({ pathname: target.pathname as any, params: target.params });
+        }
+      } catch (err) {
+        console.warn('[Notifications] Deep-link navigation failed:', err);
+      }
+    });
+  }, [loaded, isAuthenticated, isUnlocked]);
 
   useEffect(() => {
     if (error) throw error;

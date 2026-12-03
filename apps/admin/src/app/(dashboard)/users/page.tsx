@@ -7,6 +7,7 @@ import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { BlobatarAvatar } from '@/components/ui/BlobatarAvatar';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SegmentedDistributionBar } from '@/components/ui/charts';
 import { PageHeader, TableSkeleton } from '@/components/ui/skeleton';
@@ -187,11 +188,31 @@ export default function UsersPage() {
                         className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors"
                       >
                         <td className="px-4 py-3">
-                          <div className="font-bold text-foreground whitespace-nowrap">
-                            {u.fullName}
-                          </div>
-                          <div className="font-mono text-[10.5px] text-muted-foreground truncate max-w-[190px]" title={u.email}>
-                            {u.email}
+                          <div className="flex items-center gap-3 min-w-0">
+                            <BlobatarAvatar
+                              avatarUrl={u.avatarUrl}
+                              seed={u.id || u.email || u.fullName}
+                              size={36}
+                              alt={u.fullName}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-foreground whitespace-nowrap">
+                                  {u.fullName}
+                                </span>
+                                {u.username && (
+                                  <span className="font-mono text-[10px] text-muted-foreground whitespace-nowrap">
+                                    @{u.username}
+                                  </span>
+                                )}
+                              </div>
+                              <div
+                                className="font-mono text-[10.5px] text-muted-foreground truncate max-w-[190px]"
+                                title={u.email}
+                              >
+                                {u.email}
+                              </div>
+                            </div>
                           </div>
                         </td>
                         <td className="px-3 py-3 text-center whitespace-nowrap">

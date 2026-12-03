@@ -13,6 +13,7 @@ import {
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { BlobatarAvatar } from '@/components/ui/BlobatarAvatar';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Sparkline } from '@/components/ui/charts';
 import { Skeleton, TableSkeleton } from '@/components/ui/skeleton';
@@ -36,6 +37,7 @@ import {
   Wallet,
   Landmark,
   Receipt,
+  ArrowUpRight,
 } from 'lucide-react';
 
 export default function UserDetailPage() {
@@ -46,7 +48,7 @@ export default function UserDetailPage() {
   const [busy, setBusy] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [activityTab, setActivityTab] = useState<'spends' | 'deposits' | 'ledger'>('spends');
+  const [activityTab, setActivityTab] = useState<'spends' | 'withdrawals' | 'deposits' | 'ledger'>('spends');
   const [confirmFreezeOpen, setConfirmFreezeOpen] = useState(false);
 
   const refreshUser = useCallback(async () => {
@@ -195,19 +197,22 @@ export default function UserDetailPage() {
         <Card className="p-5 sm:p-6">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
             <div className="flex items-start sm:items-center gap-4 min-w-0">
-              <div className="grid h-14 w-14 shrink-0 place-items-center rounded-xl border border-border bg-secondary font-mono text-xl font-bold text-foreground">
-                {user.fullName
-                  .split(' ')
-                  .map((w) => w[0])
-                  .join('')
-                  .slice(0, 2)
-                  .toUpperCase()}
-              </div>
+              <BlobatarAvatar
+                avatarUrl={user.avatarUrl}
+                seed={user.id || user.email || user.fullName}
+                size={56}
+                alt={user.fullName}
+              />
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="font-mono text-[20px] font-bold text-foreground tracking-tight">
                     {user.fullName}
                   </h1>
+                  {user.username && (
+                    <span className="font-mono text-xs text-muted-foreground">
+                      @{user.username}
+                    </span>
+                  )}
                   <Badge variant={user.role === 'ADMIN' ? 'warning' : 'silver'}>
                     {user.role || 'USER'}
                   </Badge>
@@ -436,26 +441,38 @@ export default function UserDetailPage() {
           noPadding
           className="overflow-hidden min-w-0"
           title="Customer Activity & Ledger History"
-          subtitle="Recent spend payouts, confirmed deposits, and immutable float ledger entries"
+          subtitle="Recent fiat spends, on-chain withdrawals, confirmed deposits, and immutable float ledger entries"
           headerAction={
             <div
               role="tablist"
-              className="inline-flex items-center rounded-lg border border-border bg-muted/50 p-0.5"
+              className="inline-flex flex-wrap items-center rounded-lg border border-border bg-muted/50 p-0.5"
             >
-              {(['spends', 'deposits', 'ledger'] as const).map((tab) => (
+              {(
+                [
+                  { id: 'spends', label: 'Fiat Spends', count: user.recentSpends?.length ?? 0 },
+                  { id: 'withdrawals', label: 'On-Chain Out', count: user.recentWithdrawals?.length ?? 0 },
+                  { id: 'deposits', label: 'Deposits', count: user.recentDeposits?.length ?? 0 },
+                  { id: 'ledger', label: 'Ledger', count: user.recentLedger?.length ?? 0 },
+                ] as const
+              ).map((tab) => (
                 <button
-                  key={tab}
+                  key={tab.id}
                   type="button"
                   role="tab"
-                  aria-selected={activityTab === tab}
-                  onClick={() => setActivityTab(tab)}
-                  className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-bold capitalize cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    activityTab === tab
+                  aria-selected={activityTab === tab.id}
+                  onClick={() => setActivityTab(tab.id)}
+                  className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-bold cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring inline-flex items-center gap-1.5 ${
+                    activityTab === tab.id
                       ? 'bg-card text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  {tab}
+                  <span>{tab.label}</span>
+                  {tab.count > 0 && (
+                    <span className="rounded bg-muted px-1 py-0.2 text-[9.5px] text-muted-foreground tabular-nums">
+                      {tab.count}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -519,6 +536,98 @@ export default function UserDetailPage() {
                         </td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+
+          {activityTab === 'withdrawals' &&
+            (!user.recentWithdrawals || user.recentWithdrawals.length === 0 ? (
+              <EmptyState
+                compact
+                icon={ArrowUpRight}
+                title="No on-chain withdrawals recorded"
+                hint="Outgoing stablecoin transfers to external wallets will appear here."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-left text-[12px]">
+                  <thead className="sticky top-0 z-10 border-b border-border bg-muted/50 font-mono text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="px-5 py-2.5">Reference</th>
+                      <th className="px-3 py-2.5 text-center">Chain</th>
+                      <th className="px-3 py-2.5">Destination</th>
+                      <th className="px-3 py-2.5 text-right">Amount (USDC)</th>
+                      <th className="px-3 py-2.5">Tx Hash</th>
+                      <th className="px-3 py-2.5 text-center">Status</th>
+                      <th className="px-5 py-2.5 text-right">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {user.recentWithdrawals.map((w) => {
+                      const upperStatus = (w.status || '').toUpperCase();
+                      const statusVariant =
+                        upperStatus === 'SUCCESS' || upperStatus === 'CONFIRMED' || upperStatus === 'COMPLETED'
+                          ? 'success'
+                          : upperStatus === 'PENDING' || upperStatus === 'PROCESSING'
+                            ? 'warning'
+                            : 'destructive';
+                      return (
+                        <tr
+                          key={w.id}
+                          className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors"
+                        >
+                          <td className="px-5 py-3 font-mono text-[11px] text-foreground whitespace-nowrap">
+                            {w.reference}
+                          </td>
+                          <td className="px-3 py-3 text-center whitespace-nowrap">
+                            <Badge variant="outline">{w.chain}</Badge>
+                          </td>
+                          <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1">
+                              <span title={w.toAddress}>{truncateHash(w.toAddress, 8, 6)}</span>
+                              <CopyButton value={w.toAddress} label="Copy destination address" />
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono font-bold text-foreground tabular-nums whitespace-nowrap">
+                            <div>{formatUSDC(w.amountUSDC)}</div>
+                            {typeof w.feeUSDC === 'number' && w.feeUSDC > 0 && (
+                              <div className="text-[10px] font-normal text-muted-foreground">
+                                Fee {formatUSDC(w.feeUSDC)}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                            {w.txHash ? (
+                              <div className="inline-flex items-center gap-1">
+                                <span title={w.txHash}>{truncateHash(w.txHash, 8, 6)}</span>
+                                <CopyButton value={w.txHash} label="Copy transaction hash" />
+                              </div>
+                            ) : (
+                              <span>—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-3 text-center whitespace-nowrap">
+                            <div className="flex flex-col items-center gap-0.5">
+                              <Badge dot variant={statusVariant}>
+                                {w.status}
+                              </Badge>
+                              {w.failureReason && (
+                                <span
+                                  className="max-w-[140px] truncate text-[10px] text-red-700 dark:text-destructive"
+                                  title={w.failureReason}
+                                >
+                                  {w.failureReason}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-5 py-3 text-right font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                            <RelativeTime value={w.createdAt} showAbsolute />
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

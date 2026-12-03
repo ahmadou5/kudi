@@ -363,8 +363,10 @@ export class ChainDepositProcessor {
             data: JSON.stringify({
               amountUSDC: params.amountUSDC,
               chain: params.chain,
+              tokenSymbol: params.tokenSymbol,
               txHash: params.signature,
-              reference: params.signature
+              reference: params.signature,
+              route: '/(tabs)/history'
             })
           }
         });
@@ -392,7 +394,9 @@ export class ChainDepositProcessor {
             {
               amountUSDC: params.amountUSDC,
               chain: params.chain,
+              tokenSymbol: params.tokenSymbol,
               txHash: params.signature,
+              route: '/(tabs)/history',
               type: 'DEPOSIT_RECEIVED'
             }
           );
