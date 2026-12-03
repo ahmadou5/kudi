@@ -459,9 +459,17 @@ async function main() {
       await p.waitForTimeout(200);
     });
 
-    // 3e. /settings scrolled to bottom
+    // 3e. /settings sub-tabs (treasury, compliance, infra, audit) + scrolled
+    for (const tab of ['treasury', 'compliance', 'infra', 'audit'] as const) {
+      await captureState(`settings-tab-${tab}`, async (p) => {
+        await p.goto(`${baseUrl}/settings?tab=${tab}`, { waitUntil: 'domcontentloaded' });
+        await applyTheme(p, 'dark');
+        await waitForPageReady(p);
+      });
+    }
+
     await captureState('settings-scrolled', async (p) => {
-      await p.goto(`${baseUrl}/settings`, { waitUntil: 'domcontentloaded' });
+      await p.goto(`${baseUrl}/settings?tab=treasury`, { waitUntil: 'domcontentloaded' });
       await applyTheme(p, 'dark');
       await waitForPageReady(p);
       await p.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
