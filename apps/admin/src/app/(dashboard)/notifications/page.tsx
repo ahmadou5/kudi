@@ -101,15 +101,11 @@ export default function NotificationsPage() {
 
   return (
     <div className="space-y-6 pb-12">
-      {/* Overview Banner */}
-      <div className="rounded-2xl border border-silver-400/20 bg-muted/40 p-5 backdrop-blur-md">
-        <div className="flex items-center gap-2">
-          <Bell className="h-5 w-5 text-silver-300" />
-          <h3 className="font-display text-xl font-bold text-foreground">Global Push Broadcasts & Alerts</h3>
-        </div>
-        <p className="text-xs text-muted-foreground mt-1 max-w-2xl leading-relaxed">
-          Send high-priority notifications to users on their mobile Expo wallets or via email channels for deposit confirmation,
-          rate changes, and security advisories.
+      {/* Page Header (Expo.dev style) */}
+      <div>
+        <h1 className="text-[20px] font-bold tracking-tight text-foreground">Broadcast Alerts</h1>
+        <p className="text-[13px] text-muted-foreground mt-0.5">
+          Dispatch Expo push notifications, in-app banners, and transactional emails to customer segments.
         </p>
       </div>
 

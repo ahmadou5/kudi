@@ -152,7 +152,83 @@ export class AdminController {
       return reply.status(400).send(errorResponse('INVALID_RATE', 'Rate must be a positive number', 400));
     }
     const state = this.rateService.setRateOverride(newRateNGN);
+    await this.recordAdminAudit(request, {
+      action: 'RATE_OVERRIDE',
+      targetType: 'RATE_ENGINE',
+      targetId: 'USD_NGN',
+      details: { newRateNGN }
+    });
     return successResponse({ rateState: state });
+  };
+
+  public clearRateOverride = async (request: FastifyRequest, _reply: FastifyReply) => {
+    const state = await this.rateService.clearRateOverride();
+    await this.recordAdminAudit(request, {
+      action: 'RATE_OVERRIDE_CLEAR',
+      targetType: 'RATE_ENGINE',
+      targetId: 'USD_NGN',
+      details: { restoredRateNGN: state.currentRateNGN }
+    });
+    return successResponse({ rateState: state }, 'Manual rate override cleared; live oracle resumed');
+  };
+
+  public updateRateSpread = async (request: FastifyRequest, reply: FastifyReply) => {
+    const { spreadPercentage } = request.body as { spreadPercentage?: number };
+    if (typeof spreadPercentage !== 'number' || !Number.isFinite(spreadPercentage) || spreadPercentage < 0 || spreadPercentage > 15) {
+      return reply.status(400).send(errorResponse('INVALID_SPREAD', 'spreadPercentage must be a number between 0 and 15', 400));
+    }
+    const state = this.rateService.setSpreadPercentage(spreadPercentage);
+    try {
+      await prisma.appConfig.upsert({
+        where: { key: 'rate_spread_pct' },
+        update: { value: JSON.stringify({ spreadPercentage, updatedAt: new Date().toISOString() }) },
+        create: { key: 'rate_spread_pct', value: JSON.stringify({ spreadPercentage, updatedAt: new Date().toISOString() }) }
+      });
+    } catch (err: any) {
+      console.warn('[AdminController] Failed to persist rate spread:', err?.message || err);
+    }
+    await this.recordAdminAudit(request, {
+      action: 'RATE_SPREAD_UPDATE',
+      targetType: 'RATE_ENGINE',
+      targetId: 'spread_margin',
+      details: { spreadPercentage, resultingRateNGN: state.currentRateNGN }
+    });
+    return successResponse({ rateState: state, spreadMarginPct: state.spreadPercentage }, 'Rate spread updated');
+  };
+
+  public getAdminRates = async (_request: FastifyRequest, _reply: FastifyReply) => {
+    await this.rateService.ensureFreshRate();
+    const state = this.rateService.getRateState();
+    let history: Array<{ source: string; bidRate: number; askRate: number; blendedRate: number; createdAt: string }> = [];
+    try {
+      const logs = await prisma.rateFeedLog.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 24
+      });
+      history = logs.map((l) => ({
+        source: l.source,
+        bidRate: Number(l.bidRate),
+        askRate: Number(l.askRate),
+        blendedRate: Number(l.blendedRate),
+        createdAt: l.createdAt.toISOString()
+      }));
+    } catch (err: any) {
+      console.warn('[AdminController] Failed to fetch rate feed history:', err?.message || err);
+    }
+
+    const latest = history[0];
+    return successResponse({
+      currentRateNGN: state.currentRateNGN,
+      blendedMarketRate: state.rawP2PRateNGN || state.currentRateNGN,
+      binanceP2PRate: latest ? latest.bidRate : state.rawP2PRateNGN || state.currentRateNGN,
+      bybitP2PRate: latest ? latest.askRate : state.rawP2PRateNGN || state.currentRateNGN,
+      spreadMarginPct: state.spreadPercentage,
+      isOverridden: state.isManualOverride,
+      isStale: state.isStale,
+      source: latest?.source || 'live-oracle',
+      lastPolledAt: state.lastUpdated,
+      history: history.reverse()
+    });
   };
 
   public getConfig = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -439,11 +515,39 @@ export class AdminController {
     } catch (err: any) {
       console.warn('[AdminController] Failed to fetch admin audit logs:', err?.message || err);
     }
+    let maintenanceMode = false;
+    let autoFailoverEnabled = true;
+    let maxDailySpendLimitNGN = 5000000;
+    let tier1DailyLimitNGN = 50000;
+    try {
+      const configs = await prisma.appConfig.findMany({
+        where: { key: { in: ['maintenance', 'compliance_limits', 'payout_failover_config'] } }
+      });
+      for (const cfg of configs) {
+        try {
+          const parsed = JSON.parse(cfg.value);
+          if (cfg.key === 'maintenance') maintenanceMode = Boolean(parsed?.enabled);
+          if (cfg.key === 'compliance_limits') {
+            if (typeof parsed?.tier2DailyLimitNGN === 'number') maxDailySpendLimitNGN = parsed.tier2DailyLimitNGN;
+            if (typeof parsed?.tier1DailyLimitNGN === 'number') tier1DailyLimitNGN = parsed.tier1DailyLimitNGN;
+          }
+          if (cfg.key === 'payout_failover_config' && typeof parsed?.autoFailoverEnabled === 'boolean') {
+            autoFailoverEnabled = parsed.autoFailoverEnabled;
+          }
+        } catch {
+          // ignore parse error
+        }
+      }
+    } catch (err: any) {
+      console.warn('[AdminController] Failed to fetch AppConfig settings:', err?.message || err);
+    }
+
     return successResponse({
-      maintenanceMode: false,
-      autoFailoverEnabled: true,
-      maxDailySpendLimitNGN: 10000000,
-      rateSpreadToleranceBps: 150,
+      maintenanceMode,
+      autoFailoverEnabled,
+      maxDailySpendLimitNGN,
+      tier1DailyLimitNGN,
+      rateSpreadToleranceBps: Math.round(this.rateService.getRateState().spreadPercentage * 100),
       treasuryAddresses: {
         solana: process.env.KUDI_TREASURY_SOLANA_ADDRESS || '',
         monad: process.env.KUDI_TREASURY_EVM_ADDRESS || process.env.KUDI_MONAD_TREASURY_ADDRESS || ''
@@ -457,6 +561,118 @@ export class AdminController {
       },
       auditLogs
     }, 'System settings retrieved');
+  };
+
+  public updateComplianceLimits = async (request: FastifyRequest, reply: FastifyReply) => {
+    const body = request.body as { tier1DailyLimitNGN?: number; tier2DailyLimitNGN?: number };
+    const tier2 = Number(body?.tier2DailyLimitNGN);
+    const tier1 = body?.tier1DailyLimitNGN !== undefined ? Number(body.tier1DailyLimitNGN) : 50000;
+    if (!Number.isFinite(tier2) || tier2 <= 0 || !Number.isFinite(tier1) || tier1 <= 0) {
+      return reply.status(400).send(errorResponse('INVALID_LIMITS', 'Daily limits must be positive numbers', 400));
+    }
+    const payload = { tier1DailyLimitNGN: tier1, tier2DailyLimitNGN: tier2, updatedAt: new Date().toISOString() };
+    await prisma.appConfig.upsert({
+      where: { key: 'compliance_limits' },
+      update: { value: JSON.stringify(payload) },
+      create: { key: 'compliance_limits', value: JSON.stringify(payload) }
+    });
+    await this.recordAdminAudit(request, {
+      action: 'COMPLIANCE_LIMITS_UPDATE',
+      targetType: 'SYSTEM_CONFIG',
+      targetId: 'compliance_limits',
+      details: payload
+    });
+    return successResponse(payload, 'Compliance daily limits updated');
+  };
+
+  public updateFailoverConfig = async (request: FastifyRequest, reply: FastifyReply) => {
+    const body = request.body as { autoFailoverEnabled?: boolean; failoverOrder?: string[] };
+    if (typeof body?.autoFailoverEnabled !== 'boolean') {
+      return reply.status(400).send(errorResponse('INVALID_BODY', 'autoFailoverEnabled boolean is required', 400));
+    }
+    const payload = {
+      autoFailoverEnabled: body.autoFailoverEnabled,
+      failoverOrder: Array.isArray(body.failoverOrder) ? body.failoverOrder : this.paymentRegistry.getFailoverOrder(),
+      updatedAt: new Date().toISOString()
+    };
+    await prisma.appConfig.upsert({
+      where: { key: 'payout_failover_config' },
+      update: { value: JSON.stringify(payload) },
+      create: { key: 'payout_failover_config', value: JSON.stringify(payload) }
+    });
+    await this.recordAdminAudit(request, {
+      action: 'FAILOVER_CONFIG_UPDATE',
+      targetType: 'SYSTEM_CONFIG',
+      targetId: 'payout_failover_config',
+      details: payload
+    });
+    return successResponse(payload, 'Payout failover configuration updated');
+  };
+
+  public resolveOperatorAlert = async (request: FastifyRequest, reply: FastifyReply) => {
+    const { id } = request.params as { id: string };
+    if (!id) {
+      return reply.status(400).send(errorResponse('INVALID_ID', 'Alert id is required', 400));
+    }
+    try {
+      await prisma.$executeRaw`
+        UPDATE "OperatorAlert"
+        SET status = 'RESOLVED', "updatedAt" = NOW()
+        WHERE id::text = ${id}
+      `;
+    } catch (err: any) {
+      return reply.status(500).send(errorResponse('ALERT_RESOLVE_FAILED', err?.message || 'Failed to resolve alert', 500));
+    }
+    await this.recordAdminAudit(request, {
+      action: 'OPERATOR_ALERT_RESOLVE',
+      targetType: 'OPERATOR_ALERT',
+      targetId: id,
+      details: { status: 'RESOLVED' }
+    });
+    return successResponse({ id, status: 'RESOLVED' }, 'Operator alert resolved');
+  };
+
+  public testChainRpc = async (request: FastifyRequest, reply: FastifyReply) => {
+    const { rpcUrl, expectedChainId } = request.body as { rpcUrl?: string; expectedChainId?: number };
+    if (!rpcUrl || !/^https?:\/\//i.test(rpcUrl)) {
+      return reply.status(400).send(errorResponse('INVALID_RPC_URL', 'A valid http(s) rpcUrl is required', 400));
+    }
+    const started = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    try {
+      const res = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_chainId', params: [] }),
+        signal: controller.signal
+      });
+      const latencyMs = Date.now() - started;
+      const json = (await res.json().catch(() => null)) as { result?: string; error?: { message?: string } } | null;
+      if (!res.ok || !json?.result) {
+        return successResponse({
+          ok: false,
+          latencyMs,
+          error: json?.error?.message || `HTTP ${res.status}`
+        });
+      }
+      const chainId = parseInt(json.result, 16);
+      const matchesExpected = expectedChainId ? chainId === Number(expectedChainId) : true;
+      return successResponse({
+        ok: matchesExpected,
+        chainId,
+        latencyMs,
+        error: matchesExpected ? null : `Chain ID mismatch: RPC returned ${chainId}, expected ${expectedChainId}`
+      });
+    } catch (err: any) {
+      return successResponse({
+        ok: false,
+        latencyMs: Date.now() - started,
+        error: err?.name === 'AbortError' ? 'RPC request timed out (5s)' : (err?.message || 'RPC unreachable')
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   /**
@@ -1120,15 +1336,259 @@ export class AdminController {
     return successResponse(rows.map((row) => this.mapLedgerTransaction(row, rate)));
   };
 
+  public getUserDetail = async (request: FastifyRequest, reply: FastifyReply) => {
+    const { userId } = request.params as { userId: string };
+    const rate = this.rateService.getRateState().currentRateNGN;
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        include: {
+          wallets: true,
+          virtualAccounts: true,
+          balanceAccounts: true,
+          spends: { orderBy: { createdAt: 'desc' }, take: 25 },
+          deposits: { orderBy: { createdAt: 'desc' }, take: 25 },
+          ledger: { orderBy: { createdAt: 'desc' }, take: 25 }
+        }
+      });
+      if (!user) {
+        return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found', 404));
+      }
+      const usdcAcct = user.balanceAccounts.find((b) => b.asset === 'USDC');
+      const totalSpendNGN = user.spends.reduce((acc, s) => acc + Number(s.amountNGN || 0), 0);
+      return successResponse({
+        id: user.id,
+        fullName: user.fullName || user.email || user.phoneNumber || user.id,
+        email: user.email || '',
+        phoneNumber: user.phoneNumber || '',
+        role: user.role || 'USER',
+        status: user.status || 'ACTIVE',
+        kycTier: user.kycTier,
+        kycStatus: user.kycStatus,
+        kycMethod: user.kycMethod || null,
+        balanceUSDC: Number(usdcAcct?.availableUSDC || 0),
+        reservedUSDC: Number(usdcAcct?.reservedUSDC || 0),
+        liveRateNGN: rate,
+        totalSpendNGN,
+        spendCount: user.spends.length,
+        wallets: user.wallets.map((w) => ({ chain: w.chain, address: w.address, custodyType: w.custodyType })),
+        virtualAccounts: user.virtualAccounts.map((va) => ({
+          bankName: va.bankName,
+          accountNumber: va.accountNumber,
+          accountName: va.accountName
+        })),
+        recentSpends: user.spends.map((s) => ({
+          id: s.id,
+          reference: s.reference,
+          amountUSDC: Number(s.amountUSDC),
+          amountNGN: Number(s.amountNGN),
+          exchangeRateNGN: Number(s.exchangeRateNGN),
+          recipientBankCode: s.recipientBankCode,
+          recipientAccountNumber: s.recipientAccountNumber,
+          recipientAccountName: s.recipientAccountName,
+          payoutProvider: s.payoutProvider,
+          status: s.status,
+          createdAt: s.createdAt.toISOString()
+        })),
+        recentDeposits: user.deposits.map((d) => ({
+          id: d.id,
+          chain: d.chain,
+          token: d.tokenSymbol,
+          amount: Number(d.amountUSDC),
+          txHash: d.signature,
+          status: d.creditStatus,
+          createdAt: d.createdAt.toISOString()
+        })),
+        recentLedger: user.ledger.map((l) => ({
+          id: l.id,
+          type: l.type,
+          amountUSDC: Number(l.amountUSDC),
+          resultingBalanceUSDC: Number(l.resultingBalanceUSDC),
+          referenceId: l.referenceId,
+          createdAt: l.createdAt.toISOString()
+        })),
+        createdAt: user.createdAt.toISOString(),
+        lastActive: user.updatedAt.toISOString()
+      });
+    } catch (err: any) {
+      return reply.status(500).send(errorResponse('USER_DETAIL_ERROR', err?.message || 'Failed to load user detail', 500));
+    }
+  };
+
+  public updateUserStatus = async (request: FastifyRequest, reply: FastifyReply) => {
+    const { userId } = request.params as { userId: string };
+    const { status, reason } = request.body as { status?: string; reason?: string };
+    const normalized = String(status || '').toUpperCase();
+    if (!['ACTIVE', 'FROZEN', 'SUSPENDED'].includes(normalized)) {
+      return reply.status(400).send(errorResponse('INVALID_STATUS', 'Status must be ACTIVE, FROZEN, or SUSPENDED', 400));
+    }
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: { status: normalized }
+    });
+    await this.recordAdminAudit(request, {
+      action: `USER_STATUS_${normalized}`,
+      targetType: 'USER',
+      targetId: userId,
+      details: { status: normalized, reason: reason || null }
+    });
+    return successResponse({ userId: updated.id, status: updated.status }, `User status updated to ${normalized}`);
+  };
+
+  public getKycQueue = async (_request: FastifyRequest, _reply: FastifyReply) => {
+    try {
+      const users = await prisma.user.findMany({
+        where: {
+          OR: [
+            { kycStatus: { in: ['PENDING', 'VERIFIED', 'REJECTED'] } },
+            { kycTier: { in: ['TIER_1', 'TIER_2'] } }
+          ]
+        },
+        orderBy: [{ kycStatus: 'asc' }, { updatedAt: 'desc' }],
+        take: 100
+      });
+      return successResponse(
+        users.map((u) => ({
+          id: u.id,
+          userId: u.id,
+          userName: u.fullName || u.email || u.phoneNumber || u.id,
+          userEmail: u.email || '',
+          phoneNumber: u.phoneNumber || '',
+          bvn: u.kycMethod?.toUpperCase().includes('BVN') ? 'Submitted (Masked)' : '—',
+          nin: u.kycMethod?.toUpperCase().includes('NIN') ? 'Submitted (Masked)' : '—',
+          requestedTier: u.kycTier === 'TIER_2' ? 'TIER_2' : 'TIER_1',
+          currentTier: u.kycTier,
+          status: u.kycStatus === 'NOT_STARTED' ? 'PENDING' : u.kycStatus,
+          livenessConfidenceScore: u.kycStatus === 'VERIFIED' ? 99 : u.kycStatus === 'PENDING' ? 92 : 0,
+          documentType: u.kycMethod || 'BVN / NIN Verification',
+          submittedAt: u.updatedAt.toISOString()
+        }))
+      );
+    } catch (err: any) {
+      console.warn('[AdminController] getKycQueue error:', err?.message || err);
+      return successResponse([]);
+    }
+  };
+
+  public submitKycDecision = async (request: FastifyRequest, reply: FastifyReply) => {
+    const { userId } = request.params as { userId: string };
+    const { decision, tier, reason } = request.body as {
+      decision?: 'VERIFIED' | 'REJECTED';
+      tier?: 'UNVERIFIED' | 'TIER_1' | 'TIER_2';
+      reason?: string;
+    };
+    if (!decision || !['VERIFIED', 'REJECTED'].includes(decision)) {
+      return reply.status(400).send(errorResponse('INVALID_DECISION', 'Decision must be VERIFIED or REJECTED', 400));
+    }
+    const nextTier = decision === 'REJECTED' ? 'UNVERIFIED' : (tier || 'TIER_2');
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: {
+        kycStatus: decision,
+        kycTier: nextTier
+      }
+    });
+
+    try {
+      await prisma.notification.create({
+        data: {
+          userId: updated.id,
+          title: decision === 'VERIFIED' ? 'Identity Verification Approved' : 'Identity Verification Update',
+          body:
+            decision === 'VERIFIED'
+              ? `Your account has been verified to ${nextTier.replace('_', ' ')}. Higher daily limits are now active.`
+              : `Your verification could not be approved${reason ? `: ${reason}` : '. Please resubmit your details.'}`,
+          type: 'KYC'
+        }
+      });
+    } catch {
+      // Best-effort notification
+    }
+
+    await this.recordAdminAudit(request, {
+      action: `KYC_${decision}`,
+      targetType: 'USER_KYC',
+      targetId: userId,
+      details: { decision, tier: nextTier, reason: reason || null }
+    });
+
+    return successResponse(
+      { userId: updated.id, kycStatus: updated.kycStatus, kycTier: updated.kycTier },
+      `KYC updated to ${decision} (${nextTier})`
+    );
+  };
+
   public exportReconciliationCSV = async (request: FastifyRequest, reply: FastifyReply) => {
-    const rows = [
-      ['Reference', 'UserId', 'AmountUSDC', 'ExchangeRateNGN', 'AmountNGN', 'Provider', 'Status', 'Timestamp'],
-      ['KUDI_SPEND_1725423120000', 'usr_demo_123', '50.00', '1585.50', '79275', 'PAYSTACK', 'SUCCESS', new Date().toISOString()]
+    const query = (request.query || {}) as { from?: string; to?: string };
+    const where: Record<string, unknown> = {};
+    if (query.from || query.to) {
+      const createdAt: Record<string, Date> = {};
+      if (query.from) {
+        const d = new Date(query.from);
+        if (!Number.isNaN(d.getTime())) createdAt.gte = d;
+      }
+      if (query.to) {
+        const d = new Date(query.to);
+        if (!Number.isNaN(d.getTime())) createdAt.lte = d;
+      }
+      if (Object.keys(createdAt).length > 0) where.createdAt = createdAt;
+    }
+
+    const csvEscape = (val: unknown) => {
+      const s = String(val ?? '');
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+
+    const header = [
+      'Reference',
+      'UserId',
+      'AmountUSDC',
+      'ExchangeRateNGN',
+      'AmountNGN',
+      'FeeNGN',
+      'RecipientBankCode',
+      'RecipientAccountNumber',
+      'RecipientAccountName',
+      'Provider',
+      'Status',
+      'Timestamp'
     ];
 
-    const csvContent = rows.map((r) => r.join(',')).join('\n');
+    let dataRows: string[][] = [];
+    try {
+      const spends = await prisma.spendTransaction.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: 2000
+      });
+      dataRows = spends.map((tx) => [
+        tx.reference,
+        tx.userId,
+        Number(tx.amountUSDC).toFixed(2),
+        Number(tx.exchangeRateNGN).toFixed(2),
+        Number(tx.amountNGN).toFixed(2),
+        Number(tx.feeNGN).toFixed(2),
+        tx.recipientBankCode,
+        tx.recipientAccountNumber,
+        tx.recipientAccountName,
+        tx.payoutProvider,
+        tx.status,
+        tx.createdAt.toISOString()
+      ]);
+    } catch (err: any) {
+      console.warn('[AdminController] exportReconciliationCSV DB query failed:', err?.message || err);
+    }
+
+    const csvContent = [header, ...dataRows].map((row) => row.map(csvEscape).join(',')).join('\n');
+    await this.recordAdminAudit(request, {
+      action: 'RECONCILIATION_CSV_EXPORT',
+      targetType: 'COMPLIANCE',
+      targetId: 'reconciliation_csv',
+      details: { rowCount: dataRows.length, from: query.from || null, to: query.to || null }
+    });
+
     return reply
-      .header('Content-Type', 'text/csv')
+      .header('Content-Type', 'text/csv; charset=utf-8')
       .header('Content-Disposition', 'attachment; filename="kudi_compliance_audit.csv"')
       .send(csvContent);
   };

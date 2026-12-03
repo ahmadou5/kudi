@@ -37,56 +37,62 @@ export default function UsersPage() {
   });
 
   return (
-    <div className="space-y-6 pb-12">
-      {/* Header Stat Pills */}
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Card className="p-4">
-          <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
-            Total Registered Users
+    <div className="space-y-5 pb-12">
+      {/* Page Header */}
+      <div>
+        <h1 className="text-[20px] font-bold tracking-tight text-foreground">Users & Wallets</h1>
+        <p className="text-[13px] text-muted-foreground mt-0.5">
+          Customer directory, KYC tier status, multi-chain deposit addresses, and USDC float balances.
+        </p>
+      </div>
+
+      {/* Unified Metric Strip */}
+      <div className="rounded-lg border border-border bg-card grid sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-border">
+        <div className="p-4">
+          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground block">
+            Registered Users
           </span>
           <p className="font-mono text-2xl font-bold text-foreground mt-1">{users.length}</p>
-        </Card>
-        <Card className="p-4">
-          <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
-            Tier 2 KYC Verified (NIN/BVN)
+        </div>
+        <div className="p-4">
+          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground block">
+            Tier 2 Verified (BVN/NIN)
           </span>
           <p className="font-mono text-2xl font-bold text-emerald-400 mt-1">
             {users.filter((u) => u.kycTier === 'TIER_2').length}
           </p>
-        </Card>
-        <Card className="p-4">
-          <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
+        </div>
+        <div className="p-4">
+          <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground block">
             Total Float Balance
           </span>
-          <p className="font-mono text-2xl font-bold text-silver-300 mt-1">
+          <p className="font-mono text-2xl font-bold text-foreground mt-1">
             ${users.reduce((acc, u) => acc + u.balanceUSDC, 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USDC
           </p>
-        </Card>
+        </div>
       </div>
 
-      {/* Search and Filters */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-2 max-w-md flex-1">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Search by customer name, email, or phone number..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9"
-            />
-          </div>
+      {/* Search and Segmented Filters */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="relative flex-1 max-w-md">
+          <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input
+            placeholder="Search by customer name, email, or phone..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-9 h-8 text-xs"
+          />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="inline-flex items-center rounded-md border border-border bg-muted/60 p-0.5">
           {['ALL', 'TIER_2', 'TIER_1', 'UNVERIFIED'].map((tier) => (
             <button
               key={tier}
               onClick={() => setTierFilter(tier)}
-              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+              className={`rounded px-2.5 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
                 tierFilter === tier
-                  ? 'bg-foreground text-background shadow-xs'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                  ? 'bg-card text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               {tier}
@@ -157,10 +163,10 @@ export default function UsersPage() {
                         {u.kycStatus}
                       </Badge>
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono font-bold text-foreground">
+                    <td className="px-4 py-3.5 text-right font-mono font-bold text-foreground whitespace-nowrap">
                       ${u.balanceUSDC.toFixed(2)} USDC
                     </td>
-                    <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-400">
+                    <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-400 whitespace-nowrap">
                       ₦{u.totalSpendNGN.toLocaleString('en-NG')}
                     </td>
                     <td className="px-4 py-3.5 text-center font-mono text-[11px] text-muted-foreground">

@@ -12,18 +12,24 @@ interface VolumePoint {
 export function VolumeAreaChart({ data, className }: { data: VolumePoint[]; className?: string }) {
   const [hoveredIdx, setHoveredIdx] = React.useState<number | null>(null);
 
-  if (!data || data.length === 0) return null;
+  if (!data || data.length === 0) {
+    return (
+      <div className="py-12 text-center text-xs text-muted-foreground">
+        No settlement volume recorded in this window.
+      </div>
+    );
+  }
 
   const maxVal = Math.max(...data.map((d) => d.usdc));
   const minVal = Math.min(...data.map((d) => d.usdc)) * 0.8;
   const range = maxVal - minVal || 1;
 
-  const width = 600;
+  const width = 640;
   const height = 180;
-  const padding = 20;
+  const padding = 16;
 
   const points = data.map((d, i) => {
-    const x = padding + (i / (data.length - 1)) * (width - padding * 2);
+    const x = padding + (i / Math.max(data.length - 1, 1)) * (width - padding * 2);
     const y = height - padding - ((d.usdc - minVal) / range) * (height - padding * 2);
     return { x, y, ...d };
   });
@@ -38,16 +44,15 @@ export function VolumeAreaChart({ data, className }: { data: VolumePoint[]; clas
   const areaD = `${pathD} L ${points[points.length - 1].x} ${height} L ${points[0].x} ${height} Z`;
 
   return (
-    <div className={cn('relative w-full overflow-hidden', className)}>
+    <div className={cn('relative w-full', className)}>
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-44 overflow-visible">
         <defs>
-          <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#94A3B8" stopOpacity="0.4" />
-            <stop offset="100%" stopColor="#94A3B8" stopOpacity="0.0" />
+          <linearGradient id="expoVolumeGradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="hsl(var(--accent))" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="hsl(var(--accent))" stopOpacity="0.0" />
           </linearGradient>
         </defs>
 
-        {/* Horizontal grid lines */}
         {[0.25, 0.5, 0.75, 1].map((p, i) => {
           const y = height - padding - p * (height - padding * 2);
           return (
@@ -59,47 +64,48 @@ export function VolumeAreaChart({ data, className }: { data: VolumePoint[]; clas
               y2={y}
               stroke="currentColor"
               strokeOpacity="0.08"
-              strokeDasharray="3 3"
             />
           );
         })}
 
-        {/* Area fill */}
-        <path d={areaD} fill="url(#chartGradient)" />
+        <path d={areaD} fill="url(#expoVolumeGradient)" />
+        <path
+          d={pathD}
+          fill="none"
+          stroke="hsl(var(--accent))"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
 
-        {/* Line curve */}
-        <path d={pathD} fill="none" stroke="#CBD5E1" strokeWidth="2.5" strokeLinecap="round" />
-
-        {/* Data points */}
         {points.map((p, i) => (
-          <g key={i}>
-            <circle
-              cx={p.x}
-              cy={p.y}
-              r={hoveredIdx === i ? 6 : 4}
-              className="fill-background stroke-silver-300 transition-all cursor-pointer"
-              strokeWidth="2"
-              onMouseEnter={() => setHoveredIdx(i)}
-              onMouseLeave={() => setHoveredIdx(null)}
-            />
-          </g>
+          <circle
+            key={i}
+            cx={p.x}
+            cy={p.y}
+            r={hoveredIdx === i ? 5 : 3.5}
+            fill="hsl(var(--card))"
+            stroke="hsl(var(--accent))"
+            strokeWidth="2"
+            className="cursor-pointer transition-all"
+            onMouseEnter={() => setHoveredIdx(i)}
+            onMouseLeave={() => setHoveredIdx(null)}
+          />
         ))}
       </svg>
 
-      {/* Days row */}
-      <div className="flex justify-between px-2 text-[11px] font-mono text-muted-foreground mt-2 border-t border-border/40 pt-2">
+      <div className="flex justify-between px-2 text-[11px] font-mono text-muted-foreground mt-2 border-t border-border pt-2">
         {data.map((d, i) => (
-          <span key={i} className={cn(hoveredIdx === i && 'text-foreground font-bold')}>
+          <span key={i} className={cn(hoveredIdx === i && 'text-foreground font-semibold')}>
             {d.label}
           </span>
         ))}
       </div>
 
       {hoveredIdx !== null && (
-        <div className="absolute top-2 right-4 rounded-xl border border-border/80 bg-card/95 px-3 py-1.5 text-xs shadow-glow backdrop-blur-md">
-          <p className="font-semibold text-foreground">{data[hoveredIdx].label} Volume</p>
-          <p className="font-mono text-emerald-400 font-bold">
-            ${data[hoveredIdx].usdc.toLocaleString()} USDC (₦{(data[hoveredIdx].ngn / 1_000_000).toFixed(2)}M)
+        <div className="absolute top-1 right-2 rounded-md border border-border bg-popover px-3 py-1.5 text-xs shadow-glow-sm">
+          <p className="font-medium text-foreground">{data[hoveredIdx].label}</p>
+          <p className="font-mono text-primary font-semibold">
+            ${data[hoveredIdx].usdc.toLocaleString()} USDC · ₦{(data[hoveredIdx].ngn / 1_000_000).toFixed(2)}M
           </p>
         </div>
       )}

@@ -5,6 +5,10 @@ import { ADMIN_APP_TITLE } from '@/lib/session';
 export const metadata: Metadata = {
   title: `${ADMIN_APP_TITLE} · Monad Metropolis`,
   description: 'Kudi operations console for multi-chain custody deposits, FX oracle feeds, and fiat disbursements.',
+  icons: {
+    icon: '/logos/kudi-icon.png',
+    apple: '/logos/kudi-icon.png',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

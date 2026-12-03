@@ -9,6 +9,8 @@ import {
   updateIdentityProviderConfig,
   loadSweepConfig,
   updateSweepConfig,
+  updateComplianceLimits,
+  updateFailoverConfig,
   loadDrips,
   loadTreasury,
   loadSweepHealth,
@@ -227,7 +229,7 @@ export default function SettingsPage() {
         setTimeout(() => setNotice(null), 5000);
       }
     } catch (err: any) {
-      alert('Failed to update maintenance mode: ' + (err?.message || err));
+      setSweepError('Failed to update maintenance mode: ' + (err?.message || err));
     } finally {
       setMaintenanceSaving(false);
       setMaintenanceConfirmModal(false);
@@ -271,15 +273,22 @@ export default function SettingsPage() {
   };
 
   const requestSaveCompliance = () => {
+    const parsedLimit = parseInt(dailyLimit || '0', 10);
     setConfirmModalConfig({
       isOpen: true,
       title: 'Update CBN Tier 2 Compliance Limits',
-      description: `Are you sure you want to set the Tier 2 Max Daily Spend Limit to ₦${parseInt(dailyLimit || '0', 10).toLocaleString('en-NG')}?`,
+      description: `Are you sure you want to set the Tier 2 Max Daily Spend Limit to ₦${parsedLimit.toLocaleString('en-NG')}?`,
       variant: 'primary',
-      onConfirm: () => {
-        setNotice('Compliance parameters applied and logged to regulatory SEC/CBN trail.');
-        setTimeout(() => setNotice(null), 4000);
-        setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
+      onConfirm: async () => {
+        try {
+          await updateComplianceLimits(parsedLimit);
+          setNotice(`Compliance Tier 2 daily limit saved (₦${parsedLimit.toLocaleString('en-NG')}) and audit-logged.`);
+          setTimeout(() => setNotice(null), 5000);
+        } catch (err: any) {
+          setSweepError('Failed to save compliance limits: ' + (err?.message || err));
+        } finally {
+          setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
+        }
       }
     });
   };
@@ -291,15 +300,21 @@ export default function SettingsPage() {
       title: `${nextState ? 'Enable' : 'Disable'} Automatic Provider Failover`,
       description: `Are you sure you want to ${nextState ? 'enable' : 'disable'} automatic provider failover? ${
         nextState
-          ? 'Payouts will automatically fail over to fallback rails (Squad) if Bachs latency degrades.'
+          ? 'Payouts will automatically fail over to fallback rails if the primary provider degrades.'
           : 'Failover is disabled; failed transactions will require manual operator action.'
       }`,
       variant: nextState ? 'primary' : 'warning',
-      onConfirm: () => {
-        setAutoFailover(nextState);
-        setNotice(`Automatic failover has been ${nextState ? 'ENABLED' : 'DISABLED'}.`);
-        setTimeout(() => setNotice(null), 4000);
-        setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
+      onConfirm: async () => {
+        try {
+          await updateFailoverConfig(nextState);
+          setAutoFailover(nextState);
+          setNotice(`Automatic failover has been ${nextState ? 'ENABLED' : 'DISABLED'} and audit-logged.`);
+          setTimeout(() => setNotice(null), 5000);
+        } catch (err: any) {
+          setSweepError('Failed to update failover setting: ' + (err?.message || err));
+        } finally {
+          setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
+        }
       }
     });
   };
@@ -320,6 +335,14 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-6 pb-12">
+      {/* Page Header */}
+      <div>
+        <h1 className="text-[20px] font-bold tracking-tight text-foreground">Settings & Audit</h1>
+        <p className="text-[12px] text-muted-foreground mt-0.5">
+          Treasury vaults, infrastructure telemetry, maintenance controls, compliance limits, and immutable audit logs.
+        </p>
+      </div>
+
       {/* Maintenance Mode State Alert Banner */}
       {maintenanceEnabled && (
         <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-rose-400 flex items-start gap-3.5 shadow-sm animate-fade-in">

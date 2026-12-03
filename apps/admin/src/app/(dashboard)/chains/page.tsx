@@ -7,6 +7,7 @@ import {
   setChainMode,
   addEvmChain,
   deleteCustomChain,
+  testChainRpc,
   AdminChainItem,
   ChainMode,
   AddEvmChainPayload
@@ -229,6 +230,23 @@ export default function ChainsConfigPage() {
   const [selectedPreset, setSelectedPreset] = useState<string>('base');
   const [form, setForm] = useState<AddChainFormState>(EMPTY_FORM);
   const [rpcPlaceholder, setRpcPlaceholder] = useState<string>('https://mainnet.base.org');
+  const [rpcTesting, setRpcTesting] = useState(false);
+  const [rpcTestResult, setRpcTestResult] = useState<{ ok: boolean; chainId?: number; latencyMs: number; error: string | null } | null>(null);
+
+  const handleTestRpc = async () => {
+    if (!form.rpcUrl.trim()) return;
+    setRpcTesting(true);
+    setRpcTestResult(null);
+    try {
+      const expected = form.evmChainId ? Number(form.evmChainId) : undefined;
+      const res = await testChainRpc(form.rpcUrl.trim(), expected);
+      setRpcTestResult(res);
+    } catch (err) {
+      setRpcTestResult({ ok: false, latencyMs: 0, error: err instanceof Error ? err.message : 'RPC test failed' });
+    } finally {
+      setRpcTesting(false);
+    }
+  };
   const [submittingAdd, setSubmittingAdd] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
@@ -1084,16 +1102,36 @@ export default function ChainsConfigPage() {
               {/* RPC Endpoints */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-semibold text-foreground">Primary RPC URL *</label>
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-foreground">Primary RPC URL *</label>
+                    <button
+                      type="button"
+                      disabled={rpcTesting || !form.rpcUrl.trim()}
+                      onClick={() => void handleTestRpc()}
+                      className="text-[11px] font-mono text-sky-400 hover:text-sky-300 disabled:opacity-40 cursor-pointer"
+                    >
+                      {rpcTesting ? 'Testing...' : 'Test RPC'}
+                    </button>
+                  </div>
                   <Input
                     mono
                     type="url"
                     value={form.rpcUrl}
-                    onChange={(e) => setForm((prev) => ({ ...prev, rpcUrl: e.target.value }))}
+                    onChange={(e) => {
+                      setForm((prev) => ({ ...prev, rpcUrl: e.target.value }));
+                      setRpcTestResult(null);
+                    }}
                     placeholder={rpcPlaceholder}
                     required
                     disabled={submittingAdd}
                   />
+                  {rpcTestResult && (
+                    <p className={`text-[11px] font-mono ${rpcTestResult.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {rpcTestResult.ok
+                        ? `OK · chainId ${rpcTestResult.chainId} · ${rpcTestResult.latencyMs}ms`
+                        : `Failed · ${rpcTestResult.error}`}
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-muted-foreground">Fallback RPC URL (optional)</label>

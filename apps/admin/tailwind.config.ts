@@ -10,6 +10,7 @@ const config: Config = {
     extend: {
       colors: {
         background: 'hsl(var(--background))',
+        sidebar: 'hsl(var(--sidebar))',
         foreground: 'hsl(var(--foreground))',
         card: 'hsl(var(--card))',
         'card-foreground': 'hsl(var(--card-foreground))',
@@ -41,21 +42,18 @@ const config: Config = {
           700: '#334155',
           800: '#1E293B',
           900: '#0F172A',
-          950: '#090A0F'
+          950: '#0D0F10'
         }
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        display: ['Smooch Sans', 'sans-serif'],
-        mono: ['Share Tech Mono', 'monospace'],
+        sans: ['Space Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        display: ['Space Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        mono: ['Space Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       boxShadow: {
-        glow: '0 0 0 1px hsl(var(--border)), 0 20px 40px rgba(0, 0, 0, 0.45)',
-        'glow-sm': '0 0 0 1px hsl(var(--border)), 0 8px 16px rgba(0, 0, 0, 0.3)',
-      },
-      backgroundImage: {
-        'brand-grid': 'radial-gradient(circle at 1px 1px, hsl(var(--primary) / 0.12) 1px, transparent 0)',
-        'brand-sheen': 'linear-gradient(135deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.02))',
+        xs: '0 1px 2px 0 rgba(0, 0, 0, 0.14)',
+        glow: '0 12px 32px -4px rgba(0, 0, 0, 0.55), 0 0 0 1px hsl(var(--border))',
+        'glow-sm': '0 4px 12px -2px rgba(0, 0, 0, 0.35), 0 0 0 1px hsl(var(--border))',
       },
     },
   },

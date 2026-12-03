@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Button } from '@/components/ui/button';
-import { AlertTriangle, HelpCircle, X, ShieldAlert, CheckCircle2 } from 'lucide-react';
+import { AlertTriangle, HelpCircle, X, ShieldAlert } from 'lucide-react';
 
 interface ConfirmActionModalProps {
   isOpen: boolean;
@@ -20,86 +20,69 @@ export function ConfirmActionModal({
   isOpen,
   title,
   description,
-  confirmText = 'Confirm & Proceed',
+  confirmText = 'Confirm',
   cancelText = 'Cancel',
   variant = 'warning',
   isLoading = false,
   onConfirm,
-  onCancel
+  onCancel,
 }: ConfirmActionModalProps) {
   if (!isOpen) return null;
 
-  const iconBg =
+  const iconTone =
     variant === 'destructive'
-      ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
+      ? 'text-destructive bg-destructive/10 border-destructive/25'
       : variant === 'warning'
-      ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-      : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400';
+      ? 'text-amber-400 bg-amber-500/10 border-amber-500/25'
+      : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25';
 
   const confirmButtonVariant = variant === 'destructive' ? 'destructive' : 'primary';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 animate-fade-in"
       onClick={onCancel}
     >
       <div
-        className="relative w-full max-w-md rounded-2xl border border-border/80 bg-background p-6 shadow-2xl space-y-5"
+        className="relative w-full max-w-md rounded-xl border border-border bg-popover p-5 shadow-glow space-y-4 animate-slide-up"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className={`rounded-xl border p-2.5 ${iconBg}`}>
+            <div className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg border ${iconTone}`}>
               {variant === 'destructive' ? (
-                <ShieldAlert className="h-5 w-5" />
+                <ShieldAlert className="h-4 w-4" strokeWidth={1.75} />
               ) : variant === 'warning' ? (
-                <AlertTriangle className="h-5 w-5" />
+                <AlertTriangle className="h-4 w-4" strokeWidth={1.75} />
               ) : (
-                <HelpCircle className="h-5 w-5" />
+                <HelpCircle className="h-4 w-4" strokeWidth={1.75} />
               )}
             </div>
             <div>
-              <h3 className="font-display text-base font-bold text-foreground">Confirm Administrative Action</h3>
-              <p className="text-[11px] text-muted-foreground font-mono">Operator Authorization Required</p>
+              <h3 className="text-[14px] font-bold text-foreground leading-snug">{title}</h3>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Operator confirmation required</p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onCancel}
             disabled={isLoading}
-            className="rounded-xl p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
+            className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors cursor-pointer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
         </div>
 
-        {/* Body Content */}
-        <div className="space-y-2 rounded-xl border border-border/60 bg-muted/30 p-4 text-xs">
-          <div className="font-bold text-foreground text-sm">{title}</div>
-          <p className="text-muted-foreground leading-relaxed">{description}</p>
-        </div>
+        <p className="text-xs text-muted-foreground leading-relaxed border-t border-border pt-3">
+          {description}
+        </p>
 
-        {/* Action Footer */}
-        <div className="flex items-center justify-end gap-3 pt-2 border-t border-border/40">
-          <Button variant="outline" size="sm" onClick={onCancel} disabled={isLoading} className="text-xs">
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <Button variant="secondary" size="sm" onClick={onCancel} disabled={isLoading}>
             {cancelText}
           </Button>
-
-          <Button
-            variant={confirmButtonVariant}
-            size="sm"
-            onClick={onConfirm}
-            disabled={isLoading}
-            className="text-xs gap-1.5 font-semibold"
-          >
-            {isLoading ? (
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                Processing...
-              </span>
-            ) : (
-              confirmText
-            )}
+          <Button variant={confirmButtonVariant} size="sm" onClick={onConfirm} loading={isLoading}>
+            {confirmText}
           </Button>
         </div>
       </div>

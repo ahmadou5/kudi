@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
   loadDashboardSnapshot,
   loadPublicSweepHealth,
+  setRateOverride,
+  setActivePayoutProvider,
   AdminDashboardSnapshot,
-  AdminSpendTransaction,
-  AdminDeposit,
 } from '@/lib/admin-data';
 import { StatCard } from '@/components/ui/stat-card';
 import { Card } from '@/components/ui/card';
@@ -15,68 +15,71 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { VolumeAreaChart } from '@/components/ui/charts';
+import { DashboardSkeleton } from '@/components/ui/skeleton';
 import {
   ArrowRight,
   RefreshCw,
   Download,
-  ExternalLink,
-  ShieldCheck,
   CheckCircle2,
-  Clock,
   AlertCircle,
-  Sliders,
-  TrendingUp,
-  AlertTriangle,
+  LayoutDashboard,
+  Activity,
 } from 'lucide-react';
 
 export default function DashboardPage() {
   const [snapshot, setSnapshot] = useState<AdminDashboardSnapshot | null>(null);
-  const [publicSweepHealth, setPublicSweepHealth] = useState<{ unbackedExposureUSDC?: number; alertThresholdUSDC?: number } | null>(null);
+  const [publicSweepHealth, setPublicSweepHealth] = useState<{
+    unbackedExposureUSDC?: number;
+    alertThresholdUSDC?: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [rateInput, setRateInput] = useState('1585.50');
-  const [activeProvider, setActiveProvider] = useState('PAYSTACK');
+  const [activeProvider, setActiveProvider] = useState('');
   const [overrideMsg, setOverrideMsg] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'overview' | 'activity'>('overview');
+
+  const refreshDashboard = useCallback(async () => {
+    setRefreshing(true);
+    const [data, sweep] = await Promise.all([
+      loadDashboardSnapshot(),
+      loadPublicSweepHealth(),
+    ]);
+    setSnapshot(data);
+    setPublicSweepHealth(sweep);
+    if (data.rateState?.currentRateNGN) {
+      setRateInput(data.rateState.currentRateNGN.toFixed(2));
+    }
+    const activeRail = data.payoutRails.find((r) => r.active);
+    if (activeRail) {
+      setActiveProvider(activeRail.id);
+    }
+    setLoading(false);
+    setRefreshing(false);
+  }, []);
 
   useEffect(() => {
-    loadDashboardSnapshot().then((data) => {
-      setSnapshot(data);
-      if (data.rateState?.currentRateNGN) {
-        setRateInput(data.rateState.currentRateNGN.toFixed(2));
-      }
-      const activeRail = data.payoutRails.find((r) => r.active);
-      if (activeRail) {
-        setActiveProvider(activeRail.id);
-      }
-      setLoading(false);
-    });
-    // Fetch public sweep health for unbacked exposure
-    loadPublicSweepHealth().then(setPublicSweepHealth);
-  }, []);
+    void refreshDashboard();
+  }, [refreshDashboard]);
 
   const handleRateOverride = async () => {
     const val = parseFloat(rateInput);
     if (!val || val <= 0) return;
+    setActionErr(null);
     try {
-      await fetch('/api/admin/rate-override', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ newRateNGN: val }),
-      });
+      await setRateOverride(val);
       setOverrideMsg(`Rate overridden to ₦${val.toFixed(2)} / USDC`);
       setTimeout(() => setOverrideMsg(null), 4000);
-    } catch {
-      setOverrideMsg(`Rate override applied in-memory: ₦${val.toFixed(2)}`);
-      setTimeout(() => setOverrideMsg(null), 4000);
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : 'Failed to override rate');
     }
   };
 
   const handleProviderSwitch = async (provId: string) => {
+    setActionErr(null);
     try {
-      await fetch('/api/admin/set-active-provider', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ providerId: provId }),
-      });
+      await setActivePayoutProvider(provId);
       setActiveProvider(provId);
       setSnapshot((prev) =>
         prev
@@ -89,39 +92,99 @@ export default function DashboardPage() {
             }
           : prev
       );
-    } catch {
-      setActiveProvider(provId);
-      setSnapshot((prev) =>
-        prev
-          ? {
-              ...prev,
-              payoutRails: prev.payoutRails.map((r) => ({
-                ...r,
-                active: r.id === provId,
-              })),
-            }
-          : prev
-      );
+    } catch (err) {
+      setActionErr(err instanceof Error ? err.message : `Failed to switch provider to ${provId}`);
     }
   };
 
   if (loading || !snapshot) {
-    return (
-      <div className="space-y-6">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="h-28 rounded-2xl bg-card/60 animate-pulse border border-border/80" />
-          ))}
-        </div>
-        <div className="h-72 rounded-2xl bg-card/60 animate-pulse border border-border/80" />
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
 
+  const totalRecentDepositsUSDC = snapshot.recentDeposits.reduce((sum, d) => sum + Number(d.amount || 0), 0);
+  const totalRecentSpendsUSDC = snapshot.recentTransactions.reduce((sum, t) => sum + Number(t.amountUSDC || 0), 0);
+  const unbackedDisplay =
+    publicSweepHealth?.unbackedExposureUSDC !== undefined
+      ? `$${publicSweepHealth.unbackedExposureUSDC.toFixed(2)}`
+      : '$0.00';
+
   return (
-    <div className="space-y-6 pb-12">
-      {/* ─── Top KPI Cards Row ─── */}
-      <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+    <div className="space-y-6 pb-10">
+      {/* Expo.dev-exact Project Header (Kudi 3-arc logo + Space Mono title + pill actions) */}
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <img
+              src="/logos/kudi-icon.png"
+              alt="Kudi"
+              className="h-11 w-11 rounded-xl border border-border object-cover"
+            />
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="font-mono text-[22px] tracking-tight text-foreground leading-none">
+                  kudi
+                </h1>
+                <Badge variant="outline">Metropolis</Badge>
+              </div>
+              <p className="text-[12px] text-muted-foreground mt-1">
+                Multi-chain stablecoin deposits, live FX pricing, and NGN bank disbursements.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => window.open('/api/admin/reconciliation/export-csv', '_blank')}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </Button>
+            <Button variant="secondary" size="sm" onClick={refreshDashboard} disabled={refreshing}>
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Expo.dev-style Overview / Activity Tab Strip */}
+        <div className="border-b border-border pb-3 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-mono text-xs transition-colors cursor-pointer ${
+              activeTab === 'overview'
+                ? 'bg-secondary text-foreground border border-border'
+                : 'text-muted-foreground hover:text-foreground hover:bg-secondary/50'
+            }`}
+          >
+            <LayoutDashboard className="h-3.5 w-3.5" />
+            <span>Overview</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('activity')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-mono text-xs transition-colors cursor-pointer ${
+              activeTab === 'activity'
+                ? 'bg-secondary text-foreground border border-border'
+                : 'text-muted-foreground hover:text-foreground hover:bg-secondary/50'
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" />
+            <span>Activity</span>
+          </button>
+        </div>
+      </div>
+
+      {actionErr && (
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive font-medium flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>{actionErr}</span>
+        </div>
+      )}
+
+      {/* Unified Metric Strip (no clipping, crisp 1px hairlines) */}
+      <section className="rounded-lg border border-border bg-card grid sm:grid-cols-2 xl:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-border">
         {snapshot.kpis.map((kpi, i) => (
           <StatCard
             key={i}
@@ -132,72 +195,96 @@ export default function DashboardPage() {
             description={kpi.description}
           />
         ))}
-        {/* Unbacked Exposure KPI */}
         <StatCard
           label="Unbacked Exposure"
-          value={publicSweepHealth?.unbackedExposureUSDC !== undefined
-            ? `$${publicSweepHealth.unbackedExposureUSDC.toFixed(2)}`
-            : 'Loading...'}
-          delta={publicSweepHealth?.alertThresholdUSDC
-            ? `Alert at $${publicSweepHealth.alertThresholdUSDC.toLocaleString()}`
-            : '—'}
-          tone={
-            publicSweepHealth?.unbackedExposureUSDC !== undefined &&
-            publicSweepHealth.alertThresholdUSDC &&
-            publicSweepHealth.unbackedExposureUSDC >= publicSweepHealth.alertThresholdUSDC * 5
-              ? 'warning'
-              : publicSweepHealth?.unbackedExposureUSDC !== undefined &&
-                publicSweepHealth.alertThresholdUSDC &&
-                publicSweepHealth.unbackedExposureUSDC >= publicSweepHealth.alertThresholdUSDC
-                ? 'warning'
-                : 'success'
+          value={unbackedDisplay}
+          delta={
+            publicSweepHealth?.alertThresholdUSDC
+              ? `Cap $${publicSweepHealth.alertThresholdUSDC.toLocaleString()}`
+              : 'Backed'
           }
-          description="Credited deposits not yet swept to treasury"
+          tone={
+            publicSweepHealth?.unbackedExposureUSDC &&
+            publicSweepHealth?.alertThresholdUSDC &&
+            publicSweepHealth.unbackedExposureUSDC >= publicSweepHealth.alertThresholdUSDC
+              ? 'warning'
+              : 'success'
+          }
+          description="Credited deposits pending sweep"
         />
       </section>
 
-      {/* ─── Main Grid: Volume Chart & Quick Rate Control ─── */}
+      {/* Reconciliation Summary Strip */}
+      <section className="rounded-lg border border-border bg-card px-5 py-3.5 flex flex-wrap items-center justify-between gap-4 text-xs">
+        <div className="flex flex-wrap items-center gap-6">
+          <div>
+            <span className="text-muted-foreground block text-[11px]">Recent On-Chain Inflow</span>
+            <span className="font-mono font-semibold text-foreground text-[14px]">
+              ${totalRecentDepositsUSDC.toLocaleString('en-US', { minimumFractionDigits: 2 })} USDC
+            </span>
+          </div>
+          <div className="h-7 w-px bg-border hidden sm:block" />
+          <div>
+            <span className="text-muted-foreground block text-[11px]">Recent Fiat Outflow</span>
+            <span className="font-mono font-semibold text-emerald-400 text-[14px]">
+              ${totalRecentSpendsUSDC.toLocaleString('en-US', { minimumFractionDigits: 2 })} USDC
+            </span>
+          </div>
+          <div className="h-7 w-px bg-border hidden sm:block" />
+          <div>
+            <span className="text-muted-foreground block text-[11px]">Verified KYC Users</span>
+            <span className="font-mono font-semibold text-foreground text-[14px]">
+              {snapshot.usersSummary.verifiedKycPct}% ({snapshot.usersSummary.tier2} Tier 2)
+            </span>
+          </div>
+        </div>
+        <Link
+          href="/deposits"
+          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+        >
+          <span>Inspect sweep health</span>
+          <ArrowRight className="h-3.5 w-3.5" />
+        </Link>
+      </section>
+
+      {/* Volume Chart + Quick Rate Override */}
       <div className="grid gap-6 lg:grid-cols-3">
-        {/* 7-Day Volume Trend Chart */}
         <Card
           className="lg:col-span-2"
-          title="Daily Processed Volume (USDC → NGN)"
-          subtitle="7-day moving settlement across Monad Metropolis & Solana deposit rails"
-          headerAction={
-            <Badge variant="silver" className="font-mono">
-              Last 7 Days
-            </Badge>
-          }
+          title="Daily Settlement Volume (USDC to NGN)"
+          subtitle="7-day processed volume across Monad and Solana deposit rails"
+          headerAction={<Badge variant="outline" className="font-mono">7d</Badge>}
         >
           <VolumeAreaChart data={snapshot.volumeChart} />
         </Card>
 
-        {/* Live Exchange Rate Override Card */}
         <Card
-          title="Rate Engine & FX Oracle"
-          subtitle="Binance & Bybit P2P weighted blend with configurable spread"
+          title="FX Rate Engine"
+          subtitle="Active customer spend rate with spread margin"
           headerAction={
-            <Badge variant="warning" className="font-mono text-[10px]">
-              SPREAD: 0.9%
+            <Badge variant="secondary" className="font-mono">
+              Spread {snapshot.rateState.spreadMarginPct ?? 0.9}%
             </Badge>
           }
         >
           <div className="space-y-4">
-            <div className="rounded-xl border border-border/60 bg-muted/40 p-3">
-              <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider block">
-                Active Exchange Rate
+            <div className="rounded-md border border-border bg-muted/40 p-3.5">
+              <span className="text-[11px] font-medium text-muted-foreground block">
+                Active Spend Rate
               </span>
-              <div className="flex items-baseline gap-2 mt-1">
-                <span className="font-mono text-3xl font-bold text-emerald-400">₦{rateInput}</span>
+              <div className="flex items-baseline gap-1.5 mt-1">
+                <span className="font-mono text-2xl font-semibold text-emerald-400">
+                  ₦{rateInput}
+                </span>
                 <span className="text-xs font-mono text-muted-foreground">/ USDC</span>
               </div>
-              <p className="text-[11px] text-muted-foreground mt-1">
-                Market baseline: ₦{snapshot.rateState.blendedMarketRate.toFixed(2)} (Bybit: ₦{snapshot.rateState.bybitP2PRate} · Binance: ₦{snapshot.rateState.binanceP2PRate})
+              <p className="text-[11px] text-muted-foreground mt-1 font-mono">
+                Market: ₦{snapshot.rateState.blendedMarketRate.toFixed(2)}
               </p>
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-semibold text-foreground">Manual Override (NGN / USDC)</label>
+              <label className="text-xs font-medium text-foreground">Manual Override (NGN)</label>
               <div className="flex gap-2">
                 <Input
                   type="number"
@@ -205,23 +292,25 @@ export default function DashboardPage() {
                   mono
                   value={rateInput}
                   onChange={(e) => setRateInput(e.target.value)}
-                  className="h-9"
                 />
-                <Button size="sm" onClick={handleRateOverride} className="shrink-0 font-semibold">
-                  Override
+                <Button size="md" onClick={handleRateOverride} className="shrink-0">
+                  Apply
                 </Button>
               </div>
               {overrideMsg && (
-                <p className="text-xs text-emerald-400 font-medium animate-fade-in flex items-center gap-1.5 pt-1">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  {overrideMsg}
+                <p className="text-xs text-emerald-400 font-medium flex items-center gap-1.5 pt-0.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{overrideMsg}</span>
                 </p>
               )}
             </div>
 
-            <div className="border-t border-border/40 pt-3">
-              <Link href="/rates" className="text-xs text-silver-300 hover:text-foreground font-medium flex items-center gap-1">
-                <span>Configure oracle feeds & spread buffers</span>
+            <div className="border-t border-border pt-3">
+              <Link
+                href="/rates"
+                className="text-xs text-primary hover:underline font-medium inline-flex items-center gap-1"
+              >
+                <span>Open rate engine & feed logs</span>
                 <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </div>
@@ -229,188 +318,182 @@ export default function DashboardPage() {
         </Card>
       </div>
 
-      {/* ─── Payout Rails & Multi-Chain Custody Status Row ─── */}
+      {/* Payout Rails & Multi-Chain Custody */}
       <div className="grid gap-6 md:grid-cols-2">
-        {/* Dynamic Failover Payout Rails */}
         <Card
-          title="Active Payout Rail & Failover Engine"
-          subtitle="Commercial bank disbursement router with hot automatic failover"
-          headerAction={
-            <Badge variant="success" className="font-mono text-[10px]">
-              FAILOVER READY
-            </Badge>
-          }
+          title="Payout Rail Router"
+          subtitle="Active Nigerian bank disbursement rail with automatic failover"
+          headerAction={<Badge variant="success">Failover ready</Badge>}
         >
-          <div className="space-y-3">
+          <div className="divide-y divide-border rounded-md border border-border overflow-hidden">
             {snapshot.payoutRails.map((rail) => {
               const isSelected = activeProvider === rail.id;
               return (
                 <div
                   key={rail.id}
-                  onClick={() => handleProviderSwitch(rail.id)}
-                  className={`flex items-center justify-between rounded-xl border p-3.5 transition-all cursor-pointer ${
-                    isSelected
-                      ? 'border-silver-400/80 bg-foreground/5 shadow-xs'
-                      : 'border-border/60 bg-card/40 hover:bg-muted/50'
-                  }`}
+                  className="flex items-center justify-between gap-3 px-3.5 py-3 bg-background/40 hover:bg-muted/40 transition-colors"
                 >
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-bold text-foreground">{rail.name}</span>
-                      {isSelected && (
-                        <Badge variant="success" className="text-[10px]">
-                          ● PRIMARY
-                        </Badge>
-                      )}
+                      <span className="text-[13px] font-semibold text-foreground truncate">{rail.name}</span>
+                      {isSelected && <Badge variant="success">Primary</Badge>}
                     </div>
-                    <div className="mt-1 flex items-center gap-3 text-[11px] font-mono text-muted-foreground">
-                      <span>Latency: {rail.latencyMs}ms</span>
-                      <span>•</span>
-                      <span>Success: {rail.successRate}%</span>
-                      <span>•</span>
-                      <span>Pool: ₦{(rail.balanceNGN / 1_000_000).toFixed(1)}M</span>
+                    <div className="mt-1 flex items-center gap-2.5 text-[11px] font-mono text-muted-foreground">
+                      <span>{rail.latencyMs}ms</span>
+                      <span>·</span>
+                      <span>{rail.successRate}% ok</span>
+                      <span>·</span>
+                      <span>Pool ₦{(rail.balanceNGN / 1_000_000).toFixed(1)}M</span>
                     </div>
                   </div>
                   <Button
                     size="sm"
-                    variant={isSelected ? 'primary' : 'outline'}
-                    className="text-[11px] h-8 px-3 font-semibold"
+                    variant={isSelected ? 'secondary' : 'outline'}
+                    onClick={() => handleProviderSwitch(rail.id)}
                   >
-                    {isSelected ? 'Active' : 'Set Primary'}
+                    {isSelected ? 'Active' : 'Set primary'}
                   </Button>
                 </div>
               );
             })}
           </div>
-          <div className="mt-4 flex items-center justify-between border-t border-border/40 pt-3 text-[11px] text-muted-foreground font-mono">
-            <span>Failover Sequence: Bachs → Squad</span>
-            <Link href="/wallet" className="text-silver-300 hover:text-foreground font-sans text-xs">
-              Manage Rails →
+          <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
+            <span className="font-mono text-[11px]">
+              Order: {snapshot.payoutRails.map((r) => r.id).join(' → ') || 'Configured'}
+            </span>
+            <Link href="/wallet" className="text-primary hover:underline font-medium">
+              Manage rails →
             </Link>
           </div>
         </Card>
 
-        {/* Multi-Chain Custody & Deposit Listeners */}
         <Card
-          title="Multi-Chain Custody Activity"
-          subtitle="Deposit listeners polling Monad Metropolis RPC & Solana SPL"
+          title="Recent On-Chain Deposits"
+          subtitle="Confirmed inflows across enabled deposit chains"
           headerAction={
-            <Badge variant="silver" className="font-mono text-[10px]">
-              Track A Self-Custody
+            <Badge variant="outline">
+              {snapshot.custodyTrack?.includes('Track B') ? 'Track B · Partner' : 'Track A · Self-Custody'}
             </Badge>
           }
         >
-          <div className="space-y-3">
-            {snapshot.recentDeposits.slice(0, 3).map((dep) => (
-              <div key={dep.id} className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/30 p-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-foreground">{dep.chain}</span>
-                    <Badge variant={dep.chain.includes('Monad') ? 'silver' : 'outline'} className="text-[10px]">
-                      {dep.token}
-                    </Badge>
+          {snapshot.recentDeposits.length === 0 ? (
+            <p className="py-8 text-center text-xs text-muted-foreground">No deposits recorded yet.</p>
+          ) : (
+            <div className="divide-y divide-border rounded-md border border-border overflow-hidden">
+              {snapshot.recentDeposits.slice(0, 4).map((dep) => (
+                <div
+                  key={dep.id}
+                  className="flex items-center justify-between gap-3 px-3.5 py-2.5 bg-background/40 hover:bg-muted/40 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      {(dep.chain.toLowerCase().includes('monad') || dep.chain.toLowerCase().includes('solana')) && (
+                        <img
+                          src={dep.chain.toLowerCase().includes('monad') ? '/logos/monad.png' : '/logos/solana.png'}
+                          alt={dep.chain}
+                          className="h-4 w-4 rounded-full object-cover shrink-0"
+                        />
+                      )}
+                      <span className="text-[12.5px] font-bold text-foreground">{dep.chain}</span>
+                      <Badge variant="secondary" className="text-[10px]">
+                        {dep.token}
+                      </Badge>
+                    </div>
+                    <p className="font-mono text-[11px] text-muted-foreground truncate mt-0.5">
+                      {dep.txHash.slice(0, 14)}...{dep.txHash.slice(-6)}
+                    </p>
                   </div>
-                  <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
-                    Tx: {dep.txHash}
-                  </p>
-                </div>
-                <div className="text-right shrink-0 pl-3">
-                  <span className="font-mono text-sm font-bold text-emerald-400">
-                    +{dep.amount.toFixed(2)} {dep.token}
-                  </span>
-                  <div className="flex items-center justify-end gap-1 text-[10px] text-muted-foreground mt-0.5">
-                    <CheckCircle2 className="h-3 w-3 text-emerald-400" />
-                    <span>{dep.confirmations} confs</span>
+                  <div className="text-right shrink-0">
+                    <div className="font-mono text-[13px] font-semibold text-emerald-400">
+                      +{dep.amount.toFixed(2)} {dep.token}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground font-mono">
+                      {dep.confirmations} confs
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 flex items-center justify-between border-t border-border/40 pt-3 text-[11px] text-muted-foreground">
-            <span>Privy server wallets + RPC polling active</span>
-            <Link href="/deposits" className="text-silver-300 hover:text-foreground text-xs font-medium">
-              View All On-Chain Deposits →
+              ))}
+            </div>
+          )}
+          <div className="mt-3 flex justify-end">
+            <Link href="/deposits" className="text-xs text-primary hover:underline font-medium">
+              View all deposits →
             </Link>
           </div>
         </Card>
       </div>
 
-      {/* ─── Recent Spend Transactions Table ─── */}
-      <Card
-        title="Recent Spend & Payout Transactions"
-        subtitle="Real-time fiat disbursements to Nigerian bank accounts via active provider"
-        headerAction={
-          <div className="flex items-center gap-2">
-            <Link href="/transactions">
-              <Button variant="outline" size="sm" className="gap-1.5 text-xs">
-                <span>View Full Registry</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
-            </Link>
+      {/* Recent Spend Transactions Table */}
+      <Card className="p-0 overflow-hidden">
+        <div className="px-5 pt-5 pb-3 border-b border-border flex items-center justify-between">
+          <div>
+            <h3 className="text-[14px] font-semibold text-foreground">Recent Spend Payouts</h3>
+            <p className="text-[12px] text-muted-foreground">Latest stablecoin-to-NGN bank disbursements</p>
           </div>
-        }
-      >
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-border/70 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              <tr>
-                <th className="pb-3 pt-1">Reference</th>
-                <th className="pb-3 pt-1">Customer</th>
-                <th className="pb-3 pt-1">Recipient Bank</th>
-                <th className="pb-3 pt-1 text-right">Crypto Sent</th>
-                <th className="pb-3 pt-1 text-right">Naira Disbursed</th>
-                <th className="pb-3 pt-1 text-center">Rail</th>
-                <th className="pb-3 pt-1 text-center">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/30">
-              {snapshot.recentTransactions.map((tx) => (
-                <tr key={tx.id} className="hover:bg-muted/40 transition-colors">
-                  <td className="py-3 font-mono text-[11px] text-foreground font-medium">
-                    <Link href={`/transactions`} className="hover:underline text-silver-300">
-                      {tx.reference}
-                    </Link>
-                  </td>
-                  <td className="py-3">
-                    <div className="font-medium text-foreground">{tx.userName}</div>
-                    <div className="font-mono text-[10px] text-muted-foreground">{tx.userEmail}</div>
-                  </td>
-                  <td className="py-3">
-                    <div className="text-foreground">{tx.recipientBankName}</div>
-                    <div className="font-mono text-[10px] text-muted-foreground">
-                      {tx.recipientAccountNumber} ({tx.recipientAccountName})
-                    </div>
-                  </td>
-                  <td className="py-3 text-right font-mono font-bold text-foreground">
-                    ${tx.amountUSDC.toFixed(2)} USDC
-                  </td>
-                  <td className="py-3 text-right font-mono font-bold text-emerald-400">
-                    ₦{tx.amountNGN.toLocaleString('en-NG')}
-                  </td>
-                  <td className="py-3 text-center">
-                    <span className="rounded-md border border-border/60 bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                      {tx.payoutProvider}
-                    </span>
-                  </td>
-                  <td className="py-3 text-center">
-                    <Badge
-                      variant={
-                        tx.status === 'SUCCESS'
-                          ? 'success'
-                          : tx.status === 'PENDING'
-                          ? 'warning'
-                          : 'destructive'
-                      }
-                      className="text-[10px]"
-                    >
-                      {tx.status}
-                    </Badge>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <Link href="/transactions" className="text-xs text-primary hover:underline font-medium">
+            View full registry →
+          </Link>
         </div>
+        {snapshot.recentTransactions.length === 0 ? (
+          <p className="py-10 text-center text-xs text-muted-foreground">No spend payouts recorded yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px]">
+              <thead className="border-b border-border bg-muted/40 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="px-4 py-2.5">Reference</th>
+                  <th className="px-4 py-2.5">Customer</th>
+                  <th className="px-4 py-2.5">Beneficiary</th>
+                  <th className="px-4 py-2.5 text-right">USDC</th>
+                  <th className="px-4 py-2.5 text-right">NGN</th>
+                  <th className="px-4 py-2.5 text-center">Rail</th>
+                  <th className="px-4 py-2.5 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {snapshot.recentTransactions.slice(0, 6).map((tx) => (
+                  <tr key={tx.id} className="hover:bg-muted/30 transition-colors">
+                    <td className="px-4 py-3 font-mono text-[12px] text-foreground">{tx.reference}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-foreground">{tx.userName}</div>
+                      <div className="text-[11px] text-muted-foreground">{tx.userEmail}</div>
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="text-foreground">{tx.recipientBankName}</div>
+                      <div className="font-mono text-[11px] text-muted-foreground">
+                        {tx.recipientAccountNumber} · {tx.recipientAccountName}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono font-medium text-foreground">
+                      ${tx.amountUSDC.toFixed(2)}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono font-medium text-emerald-400">
+                      ₦{tx.amountNGN.toLocaleString('en-NG')}
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      <Badge variant="outline" className="font-mono text-[10px]">
+                        {tx.payoutProvider}
+                      </Badge>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <Badge
+                        variant={
+                          tx.status === 'SUCCESS'
+                            ? 'success'
+                            : tx.status === 'PENDING'
+                            ? 'warning'
+                            : 'destructive'
+                        }
+                      >
+                        {tx.status}
+                      </Badge>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Card>
     </div>
   );
