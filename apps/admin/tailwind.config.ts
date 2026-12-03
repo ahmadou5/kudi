@@ -46,14 +46,14 @@ const config: Config = {
         }
       },
       fontFamily: {
-        sans: ['Space Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
-        display: ['Space Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
-        mono: ['Space Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        sans: ['var(--font-space-mono)', 'Space Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        display: ['var(--font-space-mono)', 'Space Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+        mono: ['var(--font-space-mono)', 'Space Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       boxShadow: {
-        xs: '0 1px 2px 0 rgba(0, 0, 0, 0.14)',
-        glow: '0 12px 32px -4px rgba(0, 0, 0, 0.55), 0 0 0 1px hsl(var(--border))',
-        'glow-sm': '0 4px 12px -2px rgba(0, 0, 0, 0.35), 0 0 0 1px hsl(var(--border))',
+        xs: '0 1px 2px 0 rgba(0, 0, 0, 0.12)',
+        popover: '0 10px 28px -6px rgba(0, 0, 0, 0.45)',
+        'sticky-header': '0 1px 0 0 hsl(var(--border))',
       },
     },
   },

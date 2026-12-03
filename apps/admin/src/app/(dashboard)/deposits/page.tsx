@@ -19,16 +19,18 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/ui/empty-state';
 import { DepositDetailModal } from '@/components/DepositDetailModal';
+import { SegmentedDistributionBar, ExposureGauge } from '@/components/ui/charts';
+import { PageHeader, TableSkeleton } from '@/components/ui/skeleton';
+import { PageReveal, StaggerItem, RelativeTime } from '@/components/motion/primitives';
+import { formatUSDC, truncateHash } from '@/lib/format';
 import {
   Search,
   Layers,
   ExternalLink,
   CheckCircle2,
   AlertTriangle,
-  Clock3,
   RotateCcw,
   RefreshCw,
-  Info
 } from 'lucide-react';
 
 export default function DepositsPage() {
@@ -56,18 +58,19 @@ export default function DepositsPage() {
   }
 
   async function refreshDeposits() {
+    setLoading(true);
     const [data, alertData, healthData, publicHealthData] = await Promise.all([
       loadDeposits(),
       loadOperatorAlerts(),
       loadSweepHealth(),
-      loadPublicSweepHealth()
+      loadPublicSweepHealth(),
     ]);
     setDeposits(data);
     setAlerts(alertData);
-    setSweepHealth(healthData);
-    // Merge public health data (unbacked exposure, alert threshold) into sweepHealth
-    if (publicHealthData) {
-      setSweepHealth(prev => prev ? { ...prev, ...publicHealthData } : publicHealthData as SweepHealth);
+    if (healthData && publicHealthData) {
+      setSweepHealth({ ...healthData, ...publicHealthData });
+    } else {
+      setSweepHealth(healthData ?? (publicHealthData as SweepHealth | null));
     }
     setLoading(false);
   }
@@ -97,7 +100,9 @@ export default function DepositsPage() {
   }, {} as Record<string, number>);
 
   const exhausted = deposits.filter(
-    (dep) => ['SWEEP_FAILED', 'SWEEP_BLOCKED'].includes(dep.sweepStatus || '') && (dep.sweepAttemptCount || 0) >= 4
+    (dep) =>
+      ['SWEEP_FAILED', 'SWEEP_BLOCKED'].includes(dep.sweepStatus || '') &&
+      (dep.sweepAttemptCount || 0) >= 4
   );
 
   const filtered = deposits.filter((dep) => {
@@ -113,180 +118,213 @@ export default function DepositsPage() {
     return true;
   });
 
-  return (
-    <div className="space-y-6 pb-12">
-      {/* Page Header (Expo.dev style) */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-[20px] font-bold tracking-tight text-foreground">On-Chain Deposits</h1>
-            <Badge variant="outline">Track A · Privy KMS</Badge>
-          </div>
-          <p className="text-[13px] text-muted-foreground mt-0.5">
-            Multi-chain custody inflows, ledger credits, and treasury sweep backing status.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="rounded-md border border-border bg-card px-3 py-1.5 text-right">
-            <span className="font-mono text-[10px] uppercase text-muted-foreground block">Swept</span>
-            <span className="font-mono text-sm font-bold text-emerald-400">
-              {sweepHealth ? `$${sweepHealth.summary.sweptUSDC.toFixed(0)}` : (sweepSummary.SWEPT || 0)}
-            </span>
-          </div>
-          <div className="rounded-md border border-border bg-card px-3 py-1.5 text-right">
-            <span className="font-mono text-[10px] uppercase text-muted-foreground block">Needs Action</span>
-            <span className="font-mono text-sm font-bold text-amber-400">
-              {sweepHealth ? sweepHealth.summary.exhaustedCount : exhausted.length}
-            </span>
-          </div>
-        </div>
-      </div>
+  const hasFilters = chainFilter !== 'ALL' || searchQuery.trim().length > 0;
 
-{/* Server-computed sweep health — augments (not replaces) the client-side
-          derivation above; the client-side counts keep working if the endpoint fails. */}
-      {sweepHealth ? (
-        <div className="rounded-xl border border-border/60 bg-card/70 p-4">
-          <div className="flex items-start gap-3">
-            <Info className="mt-0.5 h-4 w-4 text-sky-300" />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-foreground">Sweep Health (server)</div>
-              <div className="mt-2 flex flex-wrap gap-2 text-[11px]">
-                <Badge variant="silver" className="font-mono">
-                  pending ${sweepHealth.summary.pendingUSDC.toFixed(2)}
-                </Badge>
-                <Badge variant="silver" className="font-mono">
-                  processing ${sweepHealth.summary.processingUSDC.toFixed(2)}
-                </Badge>
-                <Badge variant="warning" className="font-mono">
-                  failed ${sweepHealth.summary.failedUSDC.toFixed(2)} · blocked ${sweepHealth.summary.blockedUSDC.toFixed(2)}
-                </Badge>
-                <Badge variant="outline" className="font-mono">
-                  float exposure ${sweepHealth.summary.floatExposureUSDC.toFixed(2)}
-                </Badge>
+  return (
+    <PageReveal className="space-y-6 pb-12 min-w-0">
+      <PageHeader
+        title="On-Chain Deposits"
+        badge={<Badge variant="outline">Track A · Privy KMS</Badge>}
+        subtitle="Multi-chain custody inflows, ledger credits, and treasury sweep backing status."
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="rounded-lg border border-border bg-card px-3 py-1.5 text-right">
+              <span className="font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground block">
+                Swept
+              </span>
+              <span className="font-mono text-sm font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                {sweepHealth
+                  ? formatUSDC(sweepHealth.summary.sweptUSDC, { decimals: 0 })
+                  : sweepSummary.SWEPT || 0}
+              </span>
+            </div>
+            <div className="rounded-lg border border-border bg-card px-3 py-1.5 text-right">
+              <span className="font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground block">
+                Needs Action
+              </span>
+              <span className="font-mono text-sm font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                {sweepHealth ? sweepHealth.summary.exhaustedCount : exhausted.length}
+              </span>
+            </div>
+            <Button variant="outline" size="sm" onClick={() => void refreshDeposits()} disabled={loading}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </Button>
+          </div>
+        }
+      />
+
+      {/* Server-Computed Sweep Health: Stacked Sweep-Status Bar + Unbacked Exposure Gauge */}
+      {sweepHealth && (
+        <StaggerItem index={0}>
+          <Card
+            title="Sweep Health & Treasury Backing"
+            subtitle="Server-computed sweep pipeline breakdown and unbacked float exposure vs alert cap"
+            headerAction={
+              <div className="flex items-center gap-1.5">
                 {sweepHealth.staleProcessing.length > 0 && (
-                  <Badge variant="warning" className="font-mono">
-                    {sweepHealth.staleProcessing.length} stale processing ({'>'}10 min)
+                  <Badge variant="warning" dot>
+                    {sweepHealth.staleProcessing.length} stale
                   </Badge>
                 )}
-                {sweepHealth.summary.exhaustedCount > 0 && (
-                  <Badge variant="warning" className="font-mono">
+                {sweepHealth.summary.exhaustedCount > 0 ? (
+                  <Badge variant="warning" dot>
                     {sweepHealth.summary.exhaustedCount} exhausted
+                  </Badge>
+                ) : (
+                  <Badge variant="success" dot>
+                    Healthy
                   </Badge>
                 )}
               </div>
+            }
+          >
+            <div className="space-y-5">
+              <SegmentedDistributionBar
+                ariaLabel="Deposit sweep status distribution"
+                segments={[
+                  {
+                    key: 'swept',
+                    label: 'Swept',
+                    value: sweepHealth.summary.sweptUSDC,
+                    displayValue: formatUSDC(sweepHealth.summary.sweptUSDC, { decimals: 0 }),
+                    tone: 'success',
+                  },
+                  {
+                    key: 'pending',
+                    label: 'Pending',
+                    value: sweepHealth.summary.pendingUSDC,
+                    displayValue: formatUSDC(sweepHealth.summary.pendingUSDC),
+                    tone: 'muted',
+                  },
+                  {
+                    key: 'processing',
+                    label: 'Processing',
+                    value: sweepHealth.summary.processingUSDC,
+                    displayValue: formatUSDC(sweepHealth.summary.processingUSDC),
+                    tone: 'primary',
+                  },
+                  {
+                    key: 'failed',
+                    label: 'Failed',
+                    value: sweepHealth.summary.failedUSDC,
+                    displayValue: formatUSDC(sweepHealth.summary.failedUSDC),
+                    tone: 'destructive',
+                  },
+                  {
+                    key: 'blocked',
+                    label: 'Blocked',
+                    value: sweepHealth.summary.blockedUSDC,
+                    displayValue: formatUSDC(sweepHealth.summary.blockedUSDC),
+                    tone: 'warning',
+                  },
+                ]}
+              />
+
+              {sweepHealth.unbackedExposureUSDC !== undefined && (
+                <div className="border-t border-border pt-4">
+                  <ExposureGauge
+                    currentUSDC={sweepHealth.unbackedExposureUSDC}
+                    capUSDC={sweepHealth.alertThresholdUSDC ?? 5000}
+                  />
+                </div>
+              )}
+
               {sweepHealth.accessibility.filter((a) => a.accessMode !== 'SERVER_CUSTODY').length > 0 && (
-                <p className="mt-2 text-[11px] text-muted-foreground">
+                <p className="border-t border-border pt-3 text-[11px] text-muted-foreground font-mono">
                   Non-server-custody exposure:{' '}
                   {sweepHealth.accessibility
                     .filter((a) => a.accessMode !== 'SERVER_CUSTODY')
-                    .map((a) => `${a.accessMode} ${a.count}× $${a.amountUSDC.toFixed(2)} (${a.chain}/${a.sweepStatus})`)
+                    .map((a) => `${a.accessMode} ${a.count}× ${formatUSDC(a.amountUSDC)} (${a.chain}/${a.sweepStatus})`)
                     .join(' · ')}
                 </p>
               )}
-              {/* New unbacked exposure metrics from reconciliation */}
-              {sweepHealth.unbackedExposureUSDC !== undefined && (
-                <div className="mt-3 pt-3 border-t border-border/40">
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] mb-1">
-                    <span className="text-xs font-semibold text-foreground">Unbacked Exposure</span>
-                    <Badge variant={
-                      sweepHealth.alertThresholdUSDC && sweepHealth.unbackedExposureUSDC >= sweepHealth.alertThresholdUSDC * 5
-                        ? 'destructive'
-                        : sweepHealth.alertThresholdUSDC && sweepHealth.unbackedExposureUSDC >= sweepHealth.alertThresholdUSDC
-                          ? 'warning'
-                          : 'success'
-                    } className="font-mono">
-                      ${sweepHealth.unbackedExposureUSDC.toFixed(2)} USDC
-                    </Badge>
-                    {sweepHealth.alertThresholdUSDC && (
-                      <Badge variant="silver" className="font-mono">
-                        alert at ${sweepHealth.alertThresholdUSDC.toLocaleString()} USDC
+            </div>
+          </Card>
+        </StaggerItem>
+      )}
+
+      {/* Open Operator Alerts (Flat divider rows, mobile-safe — fixes 390px overflow) */}
+      {alerts.length > 0 && (
+        <StaggerItem index={1}>
+          <Card
+            noPadding
+            className="border-amber-600/35 dark:border-amber-500/30 overflow-hidden"
+            title={
+              <span className="inline-flex items-center gap-2 text-amber-800 dark:text-amber-400">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>Open Operator Alerts ({alerts.length})</span>
+              </span>
+            }
+          >
+            <div className="divide-y divide-border">
+              {alerts.slice(0, 4).map((alert) => (
+                <div
+                  key={alert.id}
+                  className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-muted/30 transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-foreground break-words">
+                        {alert.title}
+                      </span>
+                      <Badge
+                        dot
+                        variant={
+                          alert.severity === 'CRITICAL'
+                            ? 'destructive'
+                            : alert.severity === 'HIGH'
+                              ? 'warning'
+                              : 'silver'
+                        }
+                      >
+                        {alert.severity}
                       </Badge>
-                    )}
-                    {sweepHealth.latestSnapshotUnbackedUSDC !== undefined && (
-                      <Badge variant="outline" className="font-mono">
-                        last snapshot: ${sweepHealth.latestSnapshotUnbackedUSDC.toFixed(2)}
-                      </Badge>
-                    )}
-                  </div>
-                  {sweepHealth.unbackedByStatus && Object.keys(sweepHealth.unbackedByStatus).length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 text-[10px] font-mono text-muted-foreground">
-                      {Object.entries(sweepHealth.unbackedByStatus).map(([status, amount]) => (
-                        <Badge key={status} variant="silver" className="font-mono">
-                          {status}: ${amount.toFixed(2)}
-                        </Badge>
-                      ))}
                     </div>
-                  )}
+                    <p className="mt-1 text-[11.5px] text-muted-foreground leading-relaxed break-words">
+                      {alert.body}
+                    </p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={resolvingAlertId === alert.id}
+                    onClick={() => void handleResolveAlert(alert.id)}
+                    className="shrink-0 self-start sm:self-center"
+                  >
+                    {resolvingAlertId === alert.id ? 'Resolving...' : 'Resolve'}
+                  </Button>
                 </div>
-              )}
+              ))}
             </div>
-          </div>
-        </div>
-      ) : null}
+          </Card>
+        </StaggerItem>
+      )}
 
-      {alerts.length > 0 ? (
-        <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-4">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-4 w-4 text-amber-300" />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold text-foreground">Open Operator Alerts</div>
-              <div className="mt-2 grid gap-2 md:grid-cols-2">
-                {alerts.slice(0, 4).map((alert) => (
-                  <div key={alert.id} className="rounded-lg border border-border/60 bg-card/70 p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-xs font-semibold text-foreground">{alert.title}</span>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <Badge
-                          variant={alert.severity === 'HIGH' || alert.severity === 'CRITICAL' ? 'warning' : 'silver'}
-                          className="text-[10px]"
-                        >
-                          {alert.severity}
-                        </Badge>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={resolvingAlertId === alert.id}
-                          onClick={() => void handleResolveAlert(alert.id)}
-                          className="h-6 px-2 text-[10px]"
-                        >
-                          {resolvingAlertId === alert.id ? '...' : 'Resolve'}
-                        </Button>
-                      </div>
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{alert.body}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Filter and Search Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-2 max-w-md flex-1">
-          <div className="relative flex-1">
+      {/* Filter & Search Bar */}
+      <StaggerItem index={2}>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="relative flex-1 max-w-md min-w-0">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search by transaction hash or user..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9"
+              className="pl-9 h-9 text-xs"
             />
           </div>
-        </div>
 
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={() => void refreshDeposits()}>
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh
-          </Button>
-          <div className="inline-flex items-center rounded-lg border border-border bg-muted/60 p-0.5">
+          <div
+            role="group"
+            aria-label="Filter deposits by chain"
+            className="inline-flex flex-wrap items-center rounded-lg border border-border bg-muted/50 p-0.5 self-start sm:self-auto"
+          >
             {['ALL', 'Monad', 'Solana', 'Polygon'].map((chain) => (
               <button
                 key={chain}
+                type="button"
                 onClick={() => setChainFilter(chain)}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                   chainFilter === chain
                     ? 'bg-card text-foreground shadow-xs'
                     : 'text-muted-foreground hover:text-foreground'
@@ -297,168 +335,173 @@ export default function DepositsPage() {
             ))}
           </div>
         </div>
-      </div>
+      </StaggerItem>
 
       {/* Deposits Table */}
-      <Card className="p-0 overflow-hidden">
-        {filtered.length === 0 ? (
-          <EmptyState
-            icon={Layers}
-            title="No deposit transactions found"
-            description="No on-chain deposits matched your query."
-          />
+      <StaggerItem index={3}>
+        {loading && deposits.length === 0 ? (
+          <TableSkeleton rows={5} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-border bg-muted/40 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                <tr>
-                  <th className="px-3 py-2.5">Tx Hash</th>
-                  <th className="px-3 py-2.5">Chain</th>
-                  <th className="px-3 py-2.5">Customer</th>
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Amount</th>
-                  <th className="px-3 py-2.5 text-center whitespace-nowrap">Confs</th>
-                  <th className="px-3 py-2.5 text-center">Credit</th>
-                  <th className="px-3 py-2.5 text-center">Sweep</th>
-                  <th className="px-3 py-2.5 text-right whitespace-nowrap">Time</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {filtered.map((dep) => (
-                  <tr
-                    key={dep.id}
-                    className="hover:bg-muted/30 transition-colors cursor-pointer"
-                    onClick={() => setSelectedDeposit(dep)}
-                  >
-                    <td className="px-3 py-3 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-foreground">
-                        <span>
-                          {dep.txHash.length > 16
-                            ? `${dep.txHash.slice(0, 8)}...${dep.txHash.slice(-6)}`
-                            : dep.txHash}
-                        </span>
-                        <ExternalLink
-                          className="h-3 w-3 text-muted-foreground opacity-60 hover:opacity-100 cursor-pointer shrink-0"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const isSolana = dep.chain.toLowerCase().includes('solana');
-                            const url = isSolana
-                              ? `https://explorer.solana.com/tx/${dep.txHash}?cluster=devnet`
-                              : `https://testnet.monadexplorer.com/tx/${dep.txHash}`;
-                            window.open(url, '_blank');
-                          }}
-                        />
-                      </div>
-                    </td>
-                    <td className="px-3 py-3 whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-medium text-foreground">{dep.chain}</span>
-                        <Badge variant={dep.chain.includes('Monad') ? 'silver' : 'outline'}>
-                          {dep.token}
-                        </Badge>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 font-medium text-foreground">{dep.userName}</td>
-                    <td className="px-4 py-3.5 text-right font-mono font-bold text-emerald-400 text-sm">
-                      +{dep.amount.toFixed(2)} {dep.token}
-                    </td>
-                    <td className="px-4 py-3.5 text-center font-mono text-[11px] text-muted-foreground">
-                      <span className="inline-flex items-center gap-1">
-                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-                        {dep.confirmations} confs
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5 text-center">
-                      <Badge variant="success" className="text-[10px]">
-                        CREDITED
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3.5 text-center" onClick={(e) => e.stopPropagation()}>
-                      <div className="flex flex-col items-center gap-1">
-                        <Badge
-                          variant={
-                            dep.sweepStatus === 'SWEPT'
-                              ? 'success'
-                              : dep.sweepStatus === 'SWEEP_PROCESSING'
-                              ? 'silver'
-                              : 'warning'
-                          }
-                          className="text-[10px]"
+          <Card noPadding className="overflow-hidden">
+            {filtered.length === 0 ? (
+              <EmptyState
+                icon={Layers}
+                title="No deposit transactions found"
+                description={
+                  hasFilters
+                    ? 'No on-chain deposits matched your current search or chain filter.'
+                    : 'Confirmed stablecoin inflows across Monad and Solana will appear here.'
+                }
+                action={
+                  hasFilters ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setChainFilter('ALL');
+                        setSearchQuery('');
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  ) : (
+                    <Button variant="outline" size="sm" onClick={() => void refreshDeposits()}>
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>Refresh feed</span>
+                    </Button>
+                  )
+                }
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[780px] text-left text-[11.5px]">
+                  <thead className="sticky top-0 z-10 border-b border-border bg-muted/50 font-mono text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2.5">Tx Hash</th>
+                      <th className="px-2.5 py-2.5">Chain</th>
+                      <th className="px-2.5 py-2.5">Customer</th>
+                      <th className="px-2.5 py-2.5 text-right whitespace-nowrap">Amount</th>
+                      <th className="px-2 py-2.5 text-center whitespace-nowrap">Confs</th>
+                      <th className="px-2 py-2.5 text-center">Credit</th>
+                      <th className="px-2.5 py-2.5">Sweep</th>
+                      <th className="px-3 py-2.5 text-right whitespace-nowrap">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filtered.map((dep) => {
+                      const needsAction =
+                        ['SWEEP_FAILED', 'SWEEP_BLOCKED'].includes(dep.sweepStatus || '') &&
+                        (dep.sweepAttemptCount || 0) >= 4;
+                      return (
+                        <tr
+                          key={dep.id}
+                          onClick={() => setSelectedDeposit(dep)}
+                          className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors cursor-pointer"
                         >
-                          {dep.sweepStatus || 'UNKNOWN'}
-                        </Badge>
-                        {['SWEEP_FAILED', 'SWEEP_BLOCKED'].includes(dep.sweepStatus || '') &&
-                        (dep.sweepAttemptCount || 0) >= 4 ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-amber-300 font-medium">
-                            <AlertTriangle className="h-3 w-3" /> action
-                          </span>
-                        ) : dep.nextSweepAttemptAt && dep.sweepStatus !== 'SWEPT' ? (
-                          <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
-                            <Clock3 className="h-3 w-3" /> retry {dep.sweepAttemptCount || 0}/4
-                          </span>
-                        ) : null}
-                        {dep.sweepTxHash ? (
-                          <span className="max-w-[180px] truncate font-mono text-[10px] text-emerald-300" title={dep.sweepTxHash}>
-                            sweep {dep.sweepTxHash.slice(0, 10)}...{dep.sweepTxHash.slice(-6)}
-                          </span>
-                        ) : null}
-                        {dep.sweepError ? (
-                          <div className="relative group max-w-[190px]">
-                            <button
-                              onClick={() => setSelectedDeposit(dep)}
-                              className="flex items-center gap-1 text-[10px] text-amber-300/90 hover:text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded px-1.5 py-0.5 max-w-[190px] truncate transition-colors cursor-pointer"
-                            >
-                              <Info className="h-3 w-3 shrink-0 text-amber-400" />
-                              <span className="truncate">{dep.sweepError}</span>
-                            </button>
-                            {/* Hover Tooltip Box */}
-                            <div className="absolute left-1/2 -translate-x-1/2 bottom-full mb-1.5 hidden group-hover:block z-40 w-72 p-2.5 rounded-lg border border-amber-500/30 bg-black/95 text-amber-200 font-mono text-[10px] shadow-xl whitespace-pre-wrap break-all pointer-events-none">
-                              <span className="font-bold block text-amber-300 text-[11px] mb-1">
-                                Complete Sweep Error Trace (Click to open modal):
-                              </span>
-                              {dep.sweepError}
-                            </div>
-                          </div>
-                        ) : null}
-                        {dep.sweepStatus !== 'SWEPT' ? (
-                          <div className="flex flex-wrap items-center justify-center gap-1 mt-0.5">
-                            {['SWEEP_FAILED', 'SWEEP_BLOCKED'].includes(dep.sweepStatus || '') ? (
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 px-2 text-[10px]"
-                                disabled={requeueing === dep.txHash || rechecking === dep.txHash}
-                                onClick={() => handleRequeue(dep.txHash)}
+                          <td className="px-3 py-3 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5 font-mono text-[11px] font-bold text-foreground">
+                              <span title={dep.txHash}>{truncateHash(dep.txHash, 6, 4)}</span>
+                              <button
+                                type="button"
+                                aria-label="Open transaction in block explorer"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const isSolana = dep.chain.toLowerCase().includes('solana');
+                                  const url = isSolana
+                                    ? `https://explorer.solana.com/tx/${dep.txHash}?cluster=devnet`
+                                    : `https://testnet.monadexplorer.com/tx/${dep.txHash}`;
+                                  window.open(url, '_blank');
+                                }}
+                                className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                               >
-                                <RotateCcw className="mr-1 h-3 w-3" />
-                                {requeueing === dep.txHash ? 'Retrying' : 'Retry'}
-                              </Button>
-                            ) : null}
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-2 text-[10px]"
-                              disabled={requeueing === dep.txHash || rechecking === dep.txHash}
-                              onClick={() => handleRecheck(dep.txHash)}
-                            >
-                              <RefreshCw className="mr-1 h-3 w-3" />
-                              {rechecking === dep.txHash ? 'Checking' : 'Recheck'}
-                            </Button>
-                          </div>
-                        ) : null}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 text-right font-mono text-[11px] text-muted-foreground">
-                      {dep.createdAt}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                                <ExternalLink className="h-3 w-3 shrink-0" />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-3 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-medium text-foreground">{dep.chain}</span>
+                              <Badge variant={dep.chain.includes('Monad') ? 'silver' : 'outline'}>
+                                {dep.token}
+                              </Badge>
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-3 font-medium text-foreground whitespace-nowrap">
+                            {dep.userName}
+                          </td>
+                          <td className="px-2.5 py-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap tabular-nums">
+                            {formatUSDC(dep.amount, { signed: true, suffix: dep.token })}
+                          </td>
+                          <td className="px-2 py-3 text-center font-mono text-[11px] text-muted-foreground whitespace-nowrap tabular-nums">
+                            <span className="inline-flex items-center gap-1">
+                              <CheckCircle2 className="h-3 w-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <span>{dep.confirmations}</span>
+                            </span>
+                          </td>
+                          <td className="px-2 py-3 text-center whitespace-nowrap">
+                            <Badge variant="success" dot>
+                              CREDITED
+                            </Badge>
+                          </td>
+                          <td className="px-2.5 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <div className="flex items-center gap-1.5">
+                              <Badge
+                                dot
+                                variant={
+                                  dep.sweepStatus === 'SWEPT'
+                                    ? 'success'
+                                    : dep.sweepStatus === 'SWEEP_PROCESSING'
+                                      ? 'silver'
+                                      : needsAction
+                                        ? 'destructive'
+                                        : 'warning'
+                                }
+                              >
+                                {dep.sweepStatus || 'PENDING'}
+                              </Badge>
+                              {dep.sweepStatus !== 'SWEPT' && (
+                                <div className="inline-flex items-center gap-0.5">
+                                  {['SWEEP_FAILED', 'SWEEP_BLOCKED'].includes(dep.sweepStatus || '') && (
+                                    <Button
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-6 px-1.5 text-[10px]"
+                                      disabled={requeueing === dep.txHash || rechecking === dep.txHash}
+                                      onClick={() => handleRequeue(dep.txHash)}
+                                    >
+                                      <RotateCcw className="h-3 w-3" />
+                                      <span>{requeueing === dep.txHash ? '...' : 'Retry'}</span>
+                                    </Button>
+                                  )}
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    title="Recheck sweep status"
+                                    aria-label="Recheck sweep status"
+                                    className="h-6 w-6"
+                                    disabled={requeueing === dep.txHash || rechecking === dep.txHash}
+                                    onClick={() => handleRecheck(dep.txHash)}
+                                  >
+                                    <RefreshCw className={`h-3 w-3 ${rechecking === dep.txHash ? 'animate-spin' : ''}`} />
+                                  </Button>
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-3 text-right font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                            <RelativeTime value={dep.createdAt} />
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
         )}
-      </Card>
+      </StaggerItem>
 
-      {/* Transaction & Sweep Details Modal */}
       <DepositDetailModal
         deposit={selectedDeposit}
         onClose={() => setSelectedDeposit(null)}
@@ -467,6 +510,6 @@ export default function DepositsPage() {
         isRequeueing={Boolean(selectedDeposit && requeueing === selectedDeposit.txHash)}
         isRechecking={Boolean(selectedDeposit && rechecking === selectedDeposit.txHash)}
       />
-    </div>
+    </PageReveal>
   );
 }

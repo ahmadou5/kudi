@@ -286,6 +286,7 @@ async function adminFetch<T>(path: string, fallback: T): Promise<T> {
 
     if (response.ok) {
       const payload = await response.json();
+      if (payload?.demoFallback && DEMO_MODE) return fallback;
       if (payload?.data) return payload.data as T;
       if (payload?.success === false) throw new Error(payload.message || 'Admin API failed');
       if (payload) return payload as T;
@@ -294,7 +295,7 @@ async function adminFetch<T>(path: string, fallback: T): Promise<T> {
     console.warn('[AdminData] Live admin fetch failed:', path, error instanceof Error ? error.message : error);
   }
 
-  if (process.env.NEXT_PUBLIC_ADMIN_ALLOW_DEMO_DATA === 'true') {
+  if (DEMO_MODE) {
     return fallback;
   }
 
@@ -479,17 +480,88 @@ const fallbackUsers: AdminUser[] = [
     fullName: 'Chinedu Okafor',
     email: 'chinedu@metropolis.dev',
     phoneNumber: '+2348031234567',
+    role: 'USER',
+    status: 'ACTIVE',
     kycTier: 'TIER_2',
     kycStatus: 'VERIFIED',
+    kycMethod: 'BVN + NIN',
     balanceUSDC: 342.5,
+    reservedUSDC: 0,
+    liveRateNGN: 1585.5,
     totalSpendNGN: 1850000.0,
     spendCount: 14,
     wallets: [
-      { chain: 'Monad Testnet', address: '0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b' },
-      { chain: 'Solana', address: '6Z2k...mQ8p' }
+      { chain: 'Monad Testnet', address: '0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b', custodyType: 'PRIVY_SERVER' },
+      { chain: 'Solana', address: '6Z2k9mQvR7xP4nL8wT1yB3cF5hJ2dK9sA4eU7mQ8p', custodyType: 'PRIVY_SERVER' }
     ],
     virtualAccounts: [
       { bankName: 'Wema Bank (Kudi VA)', accountNumber: '8031234567', accountName: 'Kudi/Chinedu Okafor' }
+    ],
+    recentSpends: [
+      {
+        id: 'sp_01',
+        reference: 'KUDI_SPEND_1725423120001',
+        amountUSDC: 120.0,
+        amountNGN: 190260.0,
+        exchangeRateNGN: 1585.5,
+        recipientBankCode: '044',
+        recipientAccountNumber: '0691234567',
+        recipientAccountName: 'Chinedu Emmanuel Okafor',
+        payoutProvider: 'BACHS',
+        status: 'SUCCESS',
+        createdAt: '2026-09-12 02:45:10'
+      },
+      {
+        id: 'sp_01b',
+        reference: 'KUDI_SPEND_1725410020009',
+        amountUSDC: 250.0,
+        amountNGN: 396375.0,
+        exchangeRateNGN: 1585.5,
+        recipientBankCode: '058',
+        recipientAccountNumber: '0123456789',
+        recipientAccountName: 'Adaeze Okafor',
+        payoutProvider: 'SQUAD',
+        status: 'SUCCESS',
+        createdAt: '2026-09-11 16:20:00'
+      }
+    ],
+    recentDeposits: [
+      {
+        id: 'dep_01',
+        chain: 'Monad Testnet',
+        token: 'AUSD',
+        amount: 150.0,
+        txHash: '0x8f2a9c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b',
+        status: 'CONFIRMED',
+        createdAt: '2026-09-12 02:30:00'
+      },
+      {
+        id: 'dep_01b',
+        chain: 'Solana',
+        token: 'USDC',
+        amount: 312.5,
+        txHash: '4xR9pL2mK7vN8qW3zT6yB1cF5hJ2dK9sA4eU7mQ8p',
+        status: 'CONFIRMED',
+        createdAt: '2026-09-11 11:10:00'
+      }
+    ],
+    recentLedger: [
+      {
+        id: 'led_01',
+        type: 'SPEND_DEBIT',
+        amountUSDC: -120.0,
+        resultingBalanceUSDC: 342.5,
+        referenceId: 'KUDI_SPEND_1725423120001',
+        createdAt: '2026-09-12 02:45:10'
+      },
+      {
+        id: 'led_02',
+        type: 'DEPOSIT_CREDIT',
+        amountUSDC: 150.0,
+        resultingBalanceUSDC: 462.5,
+        referenceId: 'dep_01',
+        createdAt: '2026-09-12 02:30:00'
+      }
     ],
     createdAt: '2026-08-15',
     lastActive: '10 mins ago'
@@ -622,12 +694,24 @@ const fallbackPayoutRails: AdminPayoutRail[] = [
 
 const fallbackRateState: AdminRateState = {
   currentRateNGN: 1585.5,
-  blendedMarketRate: 1582.3,
-  binanceP2PRate: 1583.5,
-  bybitP2PRate: 1581.1,
+  blendedMarketRate: 1583.3,
+  binanceP2PRate: 1581.1,
+  bybitP2PRate: 1585.5,
   spreadMarginPct: 0.9,
   isOverridden: false,
-  lastPolledAt: 'Just now (15s ago)'
+  isStale: false,
+  source: 'BLENDED_P2P',
+  lastPolledAt: 'Just now (15s ago)',
+  history: [
+    { source: 'BLENDED_P2P', bidRate: 1576.2, askRate: 1580.4, blendedRate: 1578.3, createdAt: '2026-09-11T04:00:00Z' },
+    { source: 'BLENDED_P2P', bidRate: 1577.1, askRate: 1581.0, blendedRate: 1579.05, createdAt: '2026-09-11T08:00:00Z' },
+    { source: 'BLENDED_P2P', bidRate: 1578.8, askRate: 1583.2, blendedRate: 1581.0, createdAt: '2026-09-11T12:00:00Z' },
+    { source: 'BLENDED_P2P', bidRate: 1579.5, askRate: 1584.1, blendedRate: 1581.8, createdAt: '2026-09-11T16:00:00Z' },
+    { source: 'BLENDED_P2P', bidRate: 1580.4, askRate: 1584.8, blendedRate: 1582.6, createdAt: '2026-09-11T20:00:00Z' },
+    { source: 'BLENDED_P2P', bidRate: 1581.1, askRate: 1585.5, blendedRate: 1583.3, createdAt: '2026-09-12T00:00:00Z' },
+    { source: 'BLENDED_P2P', bidRate: 1581.9, askRate: 1586.2, blendedRate: 1584.05, createdAt: '2026-09-12T01:30:00Z' },
+    { source: 'BLENDED_P2P', bidRate: 1582.3, askRate: 1586.9, blendedRate: 1585.5, createdAt: '2026-09-12T02:45:00Z' }
+  ]
 };
 
 const fallbackChains: AdminChainItem[] = [
@@ -723,8 +807,8 @@ const fallbackSettings: AdminSettings = {
   maxDailySpendLimitNGN: 10000000,
   rateSpreadToleranceBps: 150,
   treasuryAddresses: {
-    solana: '',
-    monad: ''
+    solana: 'KudiTreasurySolanaDevnet11111111111111111111',
+    monad: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F'
   },
   health: {
     fastifyApi: 'HEALTHY',
@@ -821,7 +905,9 @@ function normalizeDashboardSnapshot(snapshot: Partial<AdminDashboardSnapshot> | 
 
 // ─── LOADER FUNCTIONS ──────────────────────────────────────────────────
 
-const DEMO_MODE = process.env.NEXT_PUBLIC_ADMIN_ALLOW_DEMO_DATA === 'true';
+const DEMO_MODE =
+  process.env.NODE_ENV !== 'production' &&
+  process.env.NEXT_PUBLIC_ADMIN_ALLOW_DEMO_DATA === 'true';
 
 function emptyDashboardSnapshot(liveRails: AdminPayoutRail[]): AdminDashboardSnapshot {
   return {
@@ -1202,12 +1288,35 @@ export async function deleteCustomChain(
 }
 
 
+const fallbackOperatorAlerts: OperatorAlert[] = [
+  {
+    id: 'alt_01',
+    type: 'SWEEP_EXHAUSTED',
+    severity: 'HIGH',
+    status: 'OPEN',
+    title: 'Solana sweep retries exhausted for dep_02',
+    body: 'Deposit 5K9vH...qN7x8z ($500.00 USDC) failed 4 sweep attempts due to Privy RPC timeout.',
+    reference: 'dep_02',
+    createdAt: '2026-09-12T02:05:12Z'
+  },
+  {
+    id: 'alt_02',
+    type: 'GAS_RUNWAY_LOW',
+    severity: 'MEDIUM',
+    status: 'OPEN',
+    title: 'Monad treasury gas runway below 100 drips',
+    body: 'Current MON balance covers ~82 sweep drips. Top up central EVM treasury vault.',
+    reference: 'monad-testnet',
+    createdAt: '2026-09-12T01:12:00Z'
+  }
+];
+
 export async function loadOperatorAlerts(): Promise<OperatorAlert[]> {
-  return adminFetch<OperatorAlert[]>('/operator-alerts', []);
+  return adminFetch<OperatorAlert[]>('/operator-alerts', DEMO_MODE ? fallbackOperatorAlerts : []);
 }
 
 export async function loadNotifications(): Promise<AdminNotification[]> {
-  return adminFetch<AdminNotification[]>('/broadcasts', []);
+  return adminFetch<AdminNotification[]>('/broadcasts', DEMO_MODE ? fallbackNotifications : []);
 }
 
 export async function loadSystemSettings(): Promise<AdminSettings> {
@@ -1276,13 +1385,21 @@ export type AdminIdentityProviderConfig = {
 };
 
 export async function loadIdentityProviderConfig(): Promise<AdminIdentityProviderConfig> {
-  const fallback: AdminIdentityProviderConfig = {
-    provider: null,
-    selected: null,
-    source: 'none',
-    configured: { DOJAH: false, SUMSUB: false },
-    updatedAt: null
-  };
+  const fallback: AdminIdentityProviderConfig = DEMO_MODE
+    ? {
+        provider: 'DOJAH',
+        selected: 'DOJAH',
+        source: 'admin',
+        configured: { DOJAH: true, SUMSUB: true },
+        updatedAt: '2026-09-12T01:15:00Z'
+      }
+    : {
+        provider: null,
+        selected: null,
+        source: 'none',
+        configured: { DOJAH: false, SUMSUB: false },
+        updatedAt: null
+      };
   return adminFetch<AdminIdentityProviderConfig>('/config/identity-provider', fallback);
 }
 
@@ -1459,11 +1576,127 @@ const emptyDripLedger: DripLedger = {
   }
 };
 
+const fallbackDripLedger: DripLedger = {
+  drips: [
+    {
+      id: 'drp_01',
+      time: '2026-09-12T02:28:00Z',
+      chain: 'monad',
+      walletAddress: '0x1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b',
+      amountNative: 0.015,
+      txHash: '0x9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b',
+      trigger: 'SWEEP_PREFLIGHT',
+      status: 'CONFIRMED',
+      cause: null
+    },
+    {
+      id: 'drp_02',
+      time: '2026-09-12T01:49:10Z',
+      chain: 'solana',
+      walletAddress: '9X4y8mQvR7xP4nL8wT1yB3cF5hJ2dK9sA4eU7pL1q',
+      amountNative: 0.0025,
+      txHash: '3mK9vH7xP4nL8wT1yB3cF5hJ2dK9sA4eU7pL1qN7x',
+      trigger: 'SWEEP_RETRY',
+      status: 'FAILED',
+      cause: 'RPC_TIMEOUT'
+    },
+    {
+      id: 'drp_03',
+      time: '2026-09-11T23:12:44Z',
+      chain: 'monad',
+      walletAddress: '0x554433221100ffeeddccbbaa9988776655443322',
+      amountNative: 0.015,
+      txHash: '0x1f2e3d4c5b6a79887766554433221100aabbccdd',
+      trigger: 'SWEEP_PREFLIGHT',
+      status: 'CONFIRMED',
+      cause: null
+    }
+  ],
+  totals: {
+    last24h: { count: 14, confirmed: 12, failed: 1, pending: 1 },
+    spentNativePerChain24h: { solana: 0.0175, monad: 0.135 }
+  }
+};
+
+const fallbackTreasury: TreasurySnapshot = {
+  chains: [
+    {
+      chain: 'solana',
+      nativeSymbol: 'SOL',
+      treasuryAddress: 'KudiTreasurySolanaDevnet11111111111111111111',
+      nativeBalance: 4.82,
+      nativeError: null,
+      floatToken: 'USDC',
+      floatTokenAddress: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+      floatBalance: 18420.5,
+      floatError: null,
+      dripAmount: 0.0025,
+      dripThreshold: 0.5,
+      dripsRemaining: 1928,
+      lowRunway: false
+    },
+    {
+      chain: 'monad',
+      nativeSymbol: 'MON',
+      treasuryAddress: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+      nativeBalance: 1.23,
+      nativeError: null,
+      floatToken: 'AUSD',
+      floatTokenAddress: '0x000000000000000000000000000000000000AUSD',
+      floatBalance: 12650.0,
+      floatError: null,
+      dripAmount: 0.015,
+      dripThreshold: 1.5,
+      dripsRemaining: 82,
+      lowRunway: true
+    }
+  ]
+};
+
+const fallbackSweepHealth: SweepHealth = {
+  summary: {
+    pendingUSDC: 320.0,
+    processingUSDC: 150.0,
+    sweptUSDC: 29471.0,
+    failedUSDC: 500.0,
+    blockedUSDC: 0.0,
+    floatExposureUSDC: 970.0,
+    unsupportedUSDC: 0.0,
+    totalDeposits: 42,
+    exhaustedCount: 1
+  },
+  accessibility: [
+    { sweepStatus: 'SWEPT', chain: 'monad', accessMode: 'SERVER_CUSTODY', count: 24, amountUSDC: 16200.0 },
+    { sweepStatus: 'SWEPT', chain: 'solana', accessMode: 'SERVER_CUSTODY', count: 15, amountUSDC: 13271.0 },
+    { sweepStatus: 'SWEEP_FAILED', chain: 'solana', accessMode: 'SERVER_CUSTODY', count: 1, amountUSDC: 500.0 }
+  ],
+  staleProcessing: [],
+  exhausted: [
+    {
+      id: 'dep_02',
+      userId: 'usr_02',
+      chain: 'solana',
+      tokenSymbol: 'USDC',
+      amountUSDC: 500.0,
+      signature: '5K9vH...qN7x8z',
+      sweepStatus: 'SWEEP_FAILED',
+      sweepError: 'Privy RPC timeout awaiting signature',
+      sweepAttemptCount: 4,
+      nextSweepAttemptAt: '2026-09-12T02:05:12Z',
+      createdAt: '2026-09-12T01:50:12Z'
+    }
+  ],
+  unbackedExposureUSDC: 970.0,
+  unbackedByStatus: { PENDING: 320.0, PROCESSING: 150.0, SWEEP_FAILED: 500.0 },
+  latestSnapshotUnbackedUSDC: 970.0,
+  alertThresholdUSDC: 5000.0
+};
+
 export async function loadDrips(chain?: 'solana' | 'monad', limit = 200): Promise<DripLedger> {
   const params = new URLSearchParams();
   params.set('limit', String(Math.min(Math.max(limit, 1), 200)));
   if (chain) params.set('chain', chain);
-  const ledger = await adminFetch<DripLedger>('/drips?' + params.toString(), emptyDripLedger);
+  const ledger = await adminFetch<DripLedger>('/drips?' + params.toString(), DEMO_MODE ? fallbackDripLedger : emptyDripLedger);
   // Client-side backstop: the admin proxy forwards the path but not the query
   // string, so when served through it the server returns the unfiltered
   // default page — filter/slice locally so the UI is correct either way.
@@ -1473,7 +1706,7 @@ export async function loadDrips(chain?: 'solana' | 'monad', limit = 200): Promis
 }
 
 export async function loadTreasury(): Promise<TreasurySnapshot> {
-  return adminFetch<TreasurySnapshot>('/treasury', { chains: [] });
+  return adminFetch<TreasurySnapshot>('/treasury', DEMO_MODE ? fallbackTreasury : { chains: [] });
 }
 
 export async function loadSweepHealth(): Promise<SweepHealth | null> {
@@ -1486,30 +1719,34 @@ export async function loadSweepHealth(): Promise<SweepHealth | null> {
       },
       cache: 'no-store'
     });
-    if (!response.ok) return null;
+    if (!response.ok) return DEMO_MODE ? fallbackSweepHealth : null;
     const payload = await response.json();
+    if (payload?.demoFallback) return DEMO_MODE ? fallbackSweepHealth : null;
     if (payload?.data) return payload.data as SweepHealth;
-    if (payload && !payload.success) return null;
+    if (payload && !payload.success) return DEMO_MODE ? fallbackSweepHealth : null;
     return payload as SweepHealth;
   } catch (error) {
     console.warn('[AdminData] Live sweep health fetch failed:', error instanceof Error ? error.message : error);
-    return null;
+    return DEMO_MODE ? fallbackSweepHealth : null;
   }
 }
 
 export async function loadPublicSweepHealth(): Promise<Partial<SweepHealth> | null> {
+  if (DEMO_MODE) {
+    return fallbackSweepHealth;
+  }
   try {
     const response = await fetch('/api/health/sweep', {
       headers: { 'Content-Type': 'application/json' },
       cache: 'no-store'
     });
-    if (!response.ok) return null;
+    if (!response.ok) return DEMO_MODE ? fallbackSweepHealth : null;
     const payload = await response.json();
     if (payload?.data) return payload.data as Partial<SweepHealth>;
     return payload as Partial<SweepHealth>;
   } catch (error) {
     console.warn('[AdminData] Public sweep health fetch failed:', error instanceof Error ? error.message : error);
-    return null;
+    return DEMO_MODE ? fallbackSweepHealth : null;
   }
 }
 

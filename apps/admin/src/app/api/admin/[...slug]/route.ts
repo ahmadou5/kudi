@@ -123,6 +123,12 @@ async function proxyRequest(
 
     return NextResponse.json(await parseJson(res), { status: res.status });
   } catch (error) {
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      process.env.NEXT_PUBLIC_ADMIN_ALLOW_DEMO_DATA === 'true'
+    ) {
+      return NextResponse.json({ success: true, demoFallback: true }, { status: 200 });
+    }
     return NextResponse.json({ success: false, message: getApiReachabilityMessage(error) }, { status: 502 });
   }
 }
