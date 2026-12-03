@@ -2,44 +2,35 @@
 
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Search,
-  LayoutDashboard,
-  Users,
-  Layers,
-  Repeat,
-  ShieldCheck,
-  Building2,
-  Sliders,
-  Bell,
-  Settings,
   X,
   ChevronRight,
-  TrendingUp,
   User as UserIcon,
+  ArrowUpRight,
+  type LucideIcon,
 } from 'lucide-react';
 import { loadUsers, loadTransactions, AdminUser, AdminSpendTransaction } from '@/lib/admin-data';
+import { formatNGN, formatUSDC } from '@/lib/format';
+import { NAV_ITEMS } from './nav-config';
+import { MOTION_DURATION, MOTION_EASE } from '@/components/motion/primitives';
 
 type SearchEntry = {
   href: string;
   title: string;
   sub: string;
   category: string;
-  Icon: typeof Search;
+  Icon: LucideIcon;
 };
 
-const STATIC_SEARCH_ITEMS: SearchEntry[] = [
-  { href: '/dashboard', title: 'Dashboard', sub: 'Operations overview & KPI metrics', category: 'Pages', Icon: LayoutDashboard },
-  { href: '/transactions', title: 'Spend Transactions', sub: 'Fiat NIP disbursements to Nigerian banks', category: 'Pages', Icon: Repeat },
-  { href: '/deposits', title: 'On-Chain Deposits', sub: 'Monad Metropolis AUSD & Solana USDC feeds', category: 'Pages', Icon: Layers },
-  { href: '/users', title: 'User Accounts', sub: 'Customer directory & wallet balances', category: 'Pages', Icon: Users },
-  { href: '/kyc', title: 'KYC Compliance Desk', sub: 'Dojah / Sumsub BVN & NIN verification reviews', category: 'Compliance', Icon: ShieldCheck },
-  { href: '/wallet', title: 'Payout Rails & Treasury', sub: 'Bachs, Squad failover switch', category: 'Finance', Icon: Building2 },
-  { href: '/rates', title: 'Rate Engine & FX Oracle', sub: 'Live FX oracle & manual spread overrides', category: 'Finance', Icon: TrendingUp },
-  { href: '/chains', title: 'Chain Configurations', sub: 'Monad & EVM listener contract parameters', category: 'Infrastructure', Icon: Sliders },
-  { href: '/notifications', title: 'Broadcast Alerts', sub: 'Push alerts & email to customer wallets', category: 'Tools', Icon: Bell },
-  { href: '/settings', title: 'System Settings', sub: 'Maintenance mode, compliance limits & audit logs', category: 'Settings', Icon: Settings },
-];
+const STATIC_SEARCH_ITEMS: SearchEntry[] = NAV_ITEMS.map((item) => ({
+  href: item.href,
+  title: item.label,
+  sub: item.description,
+  category: item.group === 'PROJECT' ? 'Pages' : item.group === 'TREASURY' ? 'Treasury' : 'System',
+  Icon: item.Icon,
+}));
 
 export function CommandSearchModal({
   isOpen,
@@ -49,13 +40,13 @@ export function CommandSearchModal({
   onClose: () => void;
 }) {
   const router = useRouter();
+  const reduced = useReducedMotion();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [usersCache, setUsersCache] = useState<AdminUser[]>([]);
   const [txCache, setTxCache] = useState<AdminSpendTransaction[]>([]);
   const [loadedEntities, setLoadedEntities] = useState(false);
 
-  // Lazy-load live users & transactions the first time the modal opens
   useEffect(() => {
     if (!isOpen || loadedEntities) return;
     setLoadedEntities(true);
@@ -90,7 +81,7 @@ export function CommandSearchModal({
       .map((u) => ({
         href: `/users/${u.id}`,
         title: u.fullName,
-        sub: `${u.email || u.phoneNumber} · ${u.kycTier} · $${u.balanceUSDC.toFixed(2)}`,
+        sub: `${u.email || u.phoneNumber} · ${u.kycTier} · ${formatUSDC(u.balanceUSDC)}`,
         category: 'User',
         Icon: UserIcon,
       }));
@@ -106,9 +97,9 @@ export function CommandSearchModal({
       .map((tx) => ({
         href: `/transactions`,
         title: tx.reference,
-        sub: `${tx.userName} · ₦${tx.amountNGN.toLocaleString('en-NG')} · ${tx.status}`,
-        category: 'Transaction',
-        Icon: Repeat,
+        sub: `${tx.userName} · ${formatNGN(tx.amountNGN)} · ${tx.status}`,
+        category: 'Payout',
+        Icon: ArrowUpRight,
       }));
 
     return [...userMatches, ...txMatches, ...pageMatches];
@@ -124,10 +115,9 @@ export function CommandSearchModal({
     router.push(href);
   };
 
-  // Keyboard shortcuts (⌘K / Ctrl+K, Esc, ↑, ↓, Enter)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (isOpen) onClose();
         else {
@@ -155,78 +145,111 @@ export function CommandSearchModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose, filtered, activeIndex]);
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-background/80 backdrop-blur-md animate-fade-in">
-      <div className="fixed inset-0" onClick={onClose} aria-hidden="true" />
-
-      <div className="relative w-full max-w-xl overflow-hidden rounded-2xl border border-border/80 bg-card p-0 shadow-glow backdrop-blur-xl z-10 animate-slide-up">
-        {/* Search Input Bar */}
-        <div className="flex items-center gap-3 border-b border-border/80 px-4 py-3.5">
-          <Search className="h-5 w-5 text-muted-foreground shrink-0" />
-          <input
-            type="text"
-            autoFocus
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search pages, users (name/email), or transaction refs..."
-            className="flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
-          />
-          <button
+    <AnimatePresence>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Command palette"
+        >
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: MOTION_DURATION.fast }}
             onClick={onClose}
-            className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+            className="fixed inset-0 bg-black/65"
+            aria-hidden="true"
+          />
+
+          <motion.div
+            initial={{ opacity: 0, scale: reduced ? 1 : 0.98, y: reduced ? 0 : -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: reduced ? 1 : 0.98 }}
+            transition={{ duration: MOTION_DURATION.base, ease: MOTION_EASE.standard }}
+            className="relative z-10 w-full max-w-xl overflow-hidden rounded-xl border border-border bg-card shadow-popover"
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Search Result List */}
-        <div className="max-h-80 overflow-y-auto p-2 divide-y divide-border/30">
-          {filtered.length === 0 ? (
-            <div className="py-8 text-center text-xs text-muted-foreground">
-              No matching pages, users, or transactions found for &quot;{query}&quot;
+            {/* Search Input Bar */}
+            <div className="flex items-center gap-3 border-b border-border px-4 py-3">
+              <Search className="h-4 w-4 text-muted-foreground shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search pages, users (name/email), or tx refs..."
+                className="flex-1 bg-transparent font-mono text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none"
+              />
+              <kbd className="hidden sm:inline-block rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                ESC
+              </kbd>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close command palette"
+                className="rounded-md p-1 text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-          ) : (
-            filtered.map((item, idx) => {
-              const Icon = item.Icon;
-              const isHighlighted = idx === activeIndex;
-              return (
-                <button
-                  key={`${item.category}-${item.href}-${item.title}-${idx}`}
-                  onClick={() => navigateTo(item.href)}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-xs transition-colors group ${
-                    isHighlighted ? 'bg-muted/80' : 'hover:bg-muted/60'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-border/80 bg-muted/60 text-muted-foreground group-hover:text-foreground transition-colors">
-                      <Icon className="h-4 w-4" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-semibold text-foreground flex items-center gap-2">
-                        <span className="truncate">{item.title}</span>
-                        <span className="rounded-full bg-muted px-2 py-0.2 text-[10px] font-mono text-muted-foreground shrink-0">
-                          {item.category}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-muted-foreground truncate">{item.sub}</div>
-                    </div>
-                  </div>
-                  <ChevronRight className={`h-4 w-4 text-muted-foreground shrink-0 transition-opacity ${isHighlighted ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`} />
-                </button>
-              );
-            })
-          )}
-        </div>
 
-        {/* Footer info */}
-        <div className="flex items-center justify-between border-t border-border/80 bg-muted/30 px-4 py-2 text-[11px] text-muted-foreground">
-          <span>↑↓ Navigate · Enter Open · Esc Dismiss</span>
-          <span className="font-mono">Kudi Ops</span>
+            {/* Search Result List */}
+            <div className="max-h-80 overflow-y-auto p-1.5 divide-y divide-border/40">
+              {filtered.length === 0 ? (
+                <div className="py-10 text-center text-xs text-muted-foreground font-mono">
+                  No matching pages, users, or transactions for &quot;{query}&quot;
+                </div>
+              ) : (
+                filtered.map((item, idx) => {
+                  const Icon = item.Icon;
+                  const isHighlighted = idx === activeIndex;
+                  return (
+                    <button
+                      key={`${item.category}-${item.href}-${item.title}-${idx}`}
+                      type="button"
+                      onClick={() => navigateTo(item.href)}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs transition-colors group cursor-pointer ${
+                        isHighlighted ? 'bg-secondary text-foreground' : 'hover:bg-secondary/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-border bg-muted/60 text-muted-foreground group-hover:text-foreground transition-colors">
+                          <Icon className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-foreground flex items-center gap-2">
+                            <span className="truncate">{item.title}</span>
+                            <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[9.5px] font-mono text-muted-foreground shrink-0">
+                              {item.category}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground truncate mt-0.5">
+                            {item.sub}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight
+                        className={`h-3.5 w-3.5 text-muted-foreground shrink-0 transition-opacity ${
+                          isHighlighted ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                        }`}
+                      />
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between border-t border-border bg-muted/30 px-4 py-2 text-[10.5px] font-mono text-muted-foreground">
+              <span>↑↓ Navigate · ↵ Open · Esc Dismiss</span>
+              <span>⌘K Command Palette</span>
+            </div>
+          </motion.div>
         </div>
-      </div>
-    </div>
+      )}
+    </AnimatePresence>
   );
 }

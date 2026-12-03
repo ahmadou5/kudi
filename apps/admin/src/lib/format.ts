@@ -1,0 +1,129 @@
+/**
+ * Shared formatting utilities for Kudi Admin Console.
+ * Guarantees tabular-friendly numbers, consistent NGN/USDC formatting,
+ * standardized dates (relative + YYYY-MM-DD HH:mm), safe hash truncation,
+ * and PII masking across every route.
+ */
+
+export function formatNGN(
+  amount: number | null | undefined,
+  options?: { decimals?: number; compact?: boolean; signed?: boolean }
+): string {
+  const n = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
+  const sign = options?.signed && n > 0 ? '+' : n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+
+  if (options?.compact) {
+    if (abs >= 1_000_000_000) return `${sign}₦${(abs / 1_000_000_000).toFixed(1)}B`;
+    if (abs >= 1_000_000) return `${sign}₦${(abs / 1_000_000).toFixed(abs >= 10_000_000 ? 0 : 1)}M`;
+    if (abs >= 1_000) return `${sign}₦${(abs / 1_000).toFixed(0)}k`;
+    return `${sign}₦${abs.toFixed(0)}`;
+  }
+
+  const decimals = options?.decimals ?? (abs % 1 !== 0 && abs < 10_000 ? 2 : 0);
+  return `${sign}₦${abs.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}`;
+}
+
+export function formatUSDC(
+  amount: number | null | undefined,
+  options?: { decimals?: number; signed?: boolean; suffix?: string }
+): string {
+  const n = typeof amount === 'number' && Number.isFinite(amount) ? amount : 0;
+  const sign = options?.signed && n > 0 ? '+' : n < 0 ? '-' : '';
+  const abs = Math.abs(n);
+  const decimals = options?.decimals ?? 2;
+  const formatted = abs.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return options?.suffix ? `${sign}${formatted} ${options.suffix}` : `${sign}$${formatted}`;
+}
+
+export function formatCount(value: number | null | undefined): string {
+  const n = typeof value === 'number' && Number.isFinite(value) ? value : 0;
+  return n.toLocaleString('en-US');
+}
+
+export function pluralize(count: number, singular: string, plural?: string): string {
+  return `${count} ${count === 1 ? singular : (plural ?? `${singular}s`)}`;
+}
+
+export function truncateHash(hash: string | null | undefined, head = 8, tail = 6): string {
+  if (!hash) return '—';
+  const clean = hash.trim();
+  if (clean.includes('...') || clean.includes('…')) return clean;
+  if (clean.length <= head + tail + 3) return clean;
+  return `${clean.slice(0, head)}…${clean.slice(-tail)}`;
+}
+
+export function maskDocumentId(value: string | null | undefined, visibleTail = 4): string {
+  if (!value) return '—';
+  const clean = value.trim();
+  if (clean.length <= visibleTail) return clean;
+  return `${'•'.repeat(Math.min(clean.length - visibleTail, 7))}${clean.slice(-visibleTail)}`;
+}
+
+function parseDateSafe(input: string | Date | number | null | undefined): Date | null {
+  if (!input) return null;
+  if (input instanceof Date) return Number.isNaN(input.getTime()) ? null : input;
+  if (typeof input === 'number') {
+    const d = new Date(input);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const str = String(input).trim();
+  if (!str) return null;
+  // Normalize "YYYY-MM-DD HH:mm:ss" into ISO-like string for consistent parsing
+  const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(str) ? str.replace(' ', 'T') : str;
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Standardized absolute date: YYYY-MM-DD HH:mm (24h).
+ */
+export function formatAbsoluteTime(input: string | Date | number | null | undefined, includeSeconds = false): string {
+  const d = parseDateSafe(input);
+  if (!d) return typeof input === 'string' && input.trim() ? input : '—';
+  const datePart = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  const timePart = `${pad2(d.getHours())}:${pad2(d.getMinutes())}${includeSeconds ? `:${pad2(d.getSeconds())}` : ''}`;
+  return `${datePart} ${timePart}`;
+}
+
+export function formatShortDate(input: string | Date | number | null | undefined): string {
+  const d = parseDateSafe(input);
+  if (!d) return typeof input === 'string' && input.trim() ? input : '—';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/**
+ * Human-friendly relative timestamp with safe fallback for non-date strings.
+ */
+export function formatRelativeTime(input: string | Date | number | null | undefined): string {
+  const d = parseDateSafe(input);
+  if (!d) return typeof input === 'string' && input.trim() ? input : '—';
+  const diffSec = Math.round((Date.now() - d.getTime()) / 1000);
+  const absSec = Math.abs(diffSec);
+
+  if (absSec < 45) return 'Just now';
+  if (absSec < 3600) {
+    const mins = Math.round(absSec / 60);
+    return diffSec >= 0 ? `${mins}m ago` : `in ${mins}m`;
+  }
+  if (absSec < 86400) {
+    const hrs = Math.round(absSec / 3600);
+    return diffSec >= 0 ? `${hrs}h ago` : `in ${hrs}h`;
+  }
+  if (absSec < 86400 * 30) {
+    const days = Math.round(absSec / 86400);
+    return diffSec >= 0 ? `${days}d ago` : `in ${days}d`;
+  }
+  return formatShortDate(d);
+}
+

@@ -1,6 +1,15 @@
 import type { Metadata } from 'next';
+import { Space_Mono } from 'next/font/google';
 import './globals.css';
 import { ADMIN_APP_TITLE } from '@/lib/session';
+import { MotionProvider } from '@/components/motion/primitives';
+
+const spaceMono = Space_Mono({
+  subsets: ['latin'],
+  weight: ['400', '700'],
+  variable: '--font-space-mono',
+  display: 'swap',
+});
 
 export const metadata: Metadata = {
   title: `${ADMIN_APP_TITLE} · Monad Metropolis`,
@@ -13,9 +22,9 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
-      <body className="bg-background text-foreground antialiased font-sans">
-        {children}
+    <html lang="en" className={`dark ${spaceMono.variable}`} suppressHydrationWarning>
+      <body className="bg-background text-foreground antialiased font-mono">
+        <MotionProvider>{children}</MotionProvider>
       </body>
     </html>
   );

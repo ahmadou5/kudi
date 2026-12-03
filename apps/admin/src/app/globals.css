@@ -1,13 +1,11 @@
-@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* ─── EXPO.DEV-INSPIRED DARK THEME + KUDI WALLET TYPOGRAPHY ─── */
+/* ─── KUDI ADMIN CONSOLE — DARK DEFAULT (#0D0F10 / #121416 / #25292D) ─── */
 :root,
 .dark {
-  --background: 210 10% 6%;        /* #0D0F10 — Inset main canvas (matches expo.dev) */
+  --background: 200 10% 6%;        /* #0D0F10 — Inset main canvas */
   --sidebar: 210 9% 8.5%;          /* #141618 — Outer shell & collapsible rail */
   --foreground: 210 20% 96%;       /* #F2F4F7 */
   --card: 210 10% 8%;              /* #121416 — Flat crisp panel */
@@ -15,24 +13,24 @@
   --popover: 210 10% 10.5%;        /* #181B1E — Floating popovers/menus */
   --popover-foreground: 210 20% 96%;
   --primary: 210 20% 96%;          /* #F2F4F7 — High-contrast monochrome pill CTA */
-  --primary-foreground: 210 10% 6%;
+  --primary-foreground: 200 10% 6%;
   --secondary: 210 9% 13.5%;       /* #1F2226 */
   --secondary-foreground: 210 20% 94%;
   --muted: 210 9% 11.5%;           /* #1B1E21 */
-  --muted-foreground: 210 8% 58%;  /* #8B939C */
-  --accent: 152 69% 48%;           /* #26CF7E — Kudi Emerald */
-  --accent-foreground: 210 10% 6%;
-  --destructive: 0 78% 65%;        /* #EB5E5E */
+  --muted-foreground: 210 8% 60%;  /* #9098A1 — WCAG AA on #121416 */
+  --accent: 151 69% 48%;           /* #26CF7E — Kudi Emerald */
+  --accent-foreground: 200 10% 6%;
+  --destructive: 0 78% 65%;        /* #EB5E5E — Kudi Coral */
   --destructive-foreground: 210 20% 98%;
   --border: 210 9% 16%;            /* #25292D — Subtle 1px hairline */
-  --input: 210 9% 18%;
+  --input: 210 9% 19%;
   --ring: 210 20% 88%;
-  --success: 152 69% 48%;
-  --warning: 40 94% 55%;
+  --success: 151 69% 48%;          /* #26CF7E */
+  --warning: 38 92% 50%;           /* #F59E0B */
   --radius: 0.75rem;
 }
 
-/* ─── LIGHT THEME ─── */
+/* ─── LIGHT THEME (WCAG AA CONTRAST) ─── */
 html:not(.dark) {
   --background: 0 0% 100%;
   --sidebar: 210 16% 97%;
@@ -46,16 +44,16 @@ html:not(.dark) {
   --secondary: 210 14% 94%;
   --secondary-foreground: 210 20% 12%;
   --muted: 210 16% 96%;
-  --muted-foreground: 210 10% 45%;
-  --accent: 158 76% 36%;
+  --muted-foreground: 210 10% 42%;
+  --accent: 155 76% 30%;           /* High-contrast emerald on white */
   --accent-foreground: 0 0% 100%;
-  --destructive: 0 78% 54%;
+  --destructive: 0 72% 46%;        /* High-contrast coral/red on white */
   --destructive-foreground: 0 0% 100%;
-  --border: 210 14% 89%;
-  --input: 210 14% 85%;
+  --border: 210 14% 88%;
+  --input: 210 14% 83%;
   --ring: 210 20% 10%;
-  --success: 158 76% 36%;
-  --warning: 38 92% 48%;
+  --success: 155 76% 30%;
+  --warning: 32 95% 36%;           /* High-contrast amber on white */
 }
 
 * {
@@ -65,6 +63,7 @@ html:not(.dark) {
 
 html {
   color-scheme: dark;
+  font-family: var(--font-space-mono), 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 html:not(.dark) {
@@ -73,24 +72,31 @@ html:not(.dark) {
 
 body {
   @apply bg-sidebar text-foreground antialiased font-mono text-[12.5px] leading-5;
-  font-family: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-space-mono), 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.015em;
   min-height: 100vh;
 }
 
-/* Wallet-aligned Space Mono display & headings (SpaceMono_400Regular) */
 h1, h2, h3, h4, .font-display {
-  font-family: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-weight: 400;
+  font-family: var(--font-space-mono), 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   letter-spacing: -0.02em;
 }
 
-.font-mono {
-  font-family: 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+.font-mono,
+.tabular-nums,
+table,
+td,
+th,
+input,
+select,
+textarea,
+button {
+  font-family: var(--font-space-mono), 'Space Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   font-variant-numeric: tabular-nums;
 }
 
-/* Expo.dev-style smooth shimmer loading skeleton */
+/* Smooth shimmer loading skeleton */
 @keyframes kudiShimmer {
   0% {
     background-position: -200% 0;
@@ -111,20 +117,71 @@ h1, h2, h3, h4, .font-display {
   animation: kudiShimmer 1.6s ease-in-out infinite;
 }
 
+/* Subtle pulsing live indicator dot (ONLINE & POLLING, Failover ready) */
+@keyframes kudiLivePulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.85);
+  }
+}
+
+.animate-live-dot {
+  animation: kudiLivePulse 2.2s cubic-bezier(0.2, 0, 0, 1) infinite;
+}
+
+/* Status badge single pulse on change */
+@keyframes kudiBadgePulse {
+  0% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.animate-badge-pulse {
+  animation: kudiBadgePulse 320ms cubic-bezier(0.2, 0, 0, 1) 1;
+}
+
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
 @keyframes slideUp {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
 .animate-fade-in {
-  animation: fadeIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: fadeIn 200ms cubic-bezier(0.2, 0, 0, 1) forwards;
 }
 
 .animate-slide-up {
-  animation: slideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: slideUp 200ms cubic-bezier(0.2, 0, 0, 1) forwards;
+}
+
+/* Respect prefers-reduced-motion: disable transforms, keep gentle opacity fades */
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer,
+  .animate-live-dot {
+    animation: none !important;
+  }
+
+  .animate-slide-up {
+    animation: fadeIn 120ms ease-out forwards !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
 }
