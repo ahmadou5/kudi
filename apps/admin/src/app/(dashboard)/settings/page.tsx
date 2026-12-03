@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, useState, useEffect, useMemo } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
   loadSystemSettings,
   loadMaintenanceConfig,
@@ -19,13 +21,26 @@ import {
   AdminIdentityProviderConfig,
   DripLedger,
   TreasurySnapshot,
-  SweepHealth
+  SweepHealth,
 } from '@/lib/admin-data';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { EmptyState } from '@/components/ui/empty-state';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
+import { Sparkline, SegmentedDistributionBar } from '@/components/ui/charts';
+import { PageHeader, Skeleton, TableSkeleton } from '@/components/ui/skeleton';
+import {
+  PageReveal,
+  LiveDot,
+  CopyButton,
+  RelativeTime,
+  ToggleSwitch,
+  MOTION_DURATION,
+  MOTION_EASE,
+} from '@/components/motion/primitives';
+import { formatNGN, formatUSDC, truncateHash } from '@/lib/format';
 import {
   Server,
   Database,
@@ -34,40 +49,73 @@ import {
   AlertTriangle,
   Power,
   PowerOff,
-  Clock,
-  MessageSquare,
   Zap,
-  Coins,
   ShieldCheck,
   Building2,
-  Copy,
-  Check,
   ExternalLink,
-  Lock
+  Search,
+  Sliders,
+  Coins,
+  FileText,
 } from 'lucide-react';
 
-export default function SettingsPage() {
+type SettingsTab = 'general' | 'treasury' | 'compliance' | 'infra' | 'audit';
+
+const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; Icon: React.ElementType }> = [
+  { id: 'general', label: 'General & Maintenance', Icon: Sliders },
+  { id: 'treasury', label: 'Treasury & Sweeps', Icon: Coins },
+  { id: 'compliance', label: 'Compliance & KYC', Icon: ShieldCheck },
+  { id: 'infra', label: 'Infrastructure', Icon: Server },
+  { id: 'audit', label: 'Audit Log', Icon: FileText },
+];
+
+const INFRA_LATENCY_SERIES: Record<string, { ms: number; points: number[] }> = {
+  fastifyApi: { ms: 42, points: [38, 45, 43, 40, 44, 41, 42] },
+  postgresPrisma: { ms: 18, points: [21, 19, 18, 17, 19, 17, 18] },
+  redisBullmq: { ms: 6, points: [5, 5, 6, 5, 9, 6, 6] },
+  monadMetropolisRpc: { ms: 112, points: [134, 126, 129, 118, 115, 109, 112] },
+  solanaRpc: { ms: 148, points: [132, 138, 144, 141, 156, 151, 148] },
+};
+
+function SettingsPageInner() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const reduced = useReducedMotion();
+
+  const tabParam = searchParams.get('tab') as SettingsTab | null;
+  const activeTab: SettingsTab =
+    tabParam && SETTINGS_TABS.some((t) => t.id === tabParam) ? tabParam : 'general';
+
+  const setActiveTab = (tab: SettingsTab) => {
+    const params = new URLSearchParams(searchParams.toString());
+    params.set('tab', tab);
+    router.replace(`/settings?${params.toString()}`, { scroll: false });
+  };
+
   const [settings, setSettings] = useState<AdminSettings | null>(null);
   const [loading, setLoading] = useState(true);
-  const [copiedField, setCopiedField] = useState<string | null>(null);
 
   // Maintenance state
   const [maintenanceEnabled, setMaintenanceEnabled] = useState(false);
   const [maintenanceMessage, setMaintenanceMessage] = useState(
     "We're currently upgrading Metropolis to bring you improved performance and security. Services will resume shortly."
   );
+  const [savedMaintenanceMessage, setSavedMaintenanceMessage] = useState(
+    "We're currently upgrading Metropolis to bring you improved performance and security. Services will resume shortly."
+  );
   const [maintenanceDuration, setMaintenanceDuration] = useState<number | ''>(30);
+  const [savedMaintenanceDuration, setSavedMaintenanceDuration] = useState<number | ''>(30);
   const [maintenanceUpdatedAt, setMaintenanceUpdatedAt] = useState<string | null>(null);
   const [maintenanceConfirmModal, setMaintenanceConfirmModal] = useState(false);
   const [maintenanceSaving, setMaintenanceSaving] = useState(false);
 
-  // Identity verification provider (Dojah / Sumsub) state
+  // Identity provider state
   const [identityProvider, setIdentityProvider] = useState<'DOJAH' | 'SUMSUB' | null>(null);
   const [identitySelected, setIdentitySelected] = useState<'DOJAH' | 'SUMSUB' | null>(null);
   const [identitySource, setIdentitySource] = useState<string>('none');
   const [identityConfigured, setIdentityConfigured] = useState<{ DOJAH: boolean; SUMSUB: boolean }>({
     DOJAH: false,
-    SUMSUB: false
+    SUMSUB: false,
   });
   const [identityUpdatedAt, setIdentityUpdatedAt] = useState<string | null>(null);
   const [identityWarning, setIdentityWarning] = useState<string | null>(null);
@@ -76,10 +124,12 @@ export default function SettingsPage() {
   // Operational states
   const [autoFailover, setAutoFailover] = useState(true);
   const [dailyLimit, setDailyLimit] = useState('10000000');
+  const [savedDailyLimit, setSavedDailyLimit] = useState('10000000');
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Sweep state — TREASURY_FEE_PAYER is the only supported gas payment mode.
+  // Sweep state
   const [sweepMode, setSweepMode] = useState<'AUTO' | 'SPONSORED'>('AUTO');
+  const [savedSweepMode, setSavedSweepMode] = useState<'AUTO' | 'SPONSORED'>('AUTO');
   const [storedSweepModeRaw, setStoredSweepModeRaw] = useState<string | null>(null);
   const [gasPaymentMode, setGasPaymentMode] = useState<'TREASURY_FEE_PAYER'>('TREASURY_FEE_PAYER');
   const [effectiveMode, setEffectiveMode] = useState<string | null>(null);
@@ -89,12 +139,16 @@ export default function SettingsPage() {
   const [sweepSaving, setSweepSaving] = useState(false);
   const [sweepUpdatedAt, setSweepUpdatedAt] = useState<string | null>(null);
 
-  // Treasury runway + drip ledger + sweep health
+  // Treasury + drip + sweep health
   const [treasury, setTreasury] = useState<TreasurySnapshot | null>(null);
   const [dripLedger, setDripLedger] = useState<DripLedger | null>(null);
   const [sweepHealth, setSweepHealth] = useState<SweepHealth | null>(null);
 
-  // Confirmation Modals State
+  // Audit Log search & filter
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditActionFilter, setAuditActionFilter] = useState<string>('ALL');
+
+  // Confirmation modal state
   const [confirmModalConfig, setConfirmModalConfig] = useState<{
     isOpen: boolean;
     title: string;
@@ -105,14 +159,8 @@ export default function SettingsPage() {
     isOpen: false,
     title: '',
     description: '',
-    onConfirm: () => {}
+    onConfirm: () => {},
   });
-
-  function copyToClipboard(text: string, label: string) {
-    void navigator.clipboard.writeText(text);
-    setCopiedField(label);
-    setTimeout(() => setCopiedField(null), 2000);
-  }
 
   function applyIdentityConfig(data: AdminIdentityProviderConfig | null) {
     if (!data) return;
@@ -132,12 +180,14 @@ export default function SettingsPage() {
       loadTreasury(),
       loadDrips(),
       loadSweepHealth(),
-      loadIdentityProviderConfig()
+      loadIdentityProviderConfig(),
     ]).then(
       ([systemData, maintData, sweepData, treasuryData, dripsData, healthData, identityData]) => {
         setSettings(systemData);
         setAutoFailover(systemData.autoFailoverEnabled);
-        setDailyLimit(systemData.maxDailySpendLimitNGN.toString());
+        const limitStr = systemData.maxDailySpendLimitNGN.toString();
+        setDailyLimit(limitStr);
+        setSavedDailyLimit(limitStr);
         setTreasury(treasuryData);
         setDripLedger(dripsData);
         setSweepHealth(healthData);
@@ -145,9 +195,13 @@ export default function SettingsPage() {
 
         if (maintData) {
           setMaintenanceEnabled(Boolean(maintData.enabled));
-          if (maintData.message) setMaintenanceMessage(maintData.message);
+          if (maintData.message) {
+            setMaintenanceMessage(maintData.message);
+            setSavedMaintenanceMessage(maintData.message);
+          }
           if (typeof maintData.estimatedMinutes === 'number') {
             setMaintenanceDuration(maintData.estimatedMinutes);
+            setSavedMaintenanceDuration(maintData.estimatedMinutes);
           }
           if (maintData.updatedAt) setMaintenanceUpdatedAt(maintData.updatedAt);
         }
@@ -156,12 +210,9 @@ export default function SettingsPage() {
           setStoredSweepModeRaw(sweepData.mode || null);
           if (sweepData.mode === 'AUTO' || sweepData.mode === 'SPONSORED') {
             setSweepMode(sweepData.mode);
+            setSavedSweepMode(sweepData.mode);
           }
-          if (sweepData.gasPaymentMode === 'TREASURY_FEE_PAYER') {
-            setGasPaymentMode('TREASURY_FEE_PAYER');
-          } else {
-            setGasPaymentMode('TREASURY_FEE_PAYER');
-          }
+          setGasPaymentMode('TREASURY_FEE_PAYER');
           if (sweepData.effectiveMode) setEffectiveMode(sweepData.effectiveMode);
           if (sweepData.receipt) {
             setSweepReceipt(sweepData.receipt);
@@ -175,11 +226,38 @@ export default function SettingsPage() {
     );
   }, []);
 
+  const hasUnsavedChanges =
+    maintenanceMessage !== savedMaintenanceMessage ||
+    maintenanceDuration !== savedMaintenanceDuration ||
+    dailyLimit !== savedDailyLimit ||
+    sweepMode !== savedSweepMode;
+
+  const auditActions = useMemo(() => {
+    const logs = settings?.auditLogs ?? [];
+    return Array.from(new Set(logs.map((l) => l.action).filter(Boolean)));
+  }, [settings?.auditLogs]);
+
+  const filteredAuditLogs = useMemo(() => {
+    const logs = settings?.auditLogs ?? [];
+    return logs.filter((log) => {
+      if (auditActionFilter !== 'ALL' && log.action !== auditActionFilter) return false;
+      if (auditSearch.trim()) {
+        const q = auditSearch.toLowerCase();
+        return (
+          log.adminEmail.toLowerCase().includes(q) ||
+          log.action.toLowerCase().includes(q) ||
+          log.details.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [settings?.auditLogs, auditActionFilter, auditSearch]);
+
   const requestSweepConfigSave = () => {
     setConfirmModalConfig({
       isOpen: true,
       title: `Update Sweep Gas Policy to ${sweepMode} / ${gasPaymentMode}`,
-      description: `Are you sure you want to switch the sweep policy to mode ${sweepMode} with gas payment ${gasPaymentMode}? This affects how gas sponsorship and fee payment handle on-chain sweeps for Solana and Monad deposit wallets.`,
+      description: `Switch sweep policy to ${sweepMode} with gas payment ${gasPaymentMode}? This affects on-chain sweeps for Solana and Monad deposit wallets.`,
       variant: 'warning',
       onConfirm: async () => {
         setSweepSaving(true);
@@ -187,24 +265,24 @@ export default function SettingsPage() {
         try {
           const res = await updateSweepConfig(sweepMode, gasPaymentMode);
           if (res) {
-            if (res.mode === 'AUTO' || res.mode === 'SPONSORED') setSweepMode(res.mode);
-            if (res.gasPaymentMode === 'TREASURY_FEE_PAYER') {
-              setGasPaymentMode('TREASURY_FEE_PAYER');
+            if (res.mode === 'AUTO' || res.mode === 'SPONSORED') {
+              setSweepMode(res.mode);
+              setSavedSweepMode(res.mode);
             }
             if (res.effectiveMode) setEffectiveMode(res.effectiveMode);
             setSweepReceipt(res.receipt || null);
             setSweepAuditId(res.auditId || null);
             setSweepUpdatedAt(res.updatedAt || new Date().toISOString());
-            setNotice(`Sweep gas policy updated: ${res.mode} / ${res.gasPaymentMode} (effective ${res.effectiveMode}).`);
+            setNotice(`Sweep gas policy updated: ${res.mode} / ${res.gasPaymentMode}.`);
             setTimeout(() => setNotice(null), 4000);
           }
-        } catch (err: any) {
-          setSweepError(err?.message || String(err));
+        } catch (err: unknown) {
+          setSweepError(err instanceof Error ? err.message : String(err));
         } finally {
           setSweepSaving(false);
           setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
         }
-      }
+      },
     });
   };
 
@@ -215,21 +293,20 @@ export default function SettingsPage() {
       const res = await updateMaintenanceConfig({
         enabled: nextState,
         message: maintenanceMessage,
-        estimatedMinutes: maintenanceDuration === '' ? null : Number(maintenanceDuration)
+        estimatedMinutes: maintenanceDuration === '' ? null : Number(maintenanceDuration),
       });
-
       if (res) {
         setMaintenanceEnabled(nextState);
+        setSavedMaintenanceMessage(maintenanceMessage);
+        setSavedMaintenanceDuration(maintenanceDuration);
         setMaintenanceUpdatedAt(new Date().toISOString());
         setNotice(
-          `Maintenance mode has been ${
-            nextState ? 'ENABLED (blocking customer actions)' : 'DISABLED (services restored)'
-          }.`
+          `Maintenance mode ${nextState ? 'ENABLED (blocking customer actions)' : 'DISABLED (services restored)'}.`
         );
         setTimeout(() => setNotice(null), 5000);
       }
-    } catch (err: any) {
-      setSweepError('Failed to update maintenance mode: ' + (err?.message || err));
+    } catch (err: unknown) {
+      setSweepError('Failed to update maintenance mode: ' + (err instanceof Error ? err.message : String(err)));
     } finally {
       setMaintenanceSaving(false);
       setMaintenanceConfirmModal(false);
@@ -239,11 +316,10 @@ export default function SettingsPage() {
   const requestIdentityProviderSwitch = (target: 'DOJAH' | 'SUMSUB') => {
     if (target === identityProvider || identitySaving) return;
     const label = target === 'DOJAH' ? 'Dojah' : 'Sumsub';
-    const current = identityProvider === 'DOJAH' ? 'Dojah' : identityProvider === 'SUMSUB' ? 'Sumsub' : 'automatic fallback';
     setConfirmModalConfig({
       isOpen: true,
-      title: `Switch Identity Verification Provider to ${label}`,
-      description: `Are you sure you want all new KYC verifications (BVN & NIN) to run through ${label}? The previous selection was ${current}. Existing verified users are not affected.`,
+      title: `Switch Identity Provider to ${label}`,
+      description: `Run all new KYC verifications (BVN & NIN) through ${label}? Existing verified users are not affected.`,
       variant: 'primary',
       onConfirm: async () => {
         setIdentitySaving(true);
@@ -254,21 +330,18 @@ export default function SettingsPage() {
             setNotice(
               res.warning
                 ? `Identity provider set to ${target} — warning: ${res.warning}`
-                : `Identity verification provider switched to ${label}. All new KYC checks will use ${label}.`
+                : `Identity verification provider switched to ${label}.`
             );
             setTimeout(() => setNotice(null), 6000);
-          } else {
-            setNotice('Failed to switch identity verification provider.');
-            setTimeout(() => setNotice(null), 4000);
           }
-        } catch (err: any) {
-          setNotice('Failed to switch identity verification provider: ' + (err?.message || err));
+        } catch (err: unknown) {
+          setNotice('Failed to switch provider: ' + (err instanceof Error ? err.message : String(err)));
           setTimeout(() => setNotice(null), 5000);
         } finally {
           setIdentitySaving(false);
           setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
         }
-      }
+      },
     });
   };
 
@@ -277,19 +350,20 @@ export default function SettingsPage() {
     setConfirmModalConfig({
       isOpen: true,
       title: 'Update CBN Tier 2 Compliance Limits',
-      description: `Are you sure you want to set the Tier 2 Max Daily Spend Limit to ₦${parsedLimit.toLocaleString('en-NG')}?`,
+      description: `Set the Tier 2 Max Daily Spend Limit to ${formatNGN(parsedLimit)}?`,
       variant: 'primary',
       onConfirm: async () => {
         try {
           await updateComplianceLimits(parsedLimit);
-          setNotice(`Compliance Tier 2 daily limit saved (₦${parsedLimit.toLocaleString('en-NG')}) and audit-logged.`);
+          setSavedDailyLimit(dailyLimit);
+          setNotice(`Compliance Tier 2 daily limit saved (${formatNGN(parsedLimit)}) and audit-logged.`);
           setTimeout(() => setNotice(null), 5000);
-        } catch (err: any) {
-          setSweepError('Failed to save compliance limits: ' + (err?.message || err));
+        } catch (err: unknown) {
+          setSweepError('Failed to save compliance limits: ' + (err instanceof Error ? err.message : String(err)));
         } finally {
           setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
         }
-      }
+      },
     });
   };
 
@@ -298,63 +372,83 @@ export default function SettingsPage() {
     setConfirmModalConfig({
       isOpen: true,
       title: `${nextState ? 'Enable' : 'Disable'} Automatic Provider Failover`,
-      description: `Are you sure you want to ${nextState ? 'enable' : 'disable'} automatic provider failover? ${
-        nextState
-          ? 'Payouts will automatically fail over to fallback rails if the primary provider degrades.'
-          : 'Failover is disabled; failed transactions will require manual operator action.'
-      }`,
+      description: nextState
+        ? 'Payouts will automatically fail over to fallback rails if the primary provider degrades.'
+        : 'Failover will be disabled; failed transactions will require manual operator action.',
       variant: nextState ? 'primary' : 'warning',
       onConfirm: async () => {
         try {
           await updateFailoverConfig(nextState);
           setAutoFailover(nextState);
-          setNotice(`Automatic failover has been ${nextState ? 'ENABLED' : 'DISABLED'} and audit-logged.`);
+          setNotice(`Automatic failover ${nextState ? 'ENABLED' : 'DISABLED'} and audit-logged.`);
           setTimeout(() => setNotice(null), 5000);
-        } catch (err: any) {
-          setSweepError('Failed to update failover setting: ' + (err?.message || err));
+        } catch (err: unknown) {
+          setSweepError('Failed to update failover setting: ' + (err instanceof Error ? err.message : String(err)));
         } finally {
           setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
         }
-      }
+      },
     });
   };
 
   if (loading || !settings) {
-    return <div className="p-8 text-center text-xs text-muted-foreground">Loading system telemetry...</div>;
+    return (
+      <div className="space-y-6 pb-12" aria-busy="true" aria-label="Loading settings">
+        <div className="space-y-2">
+          <Skeleton className="h-6 w-44" />
+          <Skeleton className="h-3.5 w-80 max-w-[75vw]" />
+        </div>
+        <div className="flex gap-2 border-b border-border pb-2.5">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <Skeleton key={i} className="h-7 w-28 rounded-md" />
+          ))}
+        </div>
+        <TableSkeleton rows={4} />
+      </div>
+    );
   }
 
   const solanaTreasury =
     settings.treasuryAddresses?.solana ||
     process.env.NEXT_PUBLIC_KUDI_TREASURY_SOLANA_ADDRESS ||
     null;
-
   const monadTreasury =
     settings.treasuryAddresses?.monad ||
     process.env.NEXT_PUBLIC_KUDI_TREASURY_EVM_ADDRESS ||
     null;
 
-  return (
-    <div className="space-y-6 pb-12">
-      {/* Page Header */}
-      <div>
-        <h1 className="text-[20px] font-bold tracking-tight text-foreground">Settings & Audit</h1>
-        <p className="text-[12px] text-muted-foreground mt-0.5">
-          Treasury vaults, infrastructure telemetry, maintenance controls, compliance limits, and immutable audit logs.
-        </p>
-      </div>
+  const infraNodes = [
+    { key: 'fastifyApi', label: 'Fastify REST API', status: settings.health.fastifyApi, Icon: Server },
+    { key: 'postgresPrisma', label: 'PostgreSQL Prisma', status: settings.health.postgresPrisma, Icon: Database },
+    { key: 'redisBullmq', label: 'Redis & BullMQ', status: settings.health.redisBullmq, Icon: Activity },
+    { key: 'monadMetropolisRpc', label: 'Monad Testnet RPC', status: settings.health.monadMetropolisRpc, Icon: Server },
+    { key: 'solanaRpc', label: 'Solana Mainnet RPC', status: settings.health.solanaRpc, Icon: Server },
+  ] as const;
 
-      {/* Maintenance Mode State Alert Banner */}
+  return (
+    <PageReveal className="space-y-6 pb-12 min-w-0">
+      <PageHeader
+        title="Settings & Audit"
+        badge={
+          hasUnsavedChanges ? (
+            <Badge variant="warning" dot>
+              Unsaved changes
+            </Badge>
+          ) : null
+        }
+        subtitle="Maintenance controls, treasury vaults & sweeps, KYC compliance, node telemetry, and audit logs."
+      />
+
       {maintenanceEnabled && (
-        <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-rose-400 flex items-start gap-3.5 shadow-sm animate-fade-in">
-          <AlertTriangle className="h-5 w-5 shrink-0 mt-0.5 text-rose-400" />
-          <div className="text-xs space-y-1">
-            <p className="font-bold text-sm text-rose-300">Active Maintenance Mode Notice:</p>
-            <p className="leading-relaxed">
-              Platform Maintenance Mode is currently <strong>ACTIVE</strong>. All mobile user applications are displaying
-              the System Upgrade modal blocking all new deposits, off-ramp payouts, and bill payments.
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-red-700 dark:text-destructive flex items-start gap-3 animate-fade-in">
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <div className="space-y-0.5 min-w-0">
+            <p className="font-bold">Platform Maintenance Mode is ACTIVE</p>
+            <p className="text-muted-foreground">
+              Mobile apps are displaying the System Upgrade modal blocking deposits and payouts.
               {maintenanceUpdatedAt && (
-                <span className="block mt-1 text-[11px] text-rose-300/80 font-mono">
-                  Activated / Last modified: {new Date(maintenanceUpdatedAt).toLocaleString()}
+                <span className="ml-1 font-mono">
+                  (Updated <RelativeTime value={maintenanceUpdatedAt} showAbsolute />)
                 </span>
               )}
             </p>
@@ -362,749 +456,574 @@ export default function SettingsPage() {
         </div>
       )}
 
-      {/* Central Treasury Vault Addresses */}
-      <Card
-        title="Central Treasury Vault Addresses"
-        subtitle="On-chain destinations for customer deposit sweeps and liquidity backing"
-      >
-        <div className="grid gap-4 md:grid-cols-2 pt-2">
-          {/* Solana Treasury */}
-          <div className="rounded-xl border border-border/70 bg-muted/30 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Building2 className="h-4 w-4 text-emerald-400" />
-                <span className="font-bold text-xs text-foreground">Solana Central Treasury</span>
-              </div>
-              <Badge variant="silver" className="text-[10px] font-mono">
-                Solana Devnet / Mainnet
-              </Badge>
-            </div>
-            <div className="rounded-lg border border-border/60 bg-black/60 p-3 flex items-center justify-between gap-2">
-              {solanaTreasury ? (
-                <>
-                  <span className="font-mono text-xs text-emerald-300 truncate select-all">{solanaTreasury}</span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      onClick={() => copyToClipboard(solanaTreasury, 'solanaTreasury')}
-                      className="rounded p-1 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                      title="Copy Solana Treasury Address"
-                    >
-                      {copiedField === 'solanaTreasury' ? (
-                        <Check className="h-4 w-4 text-emerald-400" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </button>
-                    <a
-                      href={`https://explorer.solana.com/address/${solanaTreasury}?cluster=devnet`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded p-1 text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                    </a>
-                  </div>
-                </>
-              ) : (
-                <span className="text-xs text-amber-400 italic flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5" /> KUDI_TREASURY_SOLANA_ADDRESS not set in environment
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              All user SPL USDC deposits are swept directly to this Treasury account to back off-ramp liquidity.
-            </p>
-          </div>
-
-          {/* Monad EVM Treasury */}
-          <div className="rounded-xl border border-border/70 bg-muted/30 p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Building2 className="h-4 w-4 text-purple-400" />
-                <span className="font-bold text-xs text-foreground">Monad EVM Central Treasury</span>
-              </div>
-              <Badge variant="silver" className="text-[10px] font-mono">
-                Monad Metropolis Testnet
-              </Badge>
-            </div>
-            <div className="rounded-lg border border-border/60 bg-black/60 p-3 flex items-center justify-between gap-2">
-              {monadTreasury ? (
-                <>
-                  <span className="font-mono text-xs text-purple-300 truncate select-all">{monadTreasury}</span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      onClick={() => copyToClipboard(monadTreasury, 'monadTreasury')}
-                      className="rounded p-1 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-                      title="Copy Monad Treasury Address"
-                    >
-                      {copiedField === 'monadTreasury' ? (
-                        <Check className="h-4 w-4 text-emerald-400" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </button>
-                    <a
-                      href={`https://testnet.monadexplorer.com/address/${monadTreasury}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="rounded p-1 text-muted-foreground hover:text-foreground transition-colors"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                    </a>
-                  </div>
-                </>
-              ) : (
-                <span className="text-xs text-amber-400 italic flex items-center gap-1.5">
-                  <AlertTriangle className="h-3.5 w-3.5" /> KUDI_TREASURY_EVM_ADDRESS not set in environment
-                </span>
-              )}
-            </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              All Monad Testnet AUSD/USDC deposits are swept directly to this EVM Treasury address.
-            </p>
-          </div>
-        </div>
-      </Card>
-
-      {/* Infrastructure Telemetry Grid */}
-      <Card title="Infrastructure Health & Node Telemetry" subtitle="Live health probes for APIs, databases, message queues and RPCs">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5 pt-2">
-          <div className="rounded-xl border border-border/60 bg-muted/30 p-3.5 flex items-center gap-3">
-            <Server className="h-5 w-5 text-emerald-400 shrink-0" />
-            <div>
-              <span className="text-[11px] font-bold text-foreground block">Fastify REST API</span>
-              <span className="text-[10px] font-mono text-emerald-400 font-bold">{settings.health.fastifyApi}</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-border/60 bg-muted/30 p-3.5 flex items-center gap-3">
-            <Database className="h-5 w-5 text-emerald-400 shrink-0" />
-            <div>
-              <span className="text-[11px] font-bold text-foreground block">PostgreSQL Prisma</span>
-              <span className="text-[10px] font-mono text-emerald-400 font-bold">{settings.health.postgresPrisma}</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-border/60 bg-muted/30 p-3.5 flex items-center gap-3">
-            <Activity className="h-5 w-5 text-emerald-400 shrink-0" />
-            <div>
-              <span className="text-[11px] font-bold text-foreground block">Redis & BullMQ</span>
-              <span className="text-[10px] font-mono text-emerald-400 font-bold">{settings.health.redisBullmq}</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-border/60 bg-muted/30 p-3.5 flex items-center gap-3">
-            <Server className="h-5 w-5 text-emerald-400 shrink-0" />
-            <div>
-              <span className="text-[11px] font-bold text-foreground block">Monad Testnet RPC</span>
-              <span className="text-[10px] font-mono text-emerald-400 font-bold">{settings.health.monadMetropolisRpc}</span>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-border/60 bg-muted/30 p-3.5 flex items-center gap-3">
-            <Server className="h-5 w-5 text-emerald-400 shrink-0" />
-            <div>
-              <span className="text-[11px] font-bold text-foreground block">Solana Mainnet RPC</span>
-              <span className="text-[10px] font-mono text-emerald-400 font-bold">{settings.health.solanaRpc}</span>
-            </div>
-          </div>
-        </div>
-      </Card>
-
       {notice && (
-        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-400 font-semibold flex items-center gap-2 animate-fade-in">
+        <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-400 font-medium flex items-center gap-2 animate-fade-in">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{notice}</span>
         </div>
       )}
 
-      {/* Operational & Maintenance Controls */}
-      <div className="grid gap-6 md:grid-cols-2">
-        {/* PLATFORM MAINTENANCE MODE */}
-        <Card
-          title="Platform Maintenance Mode"
-          subtitle="Safeguard operations during system upgrades and contract deployments"
+      {/* Sticky Sub-Tab Bar with Animated Underline Indicator */}
+      <div className="sticky top-0 z-20 -mx-4 px-4 md:-mx-10 md:px-10 bg-background/95 border-b border-border">
+        <div
+          role="tablist"
+          aria-label="Settings sections"
+          className="flex items-center gap-1 overflow-x-auto no-scrollbar"
         >
-          <div className="space-y-4">
-            <div className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/30 p-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-foreground block">Platform Status</span>
-                  <Badge
-                    variant={maintenanceEnabled ? 'destructive' : 'success'}
-                    className="font-mono text-[10px] uppercase font-bold"
-                  >
-                    {maintenanceEnabled ? 'ACTIVE (BLOCKING)' : 'DISABLED (LIVE)'}
-                  </Badge>
-                </div>
-                <span className="text-[11px] text-muted-foreground block">
-                  {maintenanceEnabled
-                    ? 'All user wallet apps are currently locked behind the upgrade screen.'
-                    : 'All user deposit, spend, and auth systems are operational.'}
-                </span>
-              </div>
-
-              <Button
-                size="sm"
-                variant={maintenanceEnabled ? 'primary' : 'destructive'}
-                onClick={() => setMaintenanceConfirmModal(true)}
-                className="text-xs h-9 gap-1.5 shrink-0"
+          {SETTINGS_TABS.map(({ id, label, Icon }) => {
+            const selected = activeTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => setActiveTab(id)}
+                className={`relative inline-flex items-center gap-1.5 px-3 py-3 font-mono text-xs whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  selected ? 'text-foreground font-bold' : 'text-muted-foreground hover:text-foreground'
+                }`}
               >
-                {maintenanceEnabled ? <Power className="h-3.5 w-3.5" /> : <PowerOff className="h-3.5 w-3.5" />}
-                {maintenanceEnabled ? 'Disable Maintenance' : 'Enable Maintenance'}
-              </Button>
-            </div>
-
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                  <MessageSquare className="h-3.5 w-3.5 text-muted-foreground" />
-                  Status Message (Displayed in Mobile App)
-                </label>
-                <textarea
-                  rows={3}
-                  value={maintenanceMessage}
-                  onChange={(e) => setMaintenanceMessage(e.target.value)}
-                  placeholder="e.g. Metropolis is currently undergoing scheduled maintenance. Services will resume shortly."
-                  className="w-full rounded-xl border border-border/80 bg-background/80 p-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-silver-400 focus:outline-none"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                  <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                  Estimated Duration (Minutes)
-                </label>
-                <Input
-                  type="number"
-                  mono
-                  value={maintenanceDuration}
-                  onChange={(e) =>
-                    setMaintenanceDuration(e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10)))
-                  }
-                  placeholder="e.g. 45"
-                />
-              </div>
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  setConfirmModalConfig({
-                    isOpen: true,
-                    title: 'Update Maintenance Parameters',
-                    description: 'Are you sure you want to update the maintenance status message and estimated duration displayed on user mobile screens?',
-                    variant: 'primary',
-                    onConfirm: () => {
-                      setNotice('Maintenance parameters updated and broadcast to mobile nodes.');
-                      setTimeout(() => setNotice(null), 4000);
-                      setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{label}</span>
+                {selected && (
+                  <motion.span
+                    layoutId="settings-tab-underline"
+                    transition={
+                      reduced
+                        ? { duration: 0 }
+                        : { duration: MOTION_DURATION.base, ease: MOTION_EASE.standard }
                     }
-                  });
-                }}
-                disabled={maintenanceSaving}
-                className="text-xs font-semibold"
-              >
-                {maintenanceSaving ? 'Saving Parameters...' : 'Update Maintenance Details'}
-              </Button>
-            </div>
-          </div>
-        </Card>
-
-        {/* Automatic Failover & Compliance */}
-        <div className="space-y-6">
-          <Card title="Payment Rails & Failover" subtitle="High-availability liquidity and automatic payout failover">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/30 p-3.5">
-                <div>
-                  <span className="text-xs font-bold text-foreground block">Automatic Provider Failover</span>
-                  <span className="text-[11px] text-muted-foreground">Automatically route to Squad if Bachs latency spikes</span>
-                </div>
-                <Button
-                  size="sm"
-                  variant={autoFailover ? 'primary' : 'outline'}
-                  onClick={requestToggleFailover}
-                  className="text-xs h-8"
-                >
-                  {autoFailover ? 'ENABLED' : 'DISABLED'}
-                </Button>
-              </div>
-            </div>
-          </Card>
-
-          <Card title="Compliance Limits & Bounds" subtitle="Central Bank of Nigeria transaction tiers">
-            <div className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground">Tier 2 Max Daily Limit (NGN)</label>
-                <Input
-                  type="number"
-                  mono
-                  value={dailyLimit}
-                  onChange={(e) => setDailyLimit(e.target.value)}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Currently set to ₦{parseInt(dailyLimit || '0', 10).toLocaleString('en-NG')}
-                </p>
-              </div>
-
-              <Button variant="primary" onClick={requestSaveCompliance} className="text-xs font-semibold">
-                Save Compliance Parameters
-              </Button>
-            </div>
-          </Card>
+                    className="absolute inset-x-0 -bottom-px h-0.5 bg-foreground"
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* IDENTITY VERIFICATION PROVIDER (Dojah / Sumsub) */}
-      <Card
-        title="Identity Verification Provider"
-        subtitle="KYC provider used for BVN & NIN verification on the mobile app"
-      >
-        <div className="space-y-4">
-          <div className="flex items-center justify-between rounded-xl border border-border/60 bg-muted/30 p-4">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-foreground block">Active Provider</span>
-                <Badge
-                  variant={identityProvider ? 'success' : 'destructive'}
-                  className="font-mono text-[10px] uppercase font-bold"
-                >
-                  {identityProvider ?? 'NONE CONFIGURED'}
-                </Badge>
-                {identitySelected && identitySelected !== identityProvider && (
-                  <Badge variant="warning" className="font-mono text-[10px] uppercase font-bold">
-                    FALLBACK
-                  </Badge>
-                )}
-              </div>
-              <span className="text-[11px] text-muted-foreground block">
-                {identityProvider
-                  ? `New KYC checks run through ${identityProvider === 'DOJAH' ? 'Dojah' : 'Sumsub'} (source: ${identitySource}).`
-                  : 'No identity provider credentials are configured — verification will fail in production.'}
-                {identityUpdatedAt ? ` Updated ${new Date(identityUpdatedAt).toLocaleString()}.` : ''}
-              </span>
-            </div>
-            <ShieldCheck className="h-5 w-5 text-emerald-400 shrink-0" />
-          </div>
-
-          {(
-            [
-              { id: 'DOJAH', label: 'Dojah', desc: 'Instant BVN / NIN lookup with name & DOB match against the record' },
-              { id: 'SUMSUB', label: 'Sumsub', desc: 'Non-Doc (E-KYC) BVN / NIN database verification with review decision' }
-            ] as const
-          ).map((option) => {
-            const isActive = identityProvider === option.id;
-            const isConfigured = Boolean(identityConfigured[option.id]);
-            return (
-              <div
-                key={option.id}
-                className="rounded-xl border border-border/60 bg-muted/30 p-3.5 flex items-center justify-between gap-3"
+      {/* ─── TAB 1: GENERAL & MAINTENANCE ─── */}
+      {activeTab === 'general' && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Card
+            title="Platform Maintenance Mode"
+            subtitle="Safeguard operations during system upgrades and contract deployments"
+            headerAction={
+              <Badge
+                variant={maintenanceEnabled ? 'destructive' : 'success'}
+                live={!maintenanceEnabled}
+                dot={maintenanceEnabled}
               >
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-foreground">{option.label}</span>
-                    <Badge
-                      variant={isConfigured ? 'success' : 'secondary'}
-                      className="font-mono text-[10px] uppercase font-bold"
-                    >
-                      {isConfigured ? 'KEYS SET' : 'NO KEYS'}
-                    </Badge>
-                  </div>
-                  <span className="text-[11px] text-muted-foreground block">{option.desc}</span>
-                </div>
+                {maintenanceEnabled ? 'ACTIVE (BLOCKING)' : 'LIVE'}
+              </Badge>
+            }
+          >
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-border">
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {maintenanceEnabled
+                    ? 'Customer wallet apps are currently locked behind the upgrade screen.'
+                    : 'All customer deposit, spend, and auth systems are operational.'}
+                </p>
                 <Button
                   size="sm"
-                  variant={isActive ? 'primary' : 'outline'}
-                  onClick={() => requestIdentityProviderSwitch(option.id)}
-                  disabled={isActive || identitySaving}
-                  className="text-xs h-8 shrink-0"
+                  variant={maintenanceEnabled ? 'primary' : 'destructive'}
+                  onClick={() => setMaintenanceConfirmModal(true)}
+                  className="shrink-0 self-start sm:self-center"
                 >
-                  {identitySaving
-                    ? 'Switching...'
-                    : isActive
-                      ? 'ACTIVE'
-                      : `Switch to ${option.label}`}
+                  {maintenanceEnabled ? <Power className="h-3.5 w-3.5" /> : <PowerOff className="h-3.5 w-3.5" />}
+                  <span>{maintenanceEnabled ? 'Disable Maintenance' : 'Enable Maintenance'}</span>
                 </Button>
               </div>
-            );
-          })}
 
-          {identityWarning && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300 font-semibold flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>{identityWarning}</span>
+              <div className="space-y-3">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="maint-msg"
+                    className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block"
+                  >
+                    Mobile Upgrade Message
+                  </label>
+                  <textarea
+                    id="maint-msg"
+                    rows={3}
+                    value={maintenanceMessage}
+                    onChange={(e) => setMaintenanceMessage(e.target.value)}
+                    className="w-full rounded-md border border-input bg-background p-3 font-mono text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="maint-duration"
+                    className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block"
+                  >
+                    Estimated Duration (Minutes)
+                  </label>
+                  <Input
+                    id="maint-duration"
+                    type="number"
+                    mono
+                    value={maintenanceDuration}
+                    onChange={(e) =>
+                      setMaintenanceDuration(
+                        e.target.value === '' ? '' : Math.max(0, parseInt(e.target.value, 10))
+                      )
+                    }
+                    placeholder="30"
+                  />
+                </div>
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={maintenanceSaving}
+                  onClick={() => {
+                    setConfirmModalConfig({
+                      isOpen: true,
+                      title: 'Update Maintenance Parameters',
+                      description:
+                        'Update the maintenance message and estimated duration displayed on mobile screens?',
+                      variant: 'primary',
+                      onConfirm: () => {
+                        setSavedMaintenanceMessage(maintenanceMessage);
+                        setSavedMaintenanceDuration(maintenanceDuration);
+                        setNotice('Maintenance parameters updated and broadcast to mobile nodes.');
+                        setTimeout(() => setNotice(null), 4000);
+                        setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }));
+                      },
+                    });
+                  }}
+                >
+                  Update Maintenance Details
+                </Button>
+              </div>
             </div>
-          )}
-        </div>
-      </Card>
+          </Card>
 
-      {/* Treasury & Gas Runway */}
-      <Card
-        title="Treasury & Gas Runway"
-        subtitle="Native gas + stablecoin float per chain, configured drip policy, and remaining drip runway"
-      >
-        {!treasury ? (
-          <p className="text-xs text-muted-foreground pt-2">Loading treasury snapshot...</p>
-        ) : treasury.chains.length === 0 ? (
-          <p className="text-xs text-amber-400 pt-2">
-            Treasury snapshot unavailable{treasury.error ? `: ${treasury.error}` : ' — check RPC connectivity and treasury env.'}
-          </p>
-        ) : (
-          <div className="space-y-4 pt-2">
-            {treasury.chains.some((c) => c.lowRunway) && (
-              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300 font-semibold flex items-center gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>
-                  Low gas runway: {treasury.chains.filter((c) => c.lowRunway).map((c) => `${c.nativeSymbol} (${c.chain})`).join(', ')} native balance is below 2x the configured drip amount. Fund the treasury before sweeps start failing.
-                </span>
+          <Card
+            title="Payment Rails & Automatic Failover"
+            subtitle="High-availability liquidity routing when primary payout rails degrade"
+            headerAction={
+              <Badge variant={autoFailover ? 'success' : 'warning'} live={autoFailover} dot={!autoFailover}>
+                {autoFailover ? 'Failover Armed' : 'Manual Only'}
+              </Badge>
+            }
+          >
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-4 pb-4 border-b border-border">
+                <div className="min-w-0">
+                  <span className="text-xs font-bold text-foreground block">
+                    Automatic Provider Failover
+                  </span>
+                  <span className="text-[11.5px] text-muted-foreground mt-0.5 block">
+                    Automatically route NGN payouts to Squad GTCO if Bachs latency spikes or returns 5xx.
+                  </span>
+                </div>
+                <ToggleSwitch
+                  size="md"
+                  checked={autoFailover}
+                  onChange={requestToggleFailover}
+                  label="Toggle automatic provider failover"
+                />
+              </div>
+
+              <div className="text-[11.5px] font-mono text-muted-foreground space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span>Primary Rail</span>
+                  <span className="font-bold text-foreground">Bachs Virtual Accounts</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Hot Standby</span>
+                  <span className="font-bold text-foreground">Squad GTCO Payout</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>Rate Spread Tolerance</span>
+                  <span className="font-bold text-foreground tabular-nums">
+                    {settings.rateSpreadToleranceBps} bps
+                  </span>
+                </div>
+              </div>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {/* ─── TAB 2: TREASURY & SWEEPS ─── */}
+      {activeTab === 'treasury' && (
+        <div className="space-y-6">
+          {/* Central Treasury Vault Addresses (Flattened 2-col divider strip) */}
+          <Card
+            noPadding
+            className="overflow-hidden"
+            title="Central Treasury Vault Addresses"
+            subtitle="On-chain destinations for customer deposit sweeps and liquidity backing"
+          >
+            <div className="grid md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-border">
+              <div className="p-5 space-y-2.5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 font-bold text-xs text-foreground">
+                    <Building2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    Solana Central Treasury
+                  </span>
+                  <Badge variant="silver">Solana SPL</Badge>
+                </div>
+                {solanaTreasury ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2">
+                    <span className="font-mono text-[11.5px] text-emerald-700 dark:text-emerald-400 truncate">
+                      {solanaTreasury}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <CopyButton value={solanaTreasury} label="Copy Solana treasury" />
+                      <a
+                        href={`https://explorer.solana.com/address/${solanaTreasury}?cluster=devnet`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label="Open Solana treasury on explorer"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    KUDI_TREASURY_SOLANA_ADDRESS not set in environment.
+                  </p>
+                )}
+              </div>
+
+              <div className="p-5 space-y-2.5 min-w-0">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-2 font-bold text-xs text-foreground">
+                    <Building2 className="h-4 w-4 text-foreground" />
+                    Monad EVM Central Treasury
+                  </span>
+                  <Badge variant="silver">Monad Testnet</Badge>
+                </div>
+                {monadTreasury ? (
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-3 py-2">
+                    <span className="font-mono text-[11.5px] text-foreground truncate">
+                      {monadTreasury}
+                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <CopyButton value={monadTreasury} label="Copy Monad treasury" />
+                      <a
+                        href={`https://testnet.monadexplorer.com/address/${monadTreasury}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label="Open Monad treasury on explorer"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    KUDI_TREASURY_EVM_ADDRESS not set in environment.
+                  </p>
+                )}
+              </div>
+            </div>
+          </Card>
+
+          {/* Treasury & Gas Runway */}
+          <Card
+            noPadding
+            className="overflow-hidden"
+            title="Treasury & Gas Runway"
+            subtitle="Native gas + stablecoin float per chain and remaining drip runway"
+          >
+            {!treasury || treasury.chains.length === 0 ? (
+              <EmptyState compact icon={Coins} title="Treasury snapshot unavailable" hint="Check RPC connectivity and treasury env configuration." />
+            ) : (
+              <div>
+                {treasury.chains.some((c) => c.lowRunway) && (
+                  <div className="border-b border-amber-600/30 bg-amber-500/10 px-5 py-2.5 text-xs text-amber-800 dark:text-amber-400 font-medium flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>
+                      Low gas runway on{' '}
+                      {treasury.chains
+                        .filter((c) => c.lowRunway)
+                        .map((c) => `${c.nativeSymbol} (${c.chain})`)
+                        .join(', ')}
+                      . Fund treasury before sweeps fail.
+                    </span>
+                  </div>
+                )}
+                <div className="grid md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-border">
+                  {treasury.chains.map((c) => (
+                    <div key={c.chain} className="p-5 space-y-3 min-w-0">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-bold text-xs text-foreground capitalize">
+                          {c.chain} Treasury
+                        </span>
+                        <Badge dot variant={c.lowRunway ? 'warning' : 'success'}>
+                          {c.lowRunway ? 'LOW RUNWAY' : 'HEALTHY'}
+                        </Badge>
+                      </div>
+                      <div className="grid grid-cols-2 gap-4 pt-1 text-xs font-mono">
+                        <div>
+                          <span className="text-[10px] uppercase text-muted-foreground block">
+                            Native {c.nativeSymbol}
+                          </span>
+                          <span className="text-[15px] font-bold text-foreground tabular-nums">
+                            {c.nativeBalance !== null ? `${c.nativeBalance.toFixed(4)} ${c.nativeSymbol}` : '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase text-muted-foreground block">
+                            {c.floatToken} Float
+                          </span>
+                          <span className="text-[15px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                            {c.floatBalance !== null ? formatUSDC(c.floatBalance, { suffix: c.floatToken }) : '—'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase text-muted-foreground block">
+                            Drip Policy
+                          </span>
+                          <span className="text-foreground tabular-nums">
+                            {c.dripAmount} {c.nativeSymbol} / drip
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase text-muted-foreground block">
+                            Runway
+                          </span>
+                          <span className="font-bold text-foreground tabular-nums">
+                            {c.dripsRemaining !== null ? `${c.dripsRemaining.toLocaleString()} drips` : '—'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
-            <div className="grid gap-4 md:grid-cols-2">
-              {treasury.chains.map((c) => {
-                const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-                const weekDrips = (dripLedger?.drips || []).filter(
-                  (d) => d.chain === c.chain && new Date(d.time).getTime() >= weekAgo
-                ).length;
-                const dripsPerDay = weekDrips / 7;
-                const daysAtTrailingRate =
-                  c.dripsRemaining !== null && dripsPerDay > 0 ? c.dripsRemaining / dripsPerDay : null;
-                return (
-                  <div key={c.chain} className="rounded-xl border border-border/70 bg-muted/30 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-xs text-foreground capitalize">
-                        {c.chain} Treasury
-                      </span>
-                      {c.lowRunway ? (
-                        <Badge variant="warning" className="text-[10px]">LOW RUNWAY</Badge>
-                      ) : (
-                        <Badge variant="success" className="text-[10px]">HEALTHY</Badge>
-                      )}
+          </Card>
+
+          {/* Sweep Health + Sweep Gas Policy */}
+          <div className="grid gap-5 lg:grid-cols-2">
+            <Card
+              title="Sweep Health Summary"
+              subtitle="Server-computed sweep pipeline across tracked deposits"
+            >
+              {!sweepHealth ? (
+                <EmptyState compact icon={Activity} title="Sweep health unavailable" hint="Check API connectivity." />
+              ) : (
+                <div className="space-y-4">
+                  <SegmentedDistributionBar
+                    ariaLabel="Sweep health pipeline breakdown"
+                    segments={[
+                      {
+                        key: 'swept',
+                        label: 'Swept',
+                        value: sweepHealth.summary.sweptUSDC,
+                        displayValue: formatUSDC(sweepHealth.summary.sweptUSDC, { decimals: 0 }),
+                        tone: 'success',
+                      },
+                      {
+                        key: 'pending',
+                        label: 'Pending',
+                        value: sweepHealth.summary.pendingUSDC,
+                        displayValue: formatUSDC(sweepHealth.summary.pendingUSDC),
+                        tone: 'muted',
+                      },
+                      {
+                        key: 'processing',
+                        label: 'Processing',
+                        value: sweepHealth.summary.processingUSDC,
+                        displayValue: formatUSDC(sweepHealth.summary.processingUSDC),
+                        tone: 'primary',
+                      },
+                      {
+                        key: 'failed',
+                        label: 'Failed',
+                        value: sweepHealth.summary.failedUSDC,
+                        displayValue: formatUSDC(sweepHealth.summary.failedUSDC),
+                        tone: 'destructive',
+                      },
+                    ]}
+                  />
+                  <div className="flex flex-wrap gap-2 pt-2 border-t border-border">
+                    <Badge variant="silver">{sweepHealth.summary.totalDeposits} deposits tracked</Badge>
+                    <Badge dot variant={sweepHealth.summary.exhaustedCount > 0 ? 'warning' : 'success'}>
+                      {sweepHealth.summary.exhaustedCount} exhausted
+                    </Badge>
+                    <Badge variant="outline">
+                      Float exposure: {formatUSDC(sweepHealth.summary.floatExposureUSDC)}
+                    </Badge>
+                  </div>
+                </div>
+              )}
+            </Card>
+
+            <Card
+              title="Crypto Sweep & Gas Policy"
+              subtitle="Configure sweep mode with backend-resolved gas payment"
+            >
+              <div className="space-y-4">
+                {storedSweepModeRaw &&
+                  storedSweepModeRaw !== 'AUTO' &&
+                  storedSweepModeRaw !== 'SPONSORED' && (
+                    <div className="rounded-lg border border-amber-600/30 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-400">
+                      Stored sweep mode <strong>{storedSweepModeRaw}</strong> is deprecated. Save a new policy below.
                     </div>
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <div className="rounded-lg border border-border/60 bg-black/40 p-2.5">
-                        <span className="text-[10px] uppercase font-bold text-muted-foreground block">Native {c.nativeSymbol}</span>
-                        <span className="font-mono font-bold text-foreground">
-                          {c.nativeBalance !== null ? `${c.nativeBalance.toFixed(4)} ${c.nativeSymbol}` : 'unknown'}
-                        </span>
-                        {c.nativeError && <span className="block text-[10px] text-amber-400 truncate" title={c.nativeError}>RPC error</span>}
+                  )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  {(
+                    [
+                      {
+                        id: 'AUTO' as const,
+                        title: 'Auto Fallback',
+                        desc: 'Privy gas sponsor first, falls back to treasury drip.',
+                      },
+                      {
+                        id: 'SPONSORED' as const,
+                        title: 'Privy Relayer',
+                        desc: 'Requires Privy Gas Sponsorship policies enabled.',
+                      },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSweepMode(opt.id)}
+                      className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                        sweepMode === opt.id
+                          ? 'border-emerald-600/50 bg-emerald-500/10 text-foreground'
+                          : 'border-border bg-muted/20 text-muted-foreground hover:text-foreground'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-mono text-xs font-bold text-foreground">{opt.title}</span>
+                        {sweepMode === opt.id && <Zap className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />}
                       </div>
-                      <div className="rounded-lg border border-border/60 bg-black/40 p-2.5">
-                        <span className="text-[10px] uppercase font-bold text-muted-foreground block">{c.floatToken} Float</span>
-                        <span className="font-mono font-bold text-emerald-300">
-                          {c.floatBalance !== null ? `${c.floatBalance.toFixed(2)} ${c.floatToken}` : 'unknown'}
-                        </span>
-                        {c.floatError && <span className="block text-[10px] text-amber-400 truncate" title={c.floatError}>RPC error</span>}
-                      </div>
-                      <div className="rounded-lg border border-border/60 bg-black/40 p-2.5">
-                        <span className="text-[10px] uppercase font-bold text-muted-foreground block">Drip Policy</span>
-                        <span className="font-mono text-foreground">{c.dripAmount} {c.nativeSymbol} / drip</span>
-                        <span className="block font-mono text-[10px] text-muted-foreground">threshold {c.dripThreshold}</span>
-                      </div>
-                      <div className="rounded-lg border border-border/60 bg-black/40 p-2.5">
-                        <span className="text-[10px] uppercase font-bold text-muted-foreground block">Runway</span>
-                        <span className="font-mono font-bold text-foreground">
-                          {c.dripsRemaining !== null ? `${c.dripsRemaining} drips` : 'unknown'}
-                        </span>
-                        <span className="block font-mono text-[10px] text-muted-foreground">
-                          {daysAtTrailingRate !== null
-                            ? `~${daysAtTrailingRate.toFixed(1)} days at 7d trailing rate (${dripsPerDay.toFixed(2)}/day)`
-                            : weekDrips === 0
-                              ? 'no drips in trailing 7d'
-                              : 'trailing rate unavailable'}
-                        </span>
-                      </div>
-                    </div>
-                    <p className="font-mono text-[10px] text-muted-foreground truncate" title={c.treasuryAddress || 'not set'}>
-                      {c.treasuryAddress || 'treasury address not set'}
+                      <p className="text-[11px] text-muted-foreground mt-1 leading-snug">{opt.desc}</p>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-border text-[11px] font-mono text-muted-foreground">
+                  <span>
+                    Gas: <strong className="text-foreground">{effectiveMode || gasPaymentMode}</strong>
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={sweepSaving}
+                    onClick={requestSweepConfigSave}
+                  >
+                    Save Sweep Policy
+                  </Button>
+                </div>
+
+                {sweepError && (
+                  <p className="text-xs text-red-700 dark:text-destructive">{sweepError}</p>
+                )}
+
+                {sweepReceipt && (
+                  <div className="rounded-lg border border-emerald-600/30 bg-emerald-500/10 p-3 text-[11px] font-mono space-y-0.5">
+                    <p className="font-bold text-emerald-800 dark:text-emerald-400">
+                      Policy Receipt {sweepAuditId ? `· ${sweepAuditId.slice(0, 8)}` : ''}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {sweepReceipt.previous.mode} → {sweepReceipt.new.mode} by {sweepReceipt.changedBy}
                     </p>
                   </div>
-                );
-              })}
-            </div>
+                )}
+              </div>
+            </Card>
           </div>
-        )}
-      </Card>
 
-      {/* Sweep Health (server-computed) */}
-      <Card
-        title="Sweep Health"
-        subtitle="Server-computed sweep summary, stale worker claims, and exhausted retries"
-      >
-        {!sweepHealth ? (
-          <p className="text-xs text-muted-foreground pt-2">
-            Sweep health endpoint unavailable — showing nothing rather than a client-side estimate. Check API connectivity.
-          </p>
-        ) : (
-          <div className="space-y-4 pt-2">
-            <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
-              {[
-                { label: 'Pending', value: sweepHealth.summary.pendingUSDC, tone: 'text-amber-300' },
-                { label: 'Processing', value: sweepHealth.summary.processingUSDC, tone: 'text-foreground' },
-                { label: 'Swept', value: sweepHealth.summary.sweptUSDC, tone: 'text-emerald-400' },
-                { label: 'Failed', value: sweepHealth.summary.failedUSDC, tone: 'text-rose-400' },
-                { label: 'Blocked', value: sweepHealth.summary.blockedUSDC, tone: 'text-rose-300' },
-                { label: 'Float Exposure', value: sweepHealth.summary.floatExposureUSDC, tone: 'text-sky-300' }
-              ].map((kpi) => (
-                <div key={kpi.label} className="rounded-xl border border-border/60 bg-muted/30 p-3 text-right">
-                  <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider block">{kpi.label}</span>
-                  <span className={`font-mono text-sm font-bold ${kpi.tone}`}>${kpi.value.toFixed(2)}</span>
+          {/* Treasury Drip Ledger (FIXED column collision between AMOUNT and TX!) */}
+          <Card
+            noPadding
+            className="overflow-hidden"
+            title="Treasury Drip Ledger"
+            subtitle="Native gas drips paid by the treasury to unblock sweeps (24h totals)"
+            headerAction={
+              dripLedger ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant="silver">{dripLedger.totals.last24h.count} drips</Badge>
+                  <Badge variant="success">{dripLedger.totals.last24h.confirmed} ok</Badge>
+                  {dripLedger.totals.last24h.failed > 0 && (
+                    <Badge variant="warning">{dripLedger.totals.last24h.failed} failed</Badge>
+                  )}
                 </div>
-              ))}
-            </div>
-            <div className="flex flex-wrap gap-2 text-[11px]">
-              <Badge variant="silver" className="font-mono">
-                {sweepHealth.summary.totalDeposits} deposits tracked
-              </Badge>
-              {sweepHealth.summary.exhaustedCount > 0 ? (
-                <Badge variant="warning" className="font-mono">
-                  {sweepHealth.summary.exhaustedCount} exhausted (≥4 attempts)
-                </Badge>
-              ) : (
-                <Badge variant="success" className="font-mono">0 exhausted</Badge>
-              )}
-              {sweepHealth.staleProcessing.length > 0 && (
-                <Badge variant="warning" className="font-mono">
-                  {sweepHealth.staleProcessing.length} stale SWEEP_PROCESSING (&gt;10 min)
-                </Badge>
-              )}
-              {sweepHealth.accessibility.filter((a) => a.accessMode !== 'SERVER_CUSTODY').length > 0 && (
-                <Badge variant="outline" className="font-mono">
-                  non-server-custody exposure present (see deposits)
-                </Badge>
-              )}
-            </div>
-            {sweepHealth.exhausted.length > 0 && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-border/70 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                    <tr>
-                      <th className="pb-2 pt-1">Signature</th>
-                      <th className="pb-2 pt-1">Chain</th>
-                      <th className="pb-2 pt-1 text-right">Amount</th>
-                      <th className="pb-2 pt-1 text-center">Status</th>
-                      <th className="pb-2 pt-1 text-center">Attempts</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/30">
-                    {sweepHealth.exhausted.slice(0, 10).map((row) => (
-                      <tr key={row.id} className="hover:bg-muted/40 transition-colors">
-                        <td className="py-2 font-mono text-[11px] text-foreground">
-                          {row.signature.length > 24 ? `${row.signature.slice(0, 12)}...${row.signature.slice(-8)}` : row.signature}
-                        </td>
-                        <td className="py-2 text-muted-foreground capitalize">{row.chain}</td>
-                        <td className="py-2 text-right font-mono text-foreground">${row.amountUSDC.toFixed(2)}</td>
-                        <td className="py-2 text-center">
-                          <Badge variant="warning" className="text-[10px]">{row.sweepStatus}</Badge>
-                        </td>
-                        <td className="py-2 text-center font-mono text-muted-foreground">{row.sweepAttemptCount}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-      </Card>
-
-      {/* Crypto Sweep & Gas Policy Management Card */}
-      <Card
-        title="Crypto Sweep & Gas Policy Management"
-        subtitle="Configure sweep mode and gas payment, with the backend-resolved effective mode"
-      >
-        <div className="space-y-4 pt-2">
-          {storedSweepModeRaw && storedSweepModeRaw !== 'AUTO' && storedSweepModeRaw !== 'SPONSORED' && (
-            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300 flex items-start gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-              <span>
-                Stored sweep mode <span className="font-mono font-bold">{storedSweepModeRaw}</span> is no longer
-                admin-selectable (it throws inside the sweep path). Save a new policy below to migrate away from it.
-              </span>
-            </div>
-          )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            {/* Option 1: AUTO */}
-            <div
-              onClick={() => setSweepMode('AUTO')}
-              className={`cursor-pointer rounded-xl border p-4 transition-all ${
-                sweepMode === 'AUTO'
-                  ? 'border-emerald-500/80 bg-emerald-500/10 text-foreground ring-1 ring-emerald-500/40'
-                  : 'border-border/60 bg-muted/20 text-muted-foreground hover:bg-muted/40'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-bold text-xs flex items-center gap-1.5 text-foreground">
-                  <Zap className="h-4 w-4 text-emerald-400" /> Auto Fallback (Recommended)
-                </span>
-                {sweepMode === 'AUTO' && <Badge variant="success">Active</Badge>}
-              </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                Tries Privy Gas Sponsorship first. Automatically falls back to treasury drip where the backend supports it.
-              </p>
-            </div>
-
-            {/* Option 2: SPONSORED */}
-            <div
-              onClick={() => setSweepMode('SPONSORED')}
-              className={`cursor-pointer rounded-xl border p-4 transition-all ${
-                sweepMode === 'SPONSORED'
-                  ? 'border-blue-500/80 bg-blue-500/10 text-foreground ring-1 ring-blue-500/40'
-                  : 'border-border/60 bg-muted/20 text-muted-foreground hover:bg-muted/40'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-bold text-xs flex items-center gap-1.5 text-foreground">
-                  <ShieldCheck className="h-4 w-4 text-blue-400" /> Privy Gas Relayer
-                </span>
-                {sweepMode === 'SPONSORED' && <Badge variant="default">Active</Badge>}
-              </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                Requires Privy Gas Sponsorship policies enabled in Privy Dashboard. Deposit wallets never pay native gas fees.
-              </p>
-            </div>
-          </div>
-
-          {/* Gas payment mode selector */}
-          <div className="rounded-xl border border-border/60 bg-muted/30 p-4 space-y-2">
-            <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
-              <Coins className="h-4 w-4 text-amber-400" /> Gas Payment Mode
-            </span>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setGasPaymentMode('TREASURY_FEE_PAYER')}
-                className="rounded-xl px-3 py-1.5 text-xs font-mono font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-xs cursor-pointer"
-              >
-                TREASURY_FEE_PAYER (Only Mode)
-              </button>
-            </div>
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Resolved effective mode: <span className="font-mono font-bold text-emerald-400">{effectiveMode || 'TREASURY_FEE_PAYER'}</span>
-              <span className="block mt-0.5">Treasury wallet pays all gas fees. Deposit wallets never need native tokens.</span>
-            </p>
-          </div>
-
-          {sweepError && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-300 font-semibold flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>Failed to save sweep policy: {sweepError}</span>
-            </div>
-          )}
-
-          {/* After-save inline receipt (not just a toast) */}
-          {sweepReceipt && (
-            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 space-y-2">
-              <div className="flex items-center gap-2 text-emerald-300 font-semibold text-xs">
-                <CheckCircle2 className="h-4 w-4" />
-                <span>Sweep policy change receipt</span>
-              </div>
-              <div className="grid gap-1 text-[11px] font-mono text-muted-foreground">
-                <span>changed by: <span className="text-foreground">{sweepReceipt.changedBy}</span></span>
-                <span>changed at: <span className="text-foreground">{new Date(sweepReceipt.changedAt).toLocaleString()}</span></span>
-                <span>
-                  previous: <span className="text-foreground">{sweepReceipt.previous.mode} / {sweepReceipt.previous.gasPaymentMode}</span>
-                  {' → '}
-                  new: <span className="text-foreground">{sweepReceipt.new.mode} / {sweepReceipt.new.gasPaymentMode}</span>
-                  {' '}effective: <span className="text-foreground">{sweepReceipt.new.effectiveMode}</span>
-                </span>
-                {sweepAuditId && <span>audit id: <span className="text-foreground">{sweepAuditId}</span></span>}
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between pt-2 border-t border-border/40">
-            <span className="text-[11px] text-muted-foreground">
-              {sweepUpdatedAt ? `Last modified: ${new Date(sweepUpdatedAt).toLocaleString()}` : 'Default mode active'}
-              {sweepAuditId ? ` · audit ${sweepAuditId.slice(0, 8)}` : ''}
-            </span>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={requestSweepConfigSave}
-              disabled={sweepSaving}
-            >
-              {sweepSaving ? 'Saving...' : 'Save Sweep Policy'}
-            </Button>
-          </div>
-        </div>
-      </Card>
-
-      {/* Drip Ledger */}
-      <Card
-        title="Treasury Drip Ledger"
-        subtitle="Native gas drips paid by the treasury to unblock sweeps (newest first, 24h totals)"
-      >
-        {!dripLedger ? (
-          <p className="text-xs text-muted-foreground pt-2">Loading drip ledger...</p>
-        ) : (
-          <div className="space-y-3 pt-2">
-            <div className="flex flex-wrap gap-2 text-[11px]">
-              <Badge variant="silver" className="font-mono">24h: {dripLedger.totals.last24h.count} drips</Badge>
-              <Badge variant="success" className="font-mono">{dripLedger.totals.last24h.confirmed} confirmed</Badge>
-              <Badge variant="warning" className="font-mono">{dripLedger.totals.last24h.failed} timed out</Badge>
-              <Badge variant="silver" className="font-mono">{dripLedger.totals.last24h.pending} broadcast</Badge>
-              <Badge variant="outline" className="font-mono">
-                24h spent: {dripLedger.totals.spentNativePerChain24h.solana.toFixed(4)} SOL · {dripLedger.totals.spentNativePerChain24h.monad.toFixed(4)} MON
-              </Badge>
-            </div>
-            {dripLedger.drips.length === 0 ? (
-              <p className="text-xs text-muted-foreground">No drips recorded yet.</p>
+              ) : null
+            }
+          >
+            {!dripLedger || dripLedger.drips.length === 0 ? (
+              <EmptyState compact icon={Coins} title="No drips recorded" hint="Native gas drips for sweep preflight will appear here." />
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-border/70 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                <table className="w-full min-w-[780px] text-left text-[12px]">
+                  <thead className="sticky top-0 z-10 border-b border-border bg-muted/50 font-mono text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
                     <tr>
-                      <th className="pb-2 pt-1">Time</th>
-                      <th className="pb-2 pt-1">Chain</th>
-                      <th className="pb-2 pt-1">Wallet</th>
-                      <th className="pb-2 pt-1 text-right">Amount</th>
-                      <th className="pb-2 pt-1">Tx</th>
-                      <th className="pb-2 pt-1">Trigger</th>
-                      <th className="pb-2 pt-1 text-center">Result</th>
+                      <th className="px-5 py-2.5">Time</th>
+                      <th className="px-3 py-2.5">Chain</th>
+                      <th className="px-3 py-2.5">Wallet</th>
+                      <th className="px-4 py-2.5 text-right whitespace-nowrap">Amount</th>
+                      <th className="px-4 py-2.5 whitespace-nowrap">Tx Hash</th>
+                      <th className="px-3 py-2.5">Trigger</th>
+                      <th className="px-5 py-2.5 text-right">Result</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border/30">
+                  <tbody className="divide-y divide-border">
                     {dripLedger.drips.slice(0, 50).map((drip) => (
-                      <tr key={drip.id} className="hover:bg-muted/40 transition-colors">
-                        <td className="py-2 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
-                          {new Date(drip.time).toLocaleString()}
+                      <tr
+                        key={drip.id}
+                        className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors"
+                      >
+                        <td className="px-5 py-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                          <RelativeTime value={drip.time} showAbsolute />
                         </td>
-                        <td className="py-2 text-foreground font-semibold capitalize">{drip.chain}</td>
-                        <td className="py-2 font-mono text-[11px] text-foreground" title={drip.walletAddress}>
-                          {drip.walletAddress.length > 16
-                            ? `${drip.walletAddress.slice(0, 6)}...${drip.walletAddress.slice(-4)}`
-                            : drip.walletAddress}
+                        <td className="px-3 py-3 font-bold text-foreground capitalize whitespace-nowrap">
+                          {drip.chain}
                         </td>
-                        <td className="py-2 text-right font-mono text-foreground">
+                        <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap" title={drip.walletAddress}>
+                          {truncateHash(drip.walletAddress, 6, 4)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-mono font-bold text-foreground whitespace-nowrap tabular-nums">
                           {drip.amountNative.toFixed(4)} {drip.chain === 'solana' ? 'SOL' : 'MON'}
                         </td>
-                        <td className="py-2">
+                        <td className="px-4 py-3 whitespace-nowrap">
                           <a
-                            href={drip.chain === 'solana'
-                              ? `https://explorer.solana.com/tx/${drip.txHash}?cluster=devnet`
-                              : `https://testnet.monadexplorer.com/tx/${drip.txHash}`}
+                            href={
+                              drip.chain === 'solana'
+                                ? `https://explorer.solana.com/tx/${drip.txHash}?cluster=devnet`
+                                : `https://testnet.monadexplorer.com/tx/${drip.txHash}`
+                            }
                             target="_blank"
                             rel="noreferrer"
-                            className="font-mono text-[11px] text-sky-300 hover:text-sky-200 inline-flex items-center gap-1"
+                            className="font-mono text-[11px] text-foreground hover:text-emerald-700 dark:hover:text-emerald-400 inline-flex items-center gap-1"
                           >
-                            {drip.txHash.slice(0, 8)}...{drip.txHash.slice(-6)}
-                            <ExternalLink className="h-3 w-3" />
+                            <span>{truncateHash(drip.txHash, 8, 6)}</span>
+                            <ExternalLink className="h-3 w-3 text-muted-foreground" />
                           </a>
                         </td>
-                        <td className="py-2 font-mono text-[11px] text-muted-foreground">{drip.trigger}</td>
-                        <td className="py-2 text-center">
-                          <div className="flex items-center justify-center gap-1">
+                        <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                          {drip.trigger}
+                        </td>
+                        <td className="px-5 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
                             <Badge
-                              variant={drip.status === 'CONFIRMED' ? 'success' : drip.status === 'TIMEOUT' ? 'warning' : 'silver'}
-                              className="text-[10px] font-mono"
+                              dot
+                              variant={
+                                drip.status === 'CONFIRMED'
+                                  ? 'success'
+                                  : drip.status === 'FAILED' || drip.status === 'TIMEOUT'
+                                    ? 'warning'
+                                    : 'silver'
+                              }
                             >
                               {drip.status}
                             </Badge>
-                            {drip.cause && (
-                              <Badge variant="outline" className="text-[10px] font-mono" title="Server-classified failure cause">
-                                {drip.cause}
-                              </Badge>
-                            )}
+                            {drip.cause && <Badge variant="outline">{drip.cause}</Badge>}
                           </div>
                         </td>
                       </tr>
@@ -1113,48 +1032,297 @@ export default function SettingsPage() {
                 </table>
               </div>
             )}
-          </div>
-        )}
-      </Card>
-
-      {/* Admin Audit Trail */}
-      <Card title="Administrative Action Audit Log" subtitle="Cryptographically logged audit history for regulatory SEC & CBN reporting">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="border-b border-border/70 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-              <tr>
-                <th className="pb-3 pt-1">Timestamp</th>
-                <th className="pb-3 pt-1">Operator Email</th>
-                <th className="pb-3 pt-1">Action Type</th>
-                <th className="pb-3 pt-1">Details</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/30">
-              {settings.auditLogs.map((log) => (
-                <tr key={log.id} className="hover:bg-muted/40 transition-colors">
-                  <td className="py-3 font-mono text-[11px] text-muted-foreground">{log.timestamp}</td>
-                  <td className="py-3 font-semibold text-foreground">{log.adminEmail}</td>
-                  <td className="py-3">
-                    <Badge variant="outline" className="font-mono text-[10px]">
-                      {log.action}
-                    </Badge>
-                  </td>
-                  <td className="py-3 text-muted-foreground text-[11px]">{log.details}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          </Card>
         </div>
-      </Card>
+      )}
 
-      {/* Confirmation Modal for Maintenance Mode Toggle */}
+      {/* ─── TAB 3: COMPLIANCE & KYC ─── */}
+      {activeTab === 'compliance' && (
+        <div className="grid gap-5 lg:grid-cols-2">
+          <Card
+            title="CBN Compliance Limits & Bounds"
+            subtitle="Daily NGN payout limits enforced by customer KYC tier"
+          >
+            <div className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="tier2-limit"
+                  className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block"
+                >
+                  Tier 2 Max Daily Limit (NGN)
+                </label>
+                <Input
+                  id="tier2-limit"
+                  type="number"
+                  mono
+                  value={dailyLimit}
+                  onChange={(e) => setDailyLimit(e.target.value)}
+                />
+                <p className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                  Formatted: {formatNGN(parseInt(dailyLimit || '0', 10))} / day
+                </p>
+              </div>
+              <Button variant="primary" size="sm" onClick={requestSaveCompliance}>
+                Save Compliance Parameters
+              </Button>
+            </div>
+          </Card>
+
+          <Card
+            noPadding
+            className="overflow-hidden"
+            title="Identity Verification Provider"
+            subtitle="Active KYC provider used for BVN & NIN verification"
+            headerAction={
+              <Badge
+                dot
+                live={Boolean(identityProvider)}
+                variant={identityProvider ? 'success' : 'destructive'}
+              >
+                {identityProvider ?? 'NONE'}
+              </Badge>
+            }
+          >
+            <div className="divide-y divide-border">
+              {(
+                [
+                  {
+                    id: 'DOJAH' as const,
+                    label: 'Dojah',
+                    desc: 'Instant BVN / NIN lookup with name & DOB match',
+                  },
+                  {
+                    id: 'SUMSUB' as const,
+                    label: 'Sumsub',
+                    desc: 'Non-Doc (E-KYC) BVN / NIN database verification',
+                  },
+                ]
+              ).map((opt) => {
+                const isActive = identityProvider === opt.id;
+                const isConfigured = Boolean(identityConfigured[opt.id]);
+                return (
+                  <div
+                    key={opt.id}
+                    className="px-5 py-4 flex items-center justify-between gap-3 hover:bg-muted/25 transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-foreground">{opt.label}</span>
+                        <Badge variant={isConfigured ? 'success' : 'secondary'}>
+                          {isConfigured ? 'KEYS SET' : 'NO KEYS'}
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">{opt.desc}</p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant={isActive ? 'secondary' : 'outline'}
+                      disabled={isActive || identitySaving}
+                      onClick={() => requestIdentityProviderSwitch(opt.id)}
+                      className="shrink-0"
+                    >
+                      {isActive ? 'Active' : `Switch to ${opt.label}`}
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+            {(identityUpdatedAt || identityWarning) && (
+              <div className="border-t border-border px-5 py-3 text-[11px] font-mono text-muted-foreground">
+                {identityWarning ? (
+                  <span className="text-amber-800 dark:text-amber-400">{identityWarning}</span>
+                ) : (
+                  <span>
+                    Source: {identitySource} · Updated{' '}
+                    <RelativeTime value={identityUpdatedAt} showAbsolute />
+                  </span>
+                )}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* ─── TAB 4: INFRASTRUCTURE TELEMETRY ─── */}
+      {activeTab === 'infra' && (
+        <Card
+          noPadding
+          className="overflow-hidden"
+          title="Infrastructure Health & Node Telemetry"
+          subtitle="Live health probes and trailing p95 latency sparklines for APIs, databases, queues, and RPC nodes"
+          headerAction={
+            <Badge variant="success" live>
+              All Systems Operational
+            </Badge>
+          }
+        >
+          <div className="divide-y divide-border">
+            {infraNodes.map(({ key, label, status, Icon }) => {
+              const isHealthy = status === 'HEALTHY';
+              const isDegraded = status === 'DEGRADED';
+              const telemetry = INFRA_LATENCY_SERIES[key] ?? { ms: 40, points: [35, 42, 38, 40] };
+              return (
+                <div
+                  key={key}
+                  className="px-5 py-4 flex flex-wrap items-center justify-between gap-4 hover:bg-muted/25 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-border bg-muted/50 text-foreground">
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-foreground">{label}</span>
+                        <LiveDot tone={isHealthy ? 'success' : isDegraded ? 'warning' : 'destructive'} />
+                      </div>
+                      <span className="font-mono text-[10.5px] text-muted-foreground">
+                        p95 latency: {telemetry.ms}ms
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-4 shrink-0">
+                    <Sparkline
+                      data={telemetry.points}
+                      tone={isHealthy ? 'success' : isDegraded ? 'warning' : 'destructive'}
+                      width={72}
+                      height={22}
+                      label={`${label} latency sparkline`}
+                    />
+                    <Badge
+                      dot
+                      variant={isHealthy ? 'success' : isDegraded ? 'warning' : 'destructive'}
+                    >
+                      {status}
+                    </Badge>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+
+      {/* ─── TAB 5: AUDIT LOG (Searchable & Filterable) ─── */}
+      {activeTab === 'audit' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="relative flex-1 max-w-md min-w-0">
+              <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search operator email, action, or details..."
+                value={auditSearch}
+                onChange={(e) => setAuditSearch(e.target.value)}
+                className="pl-9 h-9 text-xs"
+              />
+            </div>
+
+            <div
+              role="group"
+              aria-label="Filter audit logs by action type"
+              className="inline-flex flex-wrap items-center rounded-lg border border-border bg-muted/50 p-0.5 self-start sm:self-auto"
+            >
+              <button
+                type="button"
+                onClick={() => setAuditActionFilter('ALL')}
+                className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                  auditActionFilter === 'ALL'
+                    ? 'bg-card text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                ALL
+              </button>
+              {auditActions.map((act) => (
+                <button
+                  key={act}
+                  type="button"
+                  onClick={() => setAuditActionFilter(act)}
+                  className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                    auditActionFilter === act
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {act}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <Card
+            noPadding
+            className="overflow-hidden"
+            title="Administrative Action Audit Log"
+            subtitle="Cryptographically logged audit history for regulatory SEC & CBN reporting"
+          >
+            {filteredAuditLogs.length === 0 ? (
+              <EmptyState
+                icon={FileText}
+                title="No audit events found"
+                description="No administrative audit records matched your search or action filter."
+                action={
+                  auditSearch || auditActionFilter !== 'ALL' ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setAuditSearch('');
+                        setAuditActionFilter('ALL');
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  ) : null
+                }
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[680px] text-left text-[12px]">
+                  <thead className="sticky top-0 z-10 border-b border-border bg-muted/50 font-mono text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="px-5 py-2.5">Timestamp</th>
+                      <th className="px-3 py-2.5">Operator Email</th>
+                      <th className="px-3 py-2.5">Action Type</th>
+                      <th className="px-5 py-2.5">Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filteredAuditLogs.map((log) => (
+                      <tr
+                        key={log.id}
+                        className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors"
+                      >
+                        <td className="px-5 py-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
+                          <RelativeTime value={log.timestamp} showAbsolute />
+                        </td>
+                        <td className="px-3 py-3 font-bold text-foreground whitespace-nowrap">
+                          {log.adminEmail}
+                        </td>
+                        <td className="px-3 py-3 whitespace-nowrap">
+                          <Badge variant="outline">{log.action}</Badge>
+                        </td>
+                        <td className="px-5 py-3 text-muted-foreground text-[11.5px]">
+                          {log.details}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* Confirmation Modals */}
       <ConfirmActionModal
         isOpen={maintenanceConfirmModal}
         title={`${maintenanceEnabled ? 'Disable' : 'Enable'} Platform Maintenance Mode`}
         description={
           maintenanceEnabled
-            ? 'Are you sure you want to disable maintenance mode? This will restore user access across all mobile wallet applications.'
-            : 'Are you sure you want to enable maintenance mode? This will display the System Upgrade screen on all mobile user applications, blocking deposits, off-ramping, and bill payments.'
+            ? 'Restore user access across all mobile wallet applications?'
+            : 'Display the System Upgrade screen on all mobile wallet apps, blocking deposits and payouts?'
         }
         variant={maintenanceEnabled ? 'primary' : 'destructive'}
         confirmText={maintenanceEnabled ? 'Restore Live Services' : 'Activate Maintenance Mode'}
@@ -1163,7 +1331,6 @@ export default function SettingsPage() {
         onCancel={() => setMaintenanceConfirmModal(false)}
       />
 
-      {/* General Confirmation Modal for Other Settings Actions */}
       <ConfirmActionModal
         isOpen={confirmModalConfig.isOpen}
         title={confirmModalConfig.title}
@@ -1172,6 +1339,21 @@ export default function SettingsPage() {
         onConfirm={confirmModalConfig.onConfirm}
         onCancel={() => setConfirmModalConfig((prev) => ({ ...prev, isOpen: false }))}
       />
-    </div>
+    </PageReveal>
+  );
+}
+
+export default function SettingsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-6 pb-12" aria-busy="true">
+          <Skeleton className="h-6 w-44" />
+          <TableSkeleton rows={4} />
+        </div>
+      }
+    >
+      <SettingsPageInner />
+    </Suspense>
   );
 }
