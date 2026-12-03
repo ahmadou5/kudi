@@ -694,9 +694,9 @@ const fallbackPayoutRails: AdminPayoutRail[] = [
 
 const fallbackRateState: AdminRateState = {
   currentRateNGN: 1585.5,
-  blendedMarketRate: 1582.3,
-  binanceP2PRate: 1583.5,
-  bybitP2PRate: 1581.1,
+  blendedMarketRate: 1583.3,
+  binanceP2PRate: 1581.1,
+  bybitP2PRate: 1585.5,
   spreadMarginPct: 0.9,
   isOverridden: false,
   isStale: false,

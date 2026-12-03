@@ -144,6 +144,7 @@ async function main() {
   const repoRoot = path.resolve(__dirname, '..', '..', '..');
   const outDir = path.resolve(String(args.out || path.join(repoRoot, 'design-audit', 'before')));
   const skipStates = Boolean(args['skip-states']);
+  const verifyMotion = Boolean(args['motion']);
   const routeFilter = typeof args.routes === 'string'
     ? new Set(args.routes.split(',').map((s) => s.trim()).filter(Boolean))
     : null;
@@ -284,6 +285,35 @@ async function main() {
     page.off('pageerror', onPageError);
   }
   await page.close();
+
+  // 2b. Optional Motion Verification frame sequence (0 / 120 / 320 / 600ms + reduced-motion)
+  if (verifyMotion) {
+    const motionDir = path.join(outDir, 'motion');
+    fs.mkdirSync(motionDir, { recursive: true });
+    for (const mode of ['default', 'reduced'] as const) {
+      const mCtx = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+        reducedMotion: mode === 'reduced' ? 'reduce' : 'no-preference',
+      });
+      await loginAdmin(mCtx, baseUrl, adminPassword);
+      const mPage = await mCtx.newPage();
+      for (const route of authedRoutes) {
+        await mPage.goto(`${baseUrl}${route.path}`, { waitUntil: 'domcontentloaded' });
+        await applyTheme(mPage, 'dark');
+        await mPage.locator('[aria-busy="true"]').first().waitFor({ state: 'detached', timeout: 15000 }).catch(() => {});
+        const delays = [0, 120, 200, 280]; // cumulative: 0, 120, 320, 600ms
+        let elapsed = 0;
+        for (const d of delays) {
+          if (d > 0) await mPage.waitForTimeout(d);
+          elapsed += d;
+          const fname = `${route.slug}-${mode}-${elapsed}ms.png`;
+          await mPage.screenshot({ path: path.join(motionDir, fname), fullPage: false });
+        }
+        console.log(`Captured motion sequence for ${route.slug} (${mode}: 0/120/320/600ms)`);
+      }
+      await mCtx.close();
+    }
+  }
 
   // 3. Key interactive & edge states (1440x900 dark)
   if (!skipStates) {

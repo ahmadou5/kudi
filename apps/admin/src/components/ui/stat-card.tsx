@@ -58,15 +58,15 @@ export function StatCard({
         )}
       </div>
 
-      <div className="flex items-end justify-between gap-2 min-w-0">
+      <div className="flex items-end justify-between gap-3 min-w-0">
         <p
-          className="font-mono text-[22px] font-bold tracking-tight text-foreground leading-none tabular-nums whitespace-nowrap"
+          className="font-mono text-[20px] font-bold tracking-tight text-foreground leading-none tabular-nums whitespace-nowrap"
           title={typeof value === 'string' ? value : undefined}
         >
           {value}
         </p>
         {sparkline && sparkline.length > 1 && (
-          <Sparkline data={sparkline} tone={sparkTone} width={56} height={20} />
+          <Sparkline data={sparkline} tone={sparkTone} width={44} height={18} />
         )}
       </div>
 
