@@ -8,6 +8,7 @@ import {
   View
 } from 'react-native';
 import { router } from 'expo-router';
+import { safeGoBack } from '../../src/lib/lastRoute';
 import {
   ArrowLeft,
   Bell,
@@ -207,7 +208,7 @@ export default function SettingsScreen() {
     <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.bg }]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => safeGoBack(router)}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}

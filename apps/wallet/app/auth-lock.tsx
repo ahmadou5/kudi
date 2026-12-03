@@ -8,7 +8,7 @@ import { useAuthStore, AuthState } from '../src/store/auth.store';
 import { usePreferencesStore, PreferencesState } from '../src/store/preferences.store';
 import { CustomNumericKeypad } from '../src/components/ui/CustomNumericKeypad';
 import { authenticateBiometric, getBiometricAvailability } from '../src/lib/localAuthentication';
-import { getRestorableRoute, clearLastRoute } from '../src/lib/lastRoute';
+import { restoreLastRoute, clearLastRoute } from '../src/lib/lastRoute';
 import { haptics } from '../src/lib/haptics';
 import { Avatar, userAvatarSeed } from '../src/components/Avatar';
 import { KudiLogo } from '../src/components/ui/KudiLogo';
@@ -38,8 +38,7 @@ export default function AuthLockScreen() {
   }, []);
 
   const navigateBackToSession = useCallback(async () => {
-    const target = await getRestorableRoute();
-    router.replace(target as any);
+    await restoreLastRoute(router);
   }, []);
 
   useEffect(() => {

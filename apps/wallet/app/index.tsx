@@ -6,7 +6,7 @@ import { useAppPalette } from '../src/lib/theme';
 import { KudiLogo } from '../src/components/ui/KudiLogo';
 
 import { registerPushToken } from '../src/lib/notifications';
-import { getRestorableRoute } from '../src/lib/lastRoute';
+import { restoreLastRoute } from '../src/lib/lastRoute';
 
 export default function IndexScreen() {
   const palette = useAppPalette();
@@ -24,9 +24,7 @@ export default function IndexScreen() {
 
       // Only gate behind the PIN screen when this device actually has a PIN set
       if (isUnlocked || !hasPin) {
-        void getRestorableRoute().then((target) => {
-          router.replace(target as any);
-        });
+        void restoreLastRoute(router);
       } else {
         router.replace('/auth-lock');
       }

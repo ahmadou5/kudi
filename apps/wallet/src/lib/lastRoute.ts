@@ -1,5 +1,8 @@
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+import type { router as ExpoRouter } from 'expo-router';
+
+type AppRouter = typeof ExpoRouter;
 
 const LAST_ROUTE_KEY = 'kudi_last_route';
 const DEFAULT_ROUTE = '/(tabs)';
@@ -12,6 +15,17 @@ const IGNORED_PREFIXES = [
   '/qr-scanner',
   '/transaction-details'
 ];
+
+const TAB_ROUTES = new Set([
+  '/(tabs)',
+  '/(tabs)/index',
+  '/(tabs)/history',
+  '/(tabs)/insights',
+  '/(tabs)/card',
+  '/history',
+  '/insights',
+  '/card'
+]);
 
 export function isRestorableRoute(pathname: string | null | undefined): pathname is string {
   if (!pathname || pathname === '/' || pathname === '/index') return false;
@@ -52,6 +66,47 @@ export async function getRestorableRoute(maxAgeMs = MAX_RESTORE_AGE_MS): Promise
     // ignore malformed storage
   }
   return DEFAULT_ROUTE;
+}
+
+/**
+ * Restores the user's last screen while preserving the Home (`/(tabs)`) back stack.
+ *
+ * Calling `router.replace('/settings')` directly wipes the root stack so the
+ * user has nowhere to go back to. Instead, for any non-tab screen we seat
+ * `/(tabs)` at the root first, then push the target route on top so Back always
+ * returns cleanly to Home (and for `/settings/<subpage>`, returns to `/settings`
+ * first).
+ */
+export async function restoreLastRoute(navRouter: AppRouter, maxAgeMs = MAX_RESTORE_AGE_MS): Promise<void> {
+  const target = await getRestorableRoute(maxAgeMs);
+
+  if (TAB_ROUTES.has(target)) {
+    navRouter.replace(target as any);
+    return;
+  }
+
+  // Seat Home tabs at the bottom of the stack first
+  navRouter.replace(DEFAULT_ROUTE as any);
+
+  setTimeout(() => {
+    if (target.startsWith('/settings/') && target !== '/settings/index') {
+      navRouter.push('/settings' as any);
+      setTimeout(() => {
+        navRouter.push(target as any);
+      }, 20);
+    } else {
+      navRouter.push(target as any);
+    }
+  }, 0);
+}
+
+/** Safe back navigation that falls back to Home if the stack has no previous screen. */
+export function safeGoBack(navRouter: AppRouter, fallback = DEFAULT_ROUTE): void {
+  if (navRouter.canGoBack()) {
+    navRouter.back();
+  } else {
+    navRouter.replace(fallback as any);
+  }
 }
 
 export async function clearLastRoute(): Promise<void> {
