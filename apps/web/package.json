@@ -16,6 +16,7 @@
     "@kudi/sdk": "workspace:*",
     "@kudi/types": "workspace:*",
     "@kudi/ui": "workspace:*",
+    "framer-motion": "^14.14.0",
     "lucide-react": "^0.330.0",
     "next": "^14.1.0",
     "react": "^18.2.0",
