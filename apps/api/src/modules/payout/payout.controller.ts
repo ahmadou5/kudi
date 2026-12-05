@@ -22,7 +22,7 @@ export class PayoutController {
     private ledgerService: LedgerService,
     private rateService: RateService,
     private chainRegistryService?: ChainRegistryService
-  ) {}
+  ) { }
 
   public resolveAccount = async (request: FastifyRequest, reply: FastifyReply) => {
     const { accountNumber, bankCode } = request.body as { accountNumber: string; bankCode: string };
@@ -538,7 +538,7 @@ export class PayoutController {
           txHash,
         },
       });
-await prisma.transferMetadata.create({
+      await prisma.transferMetadata.create({
         data: {
           userId: userIdFromAuth,
           signingProvider: user?.privyUserId ? 'privy' : 'metaMask',
@@ -811,7 +811,7 @@ await prisma.transferMetadata.create({
 
     } catch (err: any) {
       console.error('[PayoutController] Cashout failed:', err);
-      
+
       // Record failed cashout
       await prisma.$executeRaw`
         INSERT INTO "Deposit" (id, "userId", "walletAddress", chain, "tokenSymbol", "amountUSDC", signature, "creditStatus", "cashOutType", "cashOutStatus", "cashOutTxHash", "createdAt", "updatedAt")
