@@ -20,11 +20,52 @@ const toPublicUser = (user: UserRecord): PublicUser => {
 };
 
 export class AuthController {
+  private stellarProvisionInFlight = new Map<string, Promise<Array<{ chain: string; address: string; metadata?: Record<string, any> }>>>();
+
   constructor(
     private custodyManager: CustodyManager,
     private ledgerService: LedgerService,
     private rateService: RateService
   ) {}
+
+  /**
+   * Lazily backfills a Stellar deposit wallet (Option A: Privy server wallet + CAP-33
+   * reserve sponsorship) for existing users who only have Solana/EVM wallets.
+   * Deduplicated in-flight per userId so concurrent profile/login calls never create duplicates.
+   */
+  private async ensureStellarWallet(
+    userId: string,
+    wallets: Array<{ chain: string; address: string; privyWalletId?: string; metadata?: Record<string, any> }>
+  ): Promise<Array<{ chain: string; address: string; privyWalletId?: string; metadata?: Record<string, any> }>> {
+    const hasStellar = wallets.some(
+      (w) => w.chain?.toLowerCase().includes('stellar') || /^G[A-Z2-7]{55}$/.test(w.address || '')
+    );
+    if (hasStellar) return wallets;
+
+    const existingPromise = this.stellarProvisionInFlight.get(userId);
+    if (existingPromise) return existingPromise;
+
+    const task = (async () => {
+      try {
+        const custodyProvider = this.custodyManager.getActiveProvider();
+        const stellarWallet = await custodyProvider.generateWallet(userId, 'stellar');
+        const nextWallets = [...wallets, stellarWallet];
+        this.ledgerService.setUserWallets(userId, nextWallets);
+        return nextWallets;
+      } catch (err) {
+        console.warn(
+          `[Auth] Lazy Stellar wallet backfill skipped for ${userId}:`,
+          err instanceof Error ? err.message : err
+        );
+        return wallets;
+      } finally {
+        this.stellarProvisionInFlight.delete(userId);
+      }
+    })();
+
+    this.stellarProvisionInFlight.set(userId, task);
+    return task;
+  }
 
   public sendPrivyOTP = async (request: FastifyRequest, reply: FastifyReply) => {
     const { email } = request.body as { email: string };
@@ -101,6 +142,8 @@ export class AuthController {
         console.warn(`[Auth] Stellar wallet provisioning skipped for ${user.id}:`, err instanceof Error ? err.message : err);
       }
       this.ledgerService.setUserWallets(user.id, userWallets);
+    } else {
+      userWallets = await this.ensureStellarWallet(user.id, userWallets);
     }
 
     const payload = { userId: user.id, email: user.email };
@@ -153,6 +196,8 @@ export class AuthController {
         console.warn(`[Auth] Stellar wallet provisioning skipped for ${user.id}:`, err instanceof Error ? err.message : err);
       }
       this.ledgerService.setUserWallets(user.id, userWallets);
+    } else {
+      userWallets = await this.ensureStellarWallet(user.id, userWallets);
     }
 
     // Sign Kudi session JWT tokens using fastify jwt
@@ -291,6 +336,8 @@ export class AuthController {
         console.warn(`[Auth] Stellar wallet provisioning skipped for ${userId}:`, err instanceof Error ? err.message : err);
       }
       this.ledgerService.setUserWallets(userId, wallets);
+    } else {
+      wallets = await this.ensureStellarWallet(userId, wallets);
     }
 
     return successResponse({

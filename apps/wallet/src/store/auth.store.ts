@@ -56,6 +56,7 @@ export interface AuthState {
     avatarUrl?: string;
     profileCompleted?: boolean;
   }) => Promise<{ success: boolean; error?: string }>;
+  setWallets: (wallets: WalletInfo[]) => void;
   logout: () => Promise<void>;
   deleteAccount: () => Promise<{ success: boolean; error?: string }>;
   unlock: () => void;
@@ -275,6 +276,11 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       set({ isLoading: false });
       return { success: false, error: err?.message || 'Network connection failed' };
     }
+  },
+
+  setWallets: (wallets: WalletInfo[]) => {
+    set({ wallets });
+    void setSecureItem('kudi_wallets', JSON.stringify(wallets));
   },
 
   logout: async () => {

@@ -146,15 +146,26 @@ export class StellarProvider {
   }
 
   /**
-   * Sign a 32-byte Stellar transaction hash via Privy raw_sign (Ed25519).
+   * Sign a 32-byte Stellar transaction hash via Privy Tier-2 `/raw_sign` (Ed25519).
+   * Matches Pila's `privy.StellarRawSign`:
+   *   POST https://api.privy.io/v1/wallets/{walletId}/raw_sign
+   *   Body: { params: { hash: "0x..." } }
    * Returns a 64-byte signature Buffer.
    */
   private async privyRawSignHash(walletId: string, txHash: Buffer): Promise<Buffer> {
     const hashHex = `0x${txHash.toString('hex')}`;
-    const data = await this.privyWalletsRpc<{ signature?: string }>(walletId, 'raw_sign', {
-      params: { hash: hashHex }
+    const url = `https://api.privy.io/v1/wallets/${walletId}/raw_sign`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: this.privyAuthHeaders(),
+      body: JSON.stringify({ params: { hash: hashHex } })
     });
-    const rawSig = data?.signature;
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Privy wallets raw_sign failed: ${res.status} ${text}`);
+    }
+    const json = (await res.json()) as { data?: { signature?: string }; signature?: string };
+    const rawSig = json.data?.signature ?? json.signature;
     if (!rawSig) {
       throw new Error('Privy raw_sign response missing signature');
     }

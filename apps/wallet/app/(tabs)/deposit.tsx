@@ -14,6 +14,7 @@ import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
 import { AppModal, useAppModal } from '../../src/components/ui/AppModal';
 import { ChainLogo } from '../../src/components/ui/ChainLogo';
+import Svg, { Circle, Path } from 'react-native-svg';
 import * as Clipboard from 'expo-clipboard';
 import { useVirtualAccounts } from '../../src/hooks/useVirtualAccounts';
 import { useAuthStore } from '../../src/store/auth.store';
@@ -245,6 +246,17 @@ export default function DepositTab() {
   const renderTokenIcon = (token: TokenDefinition, size: number) => {
     if (token.logo) {
       return <Image source={token.logo} style={{ width: size, height: size, borderRadius: size / 2 }} />;
+    }
+    if (token.id.toUpperCase() === 'USDT') {
+      return (
+        <Svg width={size} height={size} viewBox="0 0 64 64">
+          <Circle cx="32" cy="32" r="32" fill="#26A17B" />
+          <Path
+            d="M35.4 34.4V34.4C35.2 34.4 34.2 34.5 32 34.5C30.2 34.5 28.9 34.4 28.5 34.4V34.4C21.7 34.1 16.6 32.9 16.6 31.5C16.6 30.1 21.7 28.9 28.5 28.6V33.2C28.9 33.2 30.3 33.3 32.1 33.3C34.2 33.3 35.2 33.2 35.4 33.2V28.6C42.2 28.9 47.3 30.1 47.3 31.5C47.3 32.9 42.2 34.1 35.4 34.4ZM35.4 28.1V24H44.8V17.7H19.2V24H28.5V28.1C20.8 28.4 15 29.9 15 31.8C15 33.7 20.8 35.2 28.5 35.6V49H35.4V35.6C43.1 35.2 48.9 33.7 48.9 31.8C48.9 29.9 43.1 28.4 35.4 28.1Z"
+            fill="#FFFFFF"
+          />
+        </Svg>
+      );
     }
     return (
       <View
