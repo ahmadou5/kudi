@@ -21,6 +21,7 @@ export interface EVMDepositEvent {
   userWalletAddress: string;
   amountToken: string;
   tokenContract: string;
+  tokenSymbol?: string;
   blockNumber: number;
   confirmed: boolean;
 }
@@ -97,7 +98,29 @@ export class GeneralizedEVMListener {
       const fromBlock = lastScanned ? Math.max(0, lastScanned - 10) : Math.max(0, latestBlock - defaultLookback);
       const toBlock = latestBlock;
 
-      const tokenContract = config.tokenContractAddress ? config.tokenContractAddress.toLowerCase() : undefined;
+      // Build multi-token lookup map for all enabled deposit ERC-20 contracts on this EVM chain
+      const tokenByContract = new Map<string, { symbol: string; decimals: number }>();
+      if (Array.isArray(config.tokens) && config.tokens.length > 0) {
+        for (const t of config.tokens) {
+          if (t.enabled && t.depositsEnabled !== false && t.contractAddress) {
+            tokenByContract.set(t.contractAddress.toLowerCase(), {
+              symbol: t.symbol,
+              decimals: t.decimals ?? 6
+            });
+          }
+        }
+      }
+      if (tokenByContract.size === 0 && config.tokenContractAddress) {
+        tokenByContract.set(config.tokenContractAddress.toLowerCase(), {
+          symbol: config.tokenSymbol || 'USDC',
+          decimals: config.tokenDecimals ?? 6
+        });
+      }
+      const watchedContracts = Array.from(tokenByContract.keys());
+      if (watchedContracts.length === 0) {
+        return events;
+      }
+      const addressParam = watchedContracts.length === 1 ? watchedContracts[0] : watchedContracts;
       // Topic 2 can be a single topic or array of topics (OR filter)
       const topic2Param = paddedTopics.length === 1 ? paddedTopics[0] : paddedTopics;
 
@@ -125,7 +148,7 @@ export class GeneralizedEVMListener {
                 method: 'eth_getLogs',
                 params: [
                   {
-                    address: tokenContract,
+                    address: addressParam,
                     topics: [transferTopic, null, topic2Param],
                     fromBlock: fromHex,
                     toBlock: toHex
@@ -163,7 +186,10 @@ export class GeneralizedEVMListener {
           const confirmed = confirmations >= (config.confirmationThreshold ?? 1);
 
           const rawAmount = BigInt(log.data || '0x0');
-          const decimals = config.tokenDecimals ?? 6;
+          const logContract = (log.address || config.tokenContractAddress || '').toLowerCase();
+          const matchedToken = tokenByContract.get(logContract);
+          const decimals = matchedToken?.decimals ?? config.tokenDecimals ?? 6;
+          const tokenSymbol = matchedToken?.symbol ?? config.tokenSymbol ?? 'USDC';
           const amountToken = formatTokenUnits(rawAmount, decimals);
 
           // Determine recipient address from log topic 2
@@ -176,6 +202,7 @@ export class GeneralizedEVMListener {
             userWalletAddress: recipientAddress,
             amountToken,
             tokenContract: log.address || config.tokenContractAddress,
+            tokenSymbol,
             blockNumber: logBlock,
             confirmed
           });

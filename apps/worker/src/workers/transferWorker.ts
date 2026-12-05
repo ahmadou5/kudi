@@ -20,7 +20,8 @@ const alchemyProvider = new AlchemyProvider({
 const stellarProvider = new StellarProvider({
   gasWalletId: process.env.PRIVY_STELLAR_GAS_WALLET_ID || '',
   gasWalletPubkey: process.env.PRIVY_STELLAR_GAS_WALLET_PUBKEY || '',
-  network: 'public',
+  network: process.env.STELLAR_NETWORK === 'public' ? 'public' : 'testnet',
+  horizonUrl: process.env.STELLAR_HORIZON_URL,
 });
 
 async function executeTransfer(job: PerformTransferJob): Promise<PerformTransferResult> {

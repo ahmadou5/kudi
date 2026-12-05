@@ -28,13 +28,15 @@ export { SolanaListener } from './solanaListener';
 export type { SolanaDepositEvent } from './solanaListener';
 export { GeneralizedEVMListener, EVMListener } from './evmListener';
 export type { EVMDepositEvent } from './evmListener';
+export { StellarListener } from './stellarListener';
+export type { StellarDepositEvent } from './stellarListener';
 
 // Chain config types (type-only: erased at build, no runtime dependency)
-export type { ChainType, EVMChainConfig, SolanaChainConfig, ChainConfig } from '@kudi/types';
+export type { ChainType, ChainTokenConfig, EVMChainConfig, SolanaChainConfig, StellarChainConfig, ChainConfig } from '@kudi/types';
 
 // Address validation from the pure helpers package (architectural home:
 // @kudi/chains-core carries no RPC/runtime SDKs — see smoke-architecture check)
-export { validateSolanaAddress, validateEVMAddress, validateCryptoAddress } from '@kudi/chains-core';
+export { validateSolanaAddress, validateEVMAddress, validateStellarAddress, validateCryptoAddress } from '@kudi/chains-core';
 
 // Legacy sweep helpers (live in this package's selfCustody module)
 export {

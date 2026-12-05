@@ -1,4 +1,4 @@
-import { SolanaChainConfig, ChainType } from '@kudi/types';
+import { ChainTokenConfig, SolanaChainConfig, ChainType } from '@kudi/types';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -11,6 +11,8 @@ export interface SolanaDepositEvent {
   signature: string;
   userWalletAddress: string;
   amountUSDC: string;
+  tokenSymbol?: string;
+  mintAddress?: string;
   slot: number;
   /**
    * True only when the transaction reached the `finalized` commitment level.
@@ -32,9 +34,28 @@ export class SolanaListener {
       rpcUrl: config?.rpcUrl || 'https://api.devnet.solana.com',
       rpcUrlFallback: config?.rpcUrlFallback,
       usdcMintAddress: config?.usdcMintAddress || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+      tokens: config?.tokens,
       confirmationThreshold: 1,
       enabled: true
     };
+  }
+
+  public setTokens(tokens: ChainTokenConfig[]): void {
+    this.config.tokens = tokens;
+  }
+
+  private getEnabledDepositMints(): Array<{ symbol: string; mint: string; decimals: number }> {
+    if (Array.isArray(this.config.tokens) && this.config.tokens.length > 0) {
+      const enabled = this.config.tokens
+        .filter((t) => t.enabled && t.depositsEnabled !== false && t.contractAddress)
+        .map((t) => ({
+          symbol: t.symbol.toUpperCase(),
+          mint: t.contractAddress.trim(),
+          decimals: t.decimals ?? 6
+        }));
+      if (enabled.length > 0) return enabled;
+    }
+    return [{ symbol: 'USDC', mint: this.config.usdcMintAddress, decimals: 6 }];
   }
 
   public getConfig(): SolanaChainConfig {
@@ -118,14 +139,14 @@ export class SolanaListener {
    * "token account" for USDC (different from their main wallet address). Deposit
    * transactions appear on the TOKEN account, not on the main wallet address.
    */
-  private async getUSDCTokenAccountAddress(walletAddress: string): Promise<string | null> {
+  private async getTokenAccountAddress(walletAddress: string, mintAddress: string): Promise<string | null> {
     try {
       const data = await this.safeRpcFetch({
         jsonrpc: '2.0',
         method: 'getTokenAccountsByOwner',
         params: [
           walletAddress,
-          { mint: this.config.usdcMintAddress },
+          { mint: mintAddress },
           { encoding: 'jsonParsed' }
         ],
         id: 1
@@ -135,7 +156,7 @@ export class SolanaListener {
         return accounts[0].pubkey as string;
       }
     } catch (err) {
-      console.warn(`[SolanaListener] Failed to get USDC token account for ${walletAddress}:`, err instanceof Error ? err.message : err);
+      console.warn(`[SolanaListener] Failed to get token account for ${walletAddress} (mint ${mintAddress.slice(0, 6)}...):`, err instanceof Error ? err.message : err);
     }
     return null;
   }
@@ -233,148 +254,148 @@ export class SolanaListener {
    */
   public async pollSolanaForDeposits(watchedAddresses: string[], processedSignatures: Set<string> = new Set()): Promise<SolanaDepositEvent[]> {
     const events: SolanaDepositEvent[] = [];
+    const enabledMints = this.getEnabledDepositMints();
 
     for (const walletAddress of watchedAddresses) {
       if (!walletAddress || walletAddress.length < 20) continue;
 
-      try {
-        // Step 1: Find the USDC token account for this wallet
-        const tokenAccountAddress = await this.getUSDCTokenAccountAddress(walletAddress);
+      for (const tokenSpec of enabledMints) {
+        try {
+          // Step 1: Find the SPL token account for this wallet + mint
+          const tokenAccountAddress = await this.getTokenAccountAddress(walletAddress, tokenSpec.mint);
 
-        if (!tokenAccountAddress) {
-          // Wallet has no USDC token account yet — no deposits possible
-          console.log(`[SolanaListener] No USDC token account found for wallet ${walletAddress.slice(0, 8)}... (wallet has never received USDC)`);
-          continue;
-        }
+          if (!tokenAccountAddress) {
+            continue;
+          }
 
-        console.log(`[SolanaListener] Scanning token account ${tokenAccountAddress.slice(0, 8)}... for wallet ${walletAddress.slice(0, 8)}...`);
+          console.log(`[SolanaListener] Scanning ${tokenSpec.symbol} token account ${tokenAccountAddress.slice(0, 8)}... for wallet ${walletAddress.slice(0, 8)}...`);
 
-        // Step 2: Get recent transaction signatures for both the TOKEN account and owner wallet.
-        // The token account is the normal path; the owner fallback catches first-time ATA creation flows.
-        const signatureMap = new Map<string, any>();
-        let fetchFailed = false;
-        for (const addressToScan of [tokenAccountAddress, walletAddress]) {
-          try {
-            const sigRes = await fetch(this.config.rpcUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                jsonrpc: '2.0',
-                method: 'getSignaturesForAddress',
-                params: [addressToScan, { limit: 25, commitment: 'finalized' }],
-                id: 1
-              })
-            });
+          // Step 2: Get recent transaction signatures for both the TOKEN account and owner wallet.
+          const signatureMap = new Map<string, any>();
+          let fetchFailed = false;
+          for (const addressToScan of [tokenAccountAddress, walletAddress]) {
+            try {
+              const sigRes = await fetch(this.config.rpcUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  jsonrpc: '2.0',
+                  method: 'getSignaturesForAddress',
+                  params: [addressToScan, { limit: 25, commitment: 'finalized' }],
+                  id: 1
+                })
+              });
 
-            const sigData = await sigRes.json() as any;
-            if (sigData.error) {
+              const sigData = await sigRes.json() as any;
+              if (sigData.error) {
+                fetchFailed = true;
+                console.warn(`[SolanaListener] getSignaturesForAddress failed for ${addressToScan.slice(0, 8)}...:`, sigData.error);
+                continue;
+              }
+
+              for (const sigInfo of sigData.result || []) {
+                if (sigInfo?.signature) signatureMap.set(sigInfo.signature, sigInfo);
+              }
+            } catch (err) {
               fetchFailed = true;
-              console.warn(`[SolanaListener] getSignaturesForAddress failed for ${addressToScan.slice(0, 8)}...:`, sigData.error);
-              continue;
+              console.warn(`[SolanaListener] getSignaturesForAddress fetch failed for ${addressToScan.slice(0, 8)}...:`, err instanceof Error ? err.message : err);
             }
+          }
 
-            for (const sigInfo of sigData.result || []) {
-              if (sigInfo?.signature) signatureMap.set(sigInfo.signature, sigInfo);
+          const sigs: any[] = Array.from(signatureMap.values())
+            .filter((sigInfo) => sigInfo?.signature && !processedSignatures.has(sigInfo.signature))
+            .slice(0, Number(process.env.SOLANA_MAX_TX_FETCH_PER_WALLET || 8));
+
+          if (sigs.length === 0) {
+            console.log(
+              `[SolanaListener] No unprocessed ${tokenSpec.symbol} transactions for wallet ${walletAddress.slice(0, 8)}... ` +
+              `(${signatureMap.size} seen${fetchFailed ? ', RPC fetch PARTIALLY FAILED — may have missed new deposits, will retry' : ', all already processed'})`
+            );
+            continue;
+          }
+
+          console.log(`[SolanaListener] Found ${signatureMap.size} unique transactions (${sigs.length} unprocessed this poll), checking for ${tokenSpec.symbol} deposits...`);
+
+          // Step 3: Fetch and parse each transaction, collecting incoming
+          // candidates first so Step 4 can status-check them in ONE batched call.
+          const candidates: Array<{ sigInfo: any; diff: number }> = [];
+          for (const sigInfo of sigs) {
+            if (sigInfo.err) continue;
+
+            const tx = await this.getTransactionWithRetry(sigInfo.signature);
+            if (!tx || !tx.meta) continue;
+
+            const preBalances: any[] = tx.meta.preTokenBalances || [];
+            const postBalances: any[] = tx.meta.postTokenBalances || [];
+            const accountKeys: any[] = tx.transaction?.message?.accountKeys || [];
+
+            const getPubkey = (idx: number): string => {
+              const k = accountKeys[idx];
+              if (!k) return '';
+              return typeof k === 'string' ? k : (k.pubkey || '');
+            };
+
+            const isMatchingBalance = (b: any) => {
+              const pubkeyMatches = getPubkey(b.accountIndex) === tokenAccountAddress;
+              const ownerMatches = b.owner === walletAddress;
+              const mintMatches = !b.mint || b.mint === tokenSpec.mint;
+              return (pubkeyMatches || ownerMatches) && mintMatches;
+            };
+
+            const pre = preBalances.find(isMatchingBalance);
+            const post = postBalances.find(isMatchingBalance);
+
+            if (!post) continue;
+
+            const scale = Math.pow(10, tokenSpec.decimals || 6);
+            const parseUiAmount = (b: any): number => {
+              if (!b || !b.uiTokenAmount) return 0;
+              if (typeof b.uiTokenAmount.uiAmount === 'number') return b.uiTokenAmount.uiAmount;
+              if (b.uiTokenAmount.uiAmountString) return Number(b.uiTokenAmount.uiAmountString);
+              if (b.uiTokenAmount.amount) return Number(b.uiTokenAmount.amount) / scale;
+              return 0;
+            };
+
+            const postAmount = parseUiAmount(post);
+            const preAmount = parseUiAmount(pre);
+            const diff = postAmount - preAmount;
+
+            if (diff > 0) {
+              candidates.push({ sigInfo, diff });
+            } else if (diff < 0) {
+              console.log(`[SolanaListener] ↩️ Outgoing transfer detected (${diff} ${tokenSpec.symbol}), skipping.`);
             }
-          } catch (err) {
-            fetchFailed = true;
-            console.warn(`[SolanaListener] getSignaturesForAddress fetch failed for ${addressToScan.slice(0, 8)}...:`, err instanceof Error ? err.message : err);
           }
-        }
 
-        const sigs: any[] = Array.from(signatureMap.values())
-          .filter((sigInfo) => sigInfo?.signature && !processedSignatures.has(sigInfo.signature))
-          .slice(0, Number(process.env.SOLANA_MAX_TX_FETCH_PER_WALLET || 8));
-
-        if (sigs.length === 0) {
-          console.log(
-            `[SolanaListener] No unprocessed transactions for wallet ${walletAddress.slice(0, 8)}... ` +
-            `(${signatureMap.size} seen${fetchFailed ? ', RPC fetch PARTIALLY FAILED — may have missed new deposits, will retry' : ', all already processed'})`
-          );
-          continue;
-        }
-
-        console.log(`[SolanaListener] Found ${signatureMap.size} unique transactions (${sigs.length} unprocessed this poll), checking for USDC deposits...`);
-
-        // Step 3: Fetch and parse each transaction, collecting incoming
-        // candidates first so Step 4 can status-check them in ONE batched call.
-        const candidates: Array<{ sigInfo: any; diff: number }> = [];
-        for (const sigInfo of sigs) {
-          // Skip failed transactions
-          if (sigInfo.err) continue;
-
-          const tx = await this.getTransactionWithRetry(sigInfo.signature);
-          if (!tx || !tx.meta) continue;
-
-          const preBalances: any[] = tx.meta.preTokenBalances || [];
-          const postBalances: any[] = tx.meta.postTokenBalances || [];
-          const accountKeys: any[] = tx.transaction?.message?.accountKeys || [];
-
-          const getPubkey = (idx: number): string => {
-            const k = accountKeys[idx];
-            if (!k) return '';
-            return typeof k === 'string' ? k : (k.pubkey || '');
-          };
-
-          const isMatchingBalance = (b: any) => {
-            const pubkeyMatches = getPubkey(b.accountIndex) === tokenAccountAddress;
-            const ownerMatches = b.owner === walletAddress;
-            const mintMatches = !b.mint || b.mint === this.config.usdcMintAddress;
-            return (pubkeyMatches || ownerMatches) && mintMatches;
-          };
-
-          const pre = preBalances.find(isMatchingBalance);
-          const post = postBalances.find(isMatchingBalance);
-
-          // If no post balance found for this owner/token account, skip
-          if (!post) continue;
-
-          const parseUiAmount = (b: any): number => {
-            if (!b || !b.uiTokenAmount) return 0;
-            if (typeof b.uiTokenAmount.uiAmount === 'number') return b.uiTokenAmount.uiAmount;
-            if (b.uiTokenAmount.uiAmountString) return Number(b.uiTokenAmount.uiAmountString);
-            if (b.uiTokenAmount.amount) return Number(b.uiTokenAmount.amount) / 1e6;
-            return 0;
-          };
-
-          const postAmount = parseUiAmount(post);
-          const preAmount = parseUiAmount(pre);
-          const diff = postAmount - preAmount;
-
-          if (diff > 0) {
-            candidates.push({ sigInfo, diff });
-          } else if (diff < 0) {
-            console.log(`[SolanaListener] ↩️ Outgoing transfer detected (${diff} USDC), skipping.`);
-          }
-        }
-
-        // Step 4: Credit-grade check in one batched call — only finalized
-        // transactions may be credited. Unknown status (RPC failure after
-        // retries) fails closed per candidate but stays unprocessed for retry.
-        if (candidates.length > 0) {
-          const statuses = await this.getConfirmationStatuses(candidates.map((c) => c.sigInfo.signature));
-          for (const { sigInfo, diff } of candidates) {
-            const confirmationStatus = statuses?.get(sigInfo.signature) ?? null;
-            if (confirmationStatus !== 'finalized') {
-              console.log(
-                `[SolanaListener] ⏳ Deposit ${sigInfo.signature.slice(0, 12)}... not finalized ` +
-                `(status: ${confirmationStatus ?? 'unknown'}) — skipping until finalized.`
-              );
-              continue;
+          // Step 4: Credit-grade check in one batched call — only finalized
+          // transactions may be credited.
+          if (candidates.length > 0) {
+            const statuses = await this.getConfirmationStatuses(candidates.map((c) => c.sigInfo.signature));
+            for (const { sigInfo, diff } of candidates) {
+              const confirmationStatus = statuses?.get(sigInfo.signature) ?? null;
+              if (confirmationStatus !== 'finalized') {
+                console.log(
+                  `[SolanaListener] ⏳ Deposit ${sigInfo.signature.slice(0, 12)}... not finalized ` +
+                  `(status: ${confirmationStatus ?? 'unknown'}) — skipping until finalized.`
+                );
+                continue;
+              }
+              console.log(`[SolanaListener] ✅ Incoming ${tokenSpec.symbol} deposit detected: +${diff} ${tokenSpec.symbol} | sig: ${sigInfo.signature.slice(0, 12)}...`);
+              events.push({
+                signature: sigInfo.signature,
+                userWalletAddress: walletAddress,
+                amountUSDC: diff.toFixed(6),
+                tokenSymbol: tokenSpec.symbol,
+                mintAddress: tokenSpec.mint,
+                slot: sigInfo.slot ?? 0,
+                confirmed: true,
+                confirmationStatus
+              });
             }
-            console.log(`[SolanaListener] ✅ Incoming USDC deposit detected: +${diff} USDC | sig: ${sigInfo.signature.slice(0, 12)}...`);
-            events.push({
-              signature: sigInfo.signature,
-              userWalletAddress: walletAddress,
-              amountUSDC: diff.toFixed(6),
-              slot: sigInfo.slot ?? 0,
-              confirmed: true,
-              confirmationStatus
-            });
           }
+        } catch (err) {
+          console.warn(`[SolanaListener] Polling failed for wallet ${walletAddress.slice(0, 8)}... (${tokenSpec.symbol}):`, err);
         }
-      } catch (err) {
-        console.warn(`[SolanaListener] Polling failed for wallet ${walletAddress.slice(0, 8)}...:`, err);
       }
     }
 

@@ -59,6 +59,35 @@ export function truncateHash(hash: string | null | undefined, head = 8, tail = 6
   return `${clean.slice(0, head)}…${clean.slice(-tail)}`;
 }
 
+/**
+ * Truncates lengthy transaction references (such as raw on-chain hashes/signatures
+ * or prefixed hash references) while keeping normal short references intact.
+ */
+export function truncateReference(
+  reference: string | null | undefined,
+  options?: { maxLength?: number; head?: number; tail?: number }
+): string {
+  if (!reference) return '—';
+  const clean = reference.trim();
+  if (!clean) return '—';
+  if (clean.includes('...') || clean.includes('…')) return clean;
+
+  const maxLength = options?.maxLength ?? 28;
+  const head = options?.head ?? 10;
+  const tail = options?.tail ?? 6;
+
+  if (clean.length <= maxLength) return clean;
+
+  // Preserve short human-readable prefix (e.g. DEP_0x... or KUDI_TX_5K9v...) and truncate the hash segment
+  const prefixedHashMatch = clean.match(/^([A-Za-z][A-Za-z0-9_-]{0,13}[_:-])([A-Za-z0-9]{20,})$/);
+  if (prefixedHashMatch) {
+    const [, prefix, hashPart] = prefixedHashMatch;
+    return `${prefix}${truncateHash(hashPart, head, tail)}`;
+  }
+
+  return truncateHash(clean, head, tail);
+}
+
 export function maskDocumentId(value: string | null | undefined, visibleTail = 4): string {
   if (!value) return '—';
   const clean = value.trim();

@@ -117,13 +117,13 @@ export default function ReferralScreen() {
             ) : (
               <Text style={[styles.codeText, { color: hexToRgba(palette.text, 0.35) }]}>————</Text>
             )}
-            <Text style={[Typography.footnote, { color: hexToRgba(palette.text, 0.5), textAlign: 'center' }]}>
+            <Text style={[Typography.title3, { color: hexToRgba(palette.text, 0.5), fontSize: 12, textAlign: 'center' }]}>
               Share it with friends so you can send to each other faster
             </Text>
             {isError && (
               <Pressable onPress={() => refetch()} hitSlop={8} style={styles.retryLink}>
                 <RotateCcw size={13} color={palette.textSecondary} />
-                <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
+                <Text style={[Typography.title3, { color: palette.textSecondary, fontSize: 10 }]}>
                   {isRefetching ? 'Retrying…' : "Couldn't load your code. Tap to retry."}
                 </Text>
               </Pressable>
@@ -292,7 +292,7 @@ const styles = StyleSheet.create({
     gap: 14
   },
   groupLabel: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 11,
     letterSpacing: 1.6,
     textTransform: 'uppercase',
@@ -301,6 +301,7 @@ const styles = StyleSheet.create({
   codeCard: {
     alignItems: 'center',
     padding: 24,
+    marginTop: 10,
     borderRadius: 24,
     borderWidth: 1,
     gap: 8
@@ -314,7 +315,7 @@ const styles = StyleSheet.create({
     marginBottom: 4
   },
   codeText: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 30,
     lineHeight: 36,
     letterSpacing: 4,
@@ -396,22 +397,23 @@ const styles = StyleSheet.create({
   },
   rowCopy: { flex: 1 },
   rowTitle: {
-    fontFamily: Typography.family.sans,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 15,
     lineHeight: 20
   },
   rowSubtitle: {
-    fontSize: 13,
-    lineHeight: 17,
+    fontSize: 11,
+    fontFamily: Typography.title3.fontFamily,
+    lineHeight: 14,
     marginTop: 1
   },
   joinedDate: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 11,
     letterSpacing: 0.4
   },
   stepNumber: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 12,
     letterSpacing: 1
   }

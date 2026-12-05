@@ -29,7 +29,7 @@ import {
   MOTION_DURATION,
   MOTION_EASE,
 } from '@/components/motion/primitives';
-import { formatNGN, formatUSDC, truncateHash } from '@/lib/format';
+import { formatNGN, formatUSDC, truncateHash, truncateReference } from '@/lib/format';
 import {
   ArrowRight,
   RefreshCw,
@@ -627,8 +627,11 @@ export default function DashboardPage() {
                       key={tx.id}
                       className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors"
                     >
-                      <td className="px-4 py-3 font-mono text-[11.5px] text-foreground whitespace-nowrap">
-                        {tx.reference}
+                      <td
+                        className="px-4 py-3 font-mono text-[11.5px] text-foreground whitespace-nowrap"
+                        title={tx.reference}
+                      >
+                        {truncateReference(tx.reference)}
                       </td>
                       <td className="px-4 py-3">
                         <div className="font-bold text-foreground whitespace-nowrap">{tx.userName}</div>

@@ -539,8 +539,9 @@ export default function NotificationsFeedScreen() {
                   />
                   <Text
                     style={[
-                      Typography.subhead,
-                      { color: active ? ink : palette.text }
+                      Typography.title3,
+
+                      { color: active ? ink : palette.text, fontSize: 12 }
                     ]}
                   >
                     {f.title}
@@ -582,7 +583,7 @@ export default function NotificationsFeedScreen() {
               ) : (
                 <>
                   <CheckCheck size={14} color={palette.primary} />
-                  <Text style={[Typography.subhead, { color: palette.primary }]}>Mark all read</Text>
+                  <Text style={[Typography.title3, { color: palette.primary, fontSize: 12 }]}>Mark all read</Text>
                 </>
               )}
             </Pressable>
@@ -1066,7 +1067,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4
   },
   sectionLabel: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 11,
     letterSpacing: 1.6,
     textTransform: 'uppercase'

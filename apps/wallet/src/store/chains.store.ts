@@ -1,24 +1,39 @@
 import { create } from 'zustand';
 import { API_BASE_URL } from '../lib/sdk';
 
+export interface ChainTokenConfig {
+  symbol: string;
+  name: string;
+  contractAddress: string;
+  decimals: number;
+  logoUrl?: string;
+  enabled: boolean;
+  depositsEnabled: boolean;
+  withdrawalsEnabled: boolean;
+  isDefault?: boolean;
+}
+
 export interface PublicChainConfig {
   id: string;
   name: string;
   shortName: string;
-  type: 'SOLANA' | 'EVM';
+  type: 'SOLANA' | 'EVM' | 'STELLAR';
   evmChainId?: number;
+  stellarNetwork?: 'testnet' | 'public';
+  gasSponsored?: boolean;
   enabled: boolean;
   depositsEnabled: boolean;
   withdrawalsEnabled: boolean;
   tokenContractAddress: string;
   tokenSymbol: string;
   tokenDecimals: number;
+  tokens?: ChainTokenConfig[];
   confirmationThreshold: number;
   explorerTxUrlTemplate: string;
   explorerName?: string;
   color?: string;
   logoUrl?: string;
-  minDeposit?: string;
+  minDeposit?: string | number;
   speed?: string;
   isDefault?: boolean;
 }
@@ -62,6 +77,27 @@ export const DEFAULT_CHAINS: PublicChainConfig[] = [
     minDeposit: '0.10',
     speed: '~400 ms',
     isDefault: false,
+  },
+  {
+    id: 'stellar',
+    name: 'Stellar Testnet',
+    shortName: 'Stellar',
+    type: 'STELLAR',
+    stellarNetwork: 'testnet',
+    gasSponsored: true,
+    enabled: true,
+    depositsEnabled: true,
+    withdrawalsEnabled: true,
+    tokenContractAddress: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+    tokenSymbol: 'USDC',
+    tokenDecimals: 7,
+    confirmationThreshold: 1,
+    explorerTxUrlTemplate: 'https://stellar.expert/explorer/testnet/tx/{txHash}',
+    explorerName: 'Stellar.expert',
+    color: '#14B6E7',
+    minDeposit: '0.10',
+    speed: '~5 sec',
+    isDefault: true,
   },
 ];
 
@@ -112,8 +148,47 @@ const CHAIN_ALIASES: Record<string, string> = {
   'monad-mainnet': 'monad',
   'solana-devnet': 'solana',
   'solana-mainnet': 'solana',
+  'stellar-testnet': 'stellar',
+  'stellar-public': 'stellar',
+  xlm: 'stellar',
   sol: 'solana',
 };
+
+export function getEnabledDepositTokens(chain: PublicChainConfig): ChainTokenConfig[] {
+  if (Array.isArray(chain.tokens) && chain.tokens.length > 0) {
+    return chain.tokens.filter((t) => t.enabled && t.depositsEnabled !== false);
+  }
+  return [
+    {
+      symbol: (chain.tokenSymbol || 'USDC').toUpperCase(),
+      name: chain.tokenSymbol || 'USDC',
+      contractAddress: chain.tokenContractAddress || '',
+      decimals: chain.tokenDecimals ?? 6,
+      enabled: chain.enabled,
+      depositsEnabled: chain.depositsEnabled,
+      withdrawalsEnabled: chain.withdrawalsEnabled,
+      isDefault: true,
+    },
+  ];
+}
+
+export function getEnabledWithdrawalTokens(chain: PublicChainConfig): ChainTokenConfig[] {
+  if (Array.isArray(chain.tokens) && chain.tokens.length > 0) {
+    return chain.tokens.filter((t) => t.enabled && t.withdrawalsEnabled !== false);
+  }
+  return [
+    {
+      symbol: (chain.tokenSymbol || 'USDC').toUpperCase(),
+      name: chain.tokenSymbol || 'USDC',
+      contractAddress: chain.tokenContractAddress || '',
+      decimals: chain.tokenDecimals ?? 6,
+      enabled: chain.enabled,
+      depositsEnabled: chain.depositsEnabled,
+      withdrawalsEnabled: chain.withdrawalsEnabled,
+      isDefault: true,
+    },
+  ];
+}
 
 export function getEnabledChains(chains: PublicChainConfig[]): PublicChainConfig[] {
   return chains.filter((c) => c.enabled);
@@ -155,6 +230,13 @@ export function resolveWalletAddressForChain(
     if (exact?.address) return exact.address;
     const partial = wallets.find((w) => w.chain?.toLowerCase().includes('solana'));
     return partial?.address || '';
+  }
+
+  if (chain.type === 'STELLAR') {
+    const exact = wallets.find((w) => w.chain?.toLowerCase().includes('stellar'));
+    if (exact?.address) return exact.address;
+    const byFormat = wallets.find((w) => /^G[A-Z2-7]{55}$/.test(w.address || ''));
+    return byFormat?.address || '';
   }
 
   // EVM chain: prefer exact chain id match first, then alias match for monad, then universal 0x wallet fallback
