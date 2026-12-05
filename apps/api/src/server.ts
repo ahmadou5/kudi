@@ -34,6 +34,7 @@ import { DepositService } from './services/depositService';
 import { SweepService } from './services/sweepService';
 import { MaintenanceService } from './services/maintenanceService';
 import { ChainRegistryService } from './services/chainRegistryService';
+import { getFeeConfig, setFeeConfigSocketServer } from './services/feeConfigService';
 
 import { HealthController } from './modules/health/health.controller';
 import { healthRoutes } from './modules/health/health.routes';
@@ -79,6 +80,7 @@ const io = new SocketIOServer(server.server, {
     methods: ['GET', 'POST']
   }
 });
+setFeeConfigSocketServer(io);
 
 io.on('connection', (socket: Socket) => {
   server.log.info(`⚡ [Socket.io] Client connected: ${socket.id}`);
@@ -93,6 +95,11 @@ io.on('connection', (socket: Socket) => {
   // Send initial public chain registry to connecting clients
   chainRegistryService.getPublicChains().then((chains) => {
     socket.emit('system:chains', chains);
+  }).catch(() => {});
+
+  // Send initial fee schedule to connecting clients
+  getFeeConfig().then((fees) => {
+    socket.emit('system:fees', fees);
   }).catch(() => {});
 
   socket.on('join:room', (userId: string) => {

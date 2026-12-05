@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { CustodyManager, getDripTuning, resolveGasPaymentMode, SelfCustodyProvider } from '@kudi/chains';
+import { CustodyManager, getDripTuning, resolveGasPaymentMode, SelfCustodyProvider, StellarProvider } from '@kudi/chains';
 import { PaymentProviderRegistry } from '@kudi/payment-providers';
 import { PaymentProviderId } from '@kudi/types';
 import { RateService } from '../../services/rateService';
@@ -18,6 +18,11 @@ import {
 } from '../../services/chainRegistryService';
 import { getIdentityProviderStatus, IDENTITY_PROVIDER_CONFIG_KEY } from '../../lib/identityVerification';
 import { sendBulkPushNotifications } from '../../lib/notifications';
+import {
+  getFeeConfig as loadFeeConfigFromDb,
+  updateFeeConfig as saveFeeConfigToDb,
+  type FeeConfig
+} from '../../services/feeConfigService';
 
 const ADMIN_BROADCASTS_CONFIG_KEY = 'admin_broadcasts';
 const VALID_BROADCAST_AUDIENCES = ['ALL', 'TIER_2', 'ACTIVE_DEPOSITORS'] as const;
@@ -559,8 +564,33 @@ export class AdminController {
         monadMetropolisRpc: 'HEALTHY',
         solanaRpc: 'HEALTHY'
       },
+      fees: await loadFeeConfigFromDb(),
       auditLogs
     }, 'System settings retrieved');
+  };
+
+  public getFeeConfig = async (_request: FastifyRequest, _reply: FastifyReply) => {
+    const fees = await loadFeeConfigFromDb(true);
+    return successResponse(fees, 'Fee configuration retrieved');
+  };
+
+  public updateFeeConfig = async (request: FastifyRequest, reply: FastifyReply) => {
+    const body = (request.body || {}) as Partial<FeeConfig>;
+    if (!body.fiatWithdrawal && !body.cryptoWithdrawal) {
+      return reply.status(400).send(errorResponse('INVALID_FEE_CONFIG', 'fiatWithdrawal or cryptoWithdrawal config is required', 400));
+    }
+    try {
+      const updated = await saveFeeConfigToDb(body);
+      await this.recordAdminAudit(request, {
+        action: 'FEE_CONFIG_UPDATE',
+        targetType: 'SYSTEM_CONFIG',
+        targetId: 'fee_config',
+        details: updated as unknown as Record<string, unknown>
+      });
+      return successResponse(updated, 'Withdrawal fee configuration updated');
+    } catch (err: any) {
+      return reply.status(400).send(errorResponse('FEE_CONFIG_UPDATE_FAILED', err?.message || 'Failed to update fee config', 400));
+    }
   };
 
   public updateComplianceLimits = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -809,8 +839,28 @@ export class AdminController {
         floatTokenAddress: process.env.AUSD_TOKEN_ADDRESS || '',
         dripAmount: tuning.monDripAmount,
         dripThreshold: tuning.monMinBalance
+      },
+      {
+        chain: 'stellar',
+        nativeSymbol: 'XLM',
+        treasuryAddress: process.env.KUDI_TREASURY_STELLAR_ADDRESS || '',
+        floatToken: 'USDC',
+        floatTokenAddress:
+          process.env.STELLAR_USDC_ISSUER ||
+          (process.env.STELLAR_NETWORK === 'public'
+            ? 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+            : 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'),
+        dripAmount: 1.5, // CAP-33 reserve per sponsored user wallet
+        dripThreshold: 15
       }
     ];
+
+    const stellarProvider = new StellarProvider({
+      gasWalletId: process.env.PRIVY_STELLAR_GAS_WALLET_ID || '',
+      gasWalletPubkey: process.env.PRIVY_STELLAR_GAS_WALLET_PUBKEY || '',
+      network: process.env.STELLAR_NETWORK === 'public' ? 'public' : 'testnet',
+      horizonUrl: process.env.STELLAR_HORIZON_URL
+    });
 
     const chains = await Promise.all(specs.map(async (spec) => {
       let nativeBalance: number | null = null;
@@ -820,6 +870,27 @@ export class AdminController {
       if (!spec.treasuryAddress) {
         nativeError = 'Treasury address not configured';
         floatError = 'Treasury address not configured';
+      } else if (spec.chain === 'stellar') {
+        try {
+          const acct = await stellarProvider.getAccount(spec.treasuryAddress);
+          if (!acct.exists) {
+            nativeBalance = 0;
+            floatBalance = 0;
+          } else {
+            const xlmRow = acct.balances.find((b) => b.asset_type === 'native');
+            const usdcRow = acct.balances.find(
+              (b) => b.asset_code?.toUpperCase() === 'USDC' && b.asset_issuer === spec.floatTokenAddress
+            );
+            nativeBalance = xlmRow ? Number(xlmRow.balance) : 0;
+            floatBalance = usdcRow ? Number(usdcRow.balance) : 0;
+            if (!Number.isFinite(nativeBalance)) nativeBalance = null;
+            if (!Number.isFinite(floatBalance)) floatBalance = null;
+          }
+        } catch (err: any) {
+          const msg = (err?.message || String(err)).slice(0, 300);
+          nativeError = msg;
+          floatError = msg;
+        }
       } else {
         try {
           nativeBalance = Number(await provider.getWalletBalance(spec.treasuryAddress, spec.chain));

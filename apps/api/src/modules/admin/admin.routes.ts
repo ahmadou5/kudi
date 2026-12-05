@@ -63,6 +63,10 @@ export async function adminRoutes(server: FastifyInstance, controller: AdminCont
   server.post('/api/admin/settings/compliance', { preHandler: requireAdmin }, controller.updateComplianceLimits);
   server.post('/api/v1/admin/settings/failover', { preHandler: requireAdmin }, controller.updateFailoverConfig);
   server.post('/api/admin/settings/failover', { preHandler: requireAdmin }, controller.updateFailoverConfig);
+  server.get('/api/v1/admin/settings/fees', { preHandler: requireAdmin }, controller.getFeeConfig);
+  server.get('/api/admin/settings/fees', { preHandler: requireAdmin }, controller.getFeeConfig);
+  server.post('/api/v1/admin/settings/fees', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.updateFeeConfig);
+  server.post('/api/admin/settings/fees', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.updateFeeConfig);
   server.get('/api/v1/admin/deposits', { preHandler: requireAdmin }, controller.getDeposits);
   server.get('/api/admin/deposits', { preHandler: requireAdmin }, controller.getDeposits);
   server.get('/api/v1/admin/drips', { preHandler: requireAdmin }, controller.getDrips);

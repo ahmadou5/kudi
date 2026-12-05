@@ -1,6 +1,6 @@
 import { io, Socket } from 'socket.io-client';
 import { API_BASE_URL } from './sdk';
-import { useChainsStore, PublicChainConfig } from '../store/chains.store';
+import { useChainsStore, PublicChainConfig, FeeConfig } from '../store/chains.store';
 
 export const socket: Socket = io(API_BASE_URL, {
   autoConnect: false,
@@ -21,6 +21,12 @@ socket.on('connect', () => {
 socket.on('system:chains', (chains: PublicChainConfig[]) => {
   if (Array.isArray(chains) && chains.length > 0) {
     useChainsStore.getState().setChains(chains);
+  }
+});
+
+socket.on('system:fees', (fees: FeeConfig) => {
+  if (fees && typeof fees === 'object') {
+    useChainsStore.getState().setFees(fees);
   }
 });
 

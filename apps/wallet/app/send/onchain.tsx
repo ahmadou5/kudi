@@ -25,6 +25,7 @@ import {
   getEnabledChains,
   getWithdrawalChains,
   findChain,
+  calculateCryptoFeeUSDC,
   PublicChainConfig,
 } from '../../src/store/chains.store';
 import { ChainLogo } from '../../src/components/ui/ChainLogo';
@@ -249,13 +250,16 @@ export default function SendOnchainScreen() {
 
   const token = activeChain?.tokenSymbol || 'USDC';
   const rateReady = rateNGN > 0;
+  const fees = useChainsStore((s) => s.fees);
   const numericBalance = parseFloat(String(balanceUSDC)) || 0;
   const enteredAmount = parseFloat(amount) || 0;
   const numericAmount = entryNgn && rateReady ? enteredAmount / rateNGN : enteredAmount;
-  const totalUSDC = numericAmount + (numericAmount > 0 ? ONCHAIN_FEE_USDC : 0);
+  const activeFeeUSDC = calculateCryptoFeeUSDC(numericAmount, chain, fees);
+  const totalUSDC = numericAmount + (numericAmount > 0 ? activeFeeUSDC : 0);
   const totalNGN = totalUSDC * rateNGN;
   const balanceNGN = numericBalance * rateNGN;
-  const maxAmount = Math.floor(Math.max(0, numericBalance - ONCHAIN_FEE_USDC) * 100) / 100;
+  const baseFeeUSDC = calculateCryptoFeeUSDC(numericBalance, chain, fees);
+  const maxAmount = Math.floor(Math.max(0, numericBalance - baseFeeUSDC) * 100) / 100;
   const maxAmountNGN = Math.floor(balanceNGN * 100) / 100;
   const quickAmounts = entryNgn ? QUICK_AMOUNTS_NGN : QUICK_AMOUNTS;
   const quickLabel = (v: number) => (entryNgn ? `₦${v.toLocaleString('en-NG')}` : `$${v}`);
@@ -463,7 +467,7 @@ export default function SendOnchainScreen() {
     const amountLabel = `$${numericAmount.toFixed(2)} ${token}`;
 
     try {
-      const res = await sendCrypto({ amountUSDC: numericAmount, toAddress: trimmedAddress, chain, pin, feeUSDC: ONCHAIN_FEE_USDC });
+      const res = await sendCrypto({ amountUSDC: numericAmount, toAddress: trimmedAddress, chain, pin, feeUSDC: activeFeeUSDC });
       setSubmitting(false);
       setPinMode(false);
       setEnteredPin('');
@@ -696,7 +700,7 @@ export default function SendOnchainScreen() {
                       { label: 'You send', value: `${numericAmount.toFixed(2)} ${token}` },
                     ]
                     : []),
-                  { label: 'Fee', value: `$${ONCHAIN_FEE_USDC}` },
+                  { label: 'Fee', value: `$${activeFeeUSDC}` },
                   {
                     label: 'Total debit',
                     value: entryNgn
@@ -1090,7 +1094,7 @@ export default function SendOnchainScreen() {
                 { label: 'Network', value: activeChainNetwork },
                 { label: 'Exchange rate', value: `${fmtNgn(rateNGN)} / ${token}` },
                 { label: 'Amount to send', value: `${numericAmount.toFixed(2)} ${token}` },
-                { label: 'Fee', value: `$${ONCHAIN_FEE_USDC}` },
+                { label: 'Fee', value: `$${activeFeeUSDC}` },
                 { label: 'Total debit', value: fmtNgn(totalNGN), total: true },
               ]}
             />

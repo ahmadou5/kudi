@@ -1399,6 +1399,36 @@ export async function removeChainToken(
   return normalizeChainsPayload(data, []);
 }
 
+export type AdminFeeConfig = {
+  fiatWithdrawal: {
+    flatNGN: number;
+    percent: number;
+    minNGN: number;
+    maxNGN: number | null;
+  };
+  cryptoWithdrawal: {
+    flatUSDC: number;
+    percent: number;
+    minUSDC: number;
+    maxUSDC: number | null;
+    chainOverrides?: Record<string, { flatUSDC?: number; percent?: number }>;
+  };
+  updatedAt?: string;
+};
+
+const DEFAULT_ADMIN_FEE_CONFIG: AdminFeeConfig = {
+  fiatWithdrawal: { flatNGN: 20, percent: 0, minNGN: 0, maxNGN: null },
+  cryptoWithdrawal: { flatUSDC: 0.01, percent: 0, minUSDC: 0, maxUSDC: null, chainOverrides: {} }
+};
+
+export async function loadFeeConfig(): Promise<AdminFeeConfig> {
+  return adminFetch<AdminFeeConfig>('/settings/fees', DEFAULT_ADMIN_FEE_CONFIG);
+}
+
+export async function updateFeeConfig(payload: Partial<AdminFeeConfig>): Promise<AdminFeeConfig> {
+  return adminMutate<AdminFeeConfig>('/settings/fees', 'POST', payload);
+}
+
 
 const fallbackOperatorAlerts: OperatorAlert[] = [
   {
