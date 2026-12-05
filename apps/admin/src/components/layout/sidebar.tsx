@@ -97,7 +97,7 @@ export function Sidebar() {
             .slice(0, 2)
             .toUpperCase() || 'OA';
         setAdminUser({ name, email, initials });
-      } catch {}
+      } catch { }
     }
   }, []);
 
@@ -111,7 +111,7 @@ export function Sidebar() {
           alerts: openAlerts.length,
         });
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [pathname]);
 
   useEffect(() => {
@@ -281,50 +281,7 @@ export function Sidebar() {
           </div>
         </div>
 
-        {/* Workspace & Project Switcher Pills */}
-        <div className={cn('px-2.5 py-2 space-y-1.5', isCompact && 'flex flex-col items-center px-1.5')}>
-          <Link
-            href="/dashboard"
-            title={`${adminUser.name} · Kudi Operations`}
-            className={cn(
-              'flex items-center rounded-full border border-border bg-card hover:bg-secondary/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              isCompact ? 'h-9 w-9 justify-center' : 'justify-between px-2.5 py-1.5'
-            )}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-mono text-[10px] font-bold">
-                {adminUser.initials.slice(0, 1)}
-              </span>
-              {!isCompact && (
-                <span className="text-xs font-medium text-foreground truncate">
-                  {adminUser.name}
-                </span>
-              )}
-            </span>
-            {!isCompact && <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
-          </Link>
 
-          <Link
-            href="/chains"
-            title="kudi · Metropolis"
-            className={cn(
-              'flex items-center rounded-full border border-border bg-card hover:bg-secondary/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              isCompact ? 'h-9 w-9 justify-center' : 'justify-between px-2.5 py-1.5'
-            )}
-          >
-            <span className="flex items-center gap-2 min-w-0">
-              <img
-                src="/logos/kudi-icon.png"
-                alt="kudi"
-                className="h-5 w-5 shrink-0 rounded-full object-cover"
-              />
-              {!isCompact && (
-                <span className="font-mono text-xs text-foreground truncate">kudi</span>
-              )}
-            </span>
-            {!isCompact && <ChevronsUpDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />}
-          </Link>
-        </div>
 
         {/* Navigation Groups */}
         <nav aria-label="Main navigation" className={cn('py-2 space-y-4', isCompact ? 'px-1.5' : 'px-2.5')}>
@@ -470,8 +427,8 @@ export function Sidebar() {
           onClick={() => setProfileOpen((o) => !o)}
           title={isCompact ? adminUser.name : undefined}
           className={cn(
-            'flex w-full items-center rounded-lg hover:bg-secondary/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer',
-            isCompact ? 'h-9 justify-center' : 'justify-between px-2 py-1.5'
+            'flex items-center rounded-full border border-border bg-card hover:bg-secondary/70 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            isCompact ? 'h-9 w-9 justify-center' : 'justify-between px-2.5 py-1.5'
           )}
         >
           <span className="flex items-center gap-2.5 min-w-0">
