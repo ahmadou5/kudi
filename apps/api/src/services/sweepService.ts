@@ -20,7 +20,7 @@
  * and reconciles periodically).
  */
 
-import { SelfCustodyProvider, resolveGasPaymentMode, resolveSweepAmount, type GasPaymentMode } from '@kudi/chains';
+import { SelfCustodyProvider, StellarProvider, resolveGasPaymentMode, resolveSweepAmount, type GasPaymentMode } from '@kudi/chains';
 import { LedgerService } from './ledgerService';
 import { prisma, checkDripEligibility, recordDrip } from '@kudi/database';
 import { fetchJsonWithRpcFallback, redactAddress, apiConfig } from '@kudi/config';
@@ -46,6 +46,7 @@ export class SweepService {
 
   public readonly solanaTreasuryAddress: string;
   public readonly evmTreasuryAddress: string;
+  public readonly stellarTreasuryAddress: string;
   public readonly treasuryAddress: string;
 
   private async getGasPaymentMode(): Promise<GasPaymentMode> {
@@ -79,10 +80,11 @@ export class SweepService {
     this.evmTokenContract = process.env.AUSD_TOKEN_ADDRESS || '0x534b2f3A21130d7a60830c2Df862319e593943A3';
     this.solanaTreasuryAddress = process.env.KUDI_TREASURY_SOLANA_ADDRESS || 'KudiTreasurySolanaDevnet11111111111111111111';
     this.evmTreasuryAddress = process.env.KUDI_TREASURY_EVM_ADDRESS || '0xKudiTreasuryMonadMetropolisTestnet000';
+    this.stellarTreasuryAddress = process.env.KUDI_TREASURY_STELLAR_ADDRESS || '';
 
     this.treasuryAddress = this.solanaTreasuryAddress;
     this.selfCustodyProvider = new SelfCustodyProvider();
-    console.log(`[SweepService] 🏦 Solana Treasury: ${redactAddress(this.solanaTreasuryAddress)} | EVM Treasury: ${redactAddress(this.evmTreasuryAddress)}`);
+    console.log(`[SweepService] 🏦 Solana Treasury: ${redactAddress(this.solanaTreasuryAddress)} | EVM Treasury: ${redactAddress(this.evmTreasuryAddress)} | Stellar Treasury: ${redactAddress(this.stellarTreasuryAddress)}`);
   }
 
   /**
@@ -97,10 +99,15 @@ export class SweepService {
     walletAddress: string,
     privyWalletId: string | undefined,
     amountUSDC: number,
-    chain: 'solana' | 'monad' = 'solana',
+    chain: 'solana' | 'monad' | 'stellar' = 'solana',
     idempotencyKey?: string // Unique key to prevent duplicate submissions (e.g., deposit signature)
   ): Promise<SweepResult> {
-    const targetTreasury = chain === 'monad' ? this.evmTreasuryAddress : this.solanaTreasuryAddress;
+    const targetTreasury =
+      chain === 'monad'
+        ? this.evmTreasuryAddress
+        : chain === 'stellar'
+          ? this.stellarTreasuryAddress
+          : this.solanaTreasuryAddress;
 
     if (!privyWalletId) {
       // Self-custody wallet (Track A): Keys are held on user's device/Privy embedded session.
@@ -118,6 +125,90 @@ export class SweepService {
 
     if (walletAddress === targetTreasury) {
       return { success: true, amountUSDC, fromAddress: walletAddress, toAddress: targetTreasury };
+    }
+
+    // ── Stellar Fee-Bump Sweep Path (user wallet signs inner payment, gas sponsor pays XLM fee) ──
+    if (chain === 'stellar') {
+      if (!targetTreasury) {
+        return {
+          success: false,
+          amountUSDC,
+          fromAddress: walletAddress,
+          toAddress: '',
+          error: 'STELLAR_TREASURY_NOT_CONFIGURED: Set KUDI_TREASURY_STELLAR_ADDRESS in env'
+        };
+      }
+      try {
+        const stellarNetwork = process.env.STELLAR_NETWORK === 'public' ? 'public' : 'testnet';
+        const usdcIssuer =
+          process.env.STELLAR_USDC_ISSUER ||
+          (stellarNetwork === 'public'
+            ? 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+            : 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5');
+        const stellar = new StellarProvider({
+          gasWalletId: process.env.PRIVY_STELLAR_GAS_WALLET_ID || '',
+          gasWalletPubkey: process.env.PRIVY_STELLAR_GAS_WALLET_PUBKEY || '',
+          network: stellarNetwork,
+          horizonUrl: process.env.STELLAR_HORIZON_URL,
+          privyAppId: this.privyAppId,
+          privyAppSecret: this.privyAppSecret,
+          usdcIssuer
+        });
+
+        const acct = await stellar.getAccount(walletAddress);
+        const usdcBalRow = acct.balances.find(
+          (b) => b.asset_code?.toUpperCase() === 'USDC' && b.asset_issuer === usdcIssuer
+        );
+        const onChainBalance = usdcBalRow ? Number(usdcBalRow.balance) : 0;
+        if (!Number.isFinite(onChainBalance) || onChainBalance <= 0) {
+          const errMsg = `INSUFFICIENT_FUNDS: Stellar on-chain balance ${onChainBalance} USDC < detected ${amountUSDC} USDC`;
+          return { success: false, amountUSDC, fromAddress: walletAddress, toAddress: targetTreasury, error: errMsg };
+        }
+
+        const { sweepAmount } = resolveSweepAmount({
+          detectedUSDC: amountUSDC,
+          availableUSDC: onChainBalance,
+          chain: 'stellar'
+        });
+        if (sweepAmount <= 0) {
+          return {
+            success: false,
+            amountUSDC,
+            fromAddress: walletAddress,
+            toAddress: targetTreasury,
+            error: `INSUFFICIENT_FUNDS: Stellar balance ${onChainBalance} USDC covers only reserve`
+          };
+        }
+
+        const res = await stellar.executeSponsoredPayment({
+          userWalletId: privyWalletId,
+          userPubkey: walletAddress,
+          toAddress: targetTreasury,
+          amount: sweepAmount.toFixed(7),
+          assetCode: 'USDC',
+          assetIssuer: usdcIssuer
+        });
+
+        console.log(`[SweepService] ✅ STELLAR Fee-Bump sweep SUCCESSFUL: ${sweepAmount} USDC from ${redactAddress(walletAddress)} → treasury (${redactAddress(targetTreasury)}) | TxHash: ${res.feeBumpTxHash}`);
+        return {
+          success: true,
+          txHash: res.feeBumpTxHash,
+          amountUSDC,
+          actualSweptUSDC: sweepAmount,
+          fromAddress: walletAddress,
+          toAddress: targetTreasury
+        };
+      } catch (err: any) {
+        const errMsg = err?.message || String(err);
+        console.error(`[SweepService] ❌ STELLAR sweep FAILED for ${redactAddress(walletAddress)}: ${errMsg}`);
+        return {
+          success: false,
+          amountUSDC,
+          fromAddress: walletAddress,
+          toAddress: targetTreasury,
+          error: errMsg
+        };
+      }
     }
 
     try {

@@ -5,6 +5,7 @@ import { apiConfig } from '@kudi/config';
 import { prisma } from '../../lib/prisma';
 import { MaintenanceService } from '../../services/maintenanceService';
 import { ChainRegistryService } from '../../services/chainRegistryService';
+import { getFeeConfig } from '../../services/feeConfigService';
 import { computeUnbackedExposure, UNBACKED_CASHOUT_STATUSES } from '@kudi/chains';
 
 export class HealthController {
@@ -62,11 +63,12 @@ export class HealthController {
     const chains = this.chainRegistryService
       ? await this.chainRegistryService.getPublicChains()
       : [];
+    const fees = await getFeeConfig();
 
     return reply.send({
       success: true,
       message: 'App config fetched',
-      data: { maintenance, chains }
+      data: { maintenance, chains, fees }
     });
   };
 

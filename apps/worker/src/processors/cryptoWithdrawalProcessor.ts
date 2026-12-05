@@ -6,7 +6,7 @@
  * them confirmed or failed. No financial job state lives in process memory.
  */
 
-import { SelfCustodyProvider, resolveGasPaymentMode } from '@kudi/chains';
+import { SelfCustodyProvider, StellarProvider, resolveGasPaymentMode } from '@kudi/chains';
 import { RuntimeChainConfig, WithdrawalStatus } from '@kudi/types';
 import { prisma } from '@kudi/database';
 
@@ -76,6 +76,13 @@ function treasuryWalletIdFor(chain: string): string {
       || process.env.SOLANA_TREASURY_WALLET_ID
       || process.env.PRIVY_TREASURY_WALLET_ID
       || process.env.KUDI_TREASURY_SOLANA_ADDRESS
+      || '';
+  }
+
+  if (chain === 'stellar') {
+    return process.env.KUDI_STELLAR_TREASURY_WALLET_ID
+      || process.env.KUDI_TREASURY_STELLAR_WALLET_ID
+      || process.env.PRIVY_STELLAR_TREASURY_WALLET_ID
       || '';
   }
 
@@ -270,7 +277,8 @@ export async function processCryptoWithdrawals(): Promise<void> {
 
     const chainConfig = registry?.find((c) => c.id === job.chain);
     const isSolana = job.chain === 'solana' || chainConfig?.type === 'SOLANA';
-    const evmOverride: EvmChainOverride = !isSolana && chainConfig
+    const isStellar = job.chain === 'stellar' || chainConfig?.type === 'STELLAR';
+    const evmOverride: EvmChainOverride = !isSolana && !isStellar && chainConfig
       ? {
           chainId: chainConfig.evmChainId,
           rpcUrl: chainConfig.rpcUrl,
@@ -280,6 +288,103 @@ export async function processCryptoWithdrawals(): Promise<void> {
       : undefined;
 
     try {
+      // ── Stellar Withdrawal Path (Fee-Bump Sponsored via Privy Tier-2 raw_sign) ──
+      if (isStellar) {
+        const stellarNetwork = chainConfig?.stellarNetwork || (process.env.STELLAR_NETWORK === 'public' ? 'public' : 'testnet');
+        const stellarUsdcIssuer =
+          chainConfig?.tokenContractAddress ||
+          process.env.STELLAR_USDC_ISSUER ||
+          (stellarNetwork === 'public'
+            ? 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+            : 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5');
+        const stellarProvider = new StellarProvider({
+          gasWalletId: process.env.PRIVY_STELLAR_GAS_WALLET_ID || '',
+          gasWalletPubkey: process.env.PRIVY_STELLAR_GAS_WALLET_PUBKEY || '',
+          network: stellarNetwork,
+          horizonUrl: chainConfig?.rpcUrl || process.env.STELLAR_HORIZON_URL,
+          usdcIssuer: stellarUsdcIssuer
+        });
+
+        const stellarTreasuryAddr = chainConfig?.treasuryAddress || process.env.KUDI_TREASURY_STELLAR_ADDRESS || '';
+        const stellarTreasuryWalletId = treasuryWalletIdFor('stellar');
+
+        const userStellarWallet = await prisma.wallet.findFirst({
+          where: { userId: job.userId, chain: 'stellar' }
+        });
+        const userStellarPrivyId =
+          userStellarWallet?.privyWalletId ||
+          (userStellarWallet?.metadata ? JSON.parse(userStellarWallet.metadata)?.privyWalletId : undefined);
+        const userStellarAddr = userStellarWallet?.address || '';
+
+        let userStellarUsdc = 0;
+        if (userStellarAddr) {
+          try {
+            const acct = await stellarProvider.getAccount(userStellarAddr);
+            const usdcBal = acct.balances.find(
+              (b) => b.asset_code?.toUpperCase() === 'USDC' && b.asset_issuer === stellarUsdcIssuer
+            );
+            userStellarUsdc = usdcBal ? parseFloat(usdcBal.balance) || 0 : 0;
+          } catch (balErr) {
+            console.warn(
+              `[Worker CryptoWithdrawalProcessor] Could not fetch Stellar balance for ${userStellarAddr.slice(0, 8)}...:`,
+              balErr instanceof Error ? balErr.message : balErr
+            );
+          }
+        }
+
+        const useUserWallet = Boolean(userStellarPrivyId && userStellarAddr && userStellarUsdc >= job.amountUSDC);
+        const sourceWalletId = useUserWallet ? userStellarPrivyId! : stellarTreasuryWalletId;
+        const sourceAddress = useUserWallet ? userStellarAddr : stellarTreasuryAddr;
+
+        if (!sourceWalletId || !sourceAddress) {
+          throw new Error(
+            'Stellar withdrawal unavailable: KUDI_STELLAR_TREASURY_WALLET_ID and KUDI_TREASURY_STELLAR_ADDRESS must be configured'
+          );
+        }
+
+        console.log(
+          `[Worker CryptoWithdrawalProcessor] 📤 Stellar Fee-Bump send: ${job.amountUSDC} USDC from ${
+            useUserWallet ? 'user wallet' : 'Kudi Stellar Treasury'
+          } (${sourceAddress.slice(0, 8)}...) → ${job.toAddress.slice(0, 8)}...`
+        );
+
+        const res = await stellarProvider.executeSponsoredPayment({
+          userWalletId: sourceWalletId,
+          userPubkey: sourceAddress,
+          toAddress: job.toAddress,
+          amount: job.amountUSDC.toFixed(7),
+          assetCode: 'USDC',
+          assetIssuer: stellarUsdcIssuer
+        });
+
+        primaryTxHash = res.feeBumpTxHash;
+
+        // If paid from Stellar Treasury while user still had partial USDC on Stellar, sweep it in background
+        if (!useUserWallet && userStellarPrivyId && userStellarAddr && userStellarUsdc > 0.05 && stellarTreasuryAddr) {
+          const sweepAmt = Math.min(userStellarUsdc, job.amountUSDC);
+          stellarProvider
+            .executeSponsoredPayment({
+              userWalletId: userStellarPrivyId,
+              userPubkey: userStellarAddr,
+              toAddress: stellarTreasuryAddr,
+              amount: sweepAmt.toFixed(7),
+              assetCode: 'USDC',
+              assetIssuer: stellarUsdcIssuer
+            })
+            .then((s) =>
+              console.log(`[Worker CryptoWithdrawalProcessor] 🧹 Swept partial ${sweepAmt} Stellar USDC to treasury (tx ${s.feeBumpTxHash.slice(0, 12)}...)`)
+            )
+            .catch((e) =>
+              console.warn(`[Worker CryptoWithdrawalProcessor] Partial Stellar sweep deferred:`, e instanceof Error ? e.message : e)
+            );
+        }
+
+        // Stellar SCP finality is immediate upon Horizon submission success
+        await markWithdrawal(job.reference, WithdrawalStatus.CONFIRMED, { txHash: primaryTxHash });
+        console.log(`[Worker CryptoWithdrawalProcessor] ✅ Stellar withdrawal ${job.reference} CONFIRMED (tx: ${primaryTxHash})`);
+        continue;
+      }
+
       const gasPaymentMode = await getWithdrawalGasPaymentMode();
       const treasuryAddr = chainConfig?.treasuryAddress
         || (isSolana

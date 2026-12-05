@@ -33,9 +33,8 @@ import { SendSheet } from '../../src/components/send/SendSheet';
 import { haptics } from '../../src/lib/haptics';
 import { useSendAuth } from '../../src/hooks/useSendAuth';
 import { EnterSection } from '../../src/lib/animations';
+import { useChainsStore, calculateFiatFeeNGN } from '../../src/store/chains.store';
 
-/** Flat fee shown to the user and added on top of the amount (matches the API's ₦20 payout fee). */
-const NGN_FEE = 20;
 const MIN_NGN = 100;
 const QUICK_AMOUNTS = [1000, 2000, 5000, 10000, 20000, 50000];
 const RECENT_PREVIEW = 6;
@@ -102,10 +101,12 @@ export default function SendNgnScreen() {
   const cleanAccount = accountNumber.replace(/\D/g, '');
   const accountComplete = cleanAccount.length === 10;
 
+  const fees = useChainsStore((s) => s.fees);
   const numericBalance = parseFloat(String(balanceUSDC)) || 0;
   const balanceNGN = numericBalance * rateNGN;
   const numericAmount = parseFloat(amountText.replace(/,/g, '')) || 0;
-  const totalNGN = numericAmount + (numericAmount > 0 ? NGN_FEE : 0);
+  const activeFeeNGN = calculateFiatFeeNGN(numericAmount, fees);
+  const totalNGN = numericAmount + (numericAmount > 0 ? activeFeeNGN : 0);
 
   const amountError = useMemo(() => {
     if (numericAmount > 0 && numericAmount < MIN_NGN) return `Minimum transfer is ${fmtNgn(MIN_NGN)}`;
@@ -588,7 +589,7 @@ export default function SendNgnScreen() {
             <EnterSection index={4}>
               <SummaryCard
                 rows={[
-                  { label: 'Fee', value: fmtNgn(NGN_FEE) },
+                  { label: 'Fee', value: fmtNgn(activeFeeNGN) },
                   { label: 'Total debit', value: fmtNgn(totalNGN), total: true },
                 ]}
               />
@@ -657,7 +658,7 @@ export default function SendNgnScreen() {
             { label: 'Account name', value: accountName || '' },
             { label: 'Account number', value: cleanAccount },
             { label: 'Amount', value: fmtNgn(numericAmount) },
-            { label: 'Fee', value: fmtNgn(NGN_FEE) },
+            { label: 'Fee', value: fmtNgn(activeFeeNGN) },
             { label: 'Total debit', value: fmtNgn(totalNGN), total: true },
           ]}
         />

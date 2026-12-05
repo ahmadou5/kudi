@@ -16,9 +16,12 @@ import {
   loadDrips,
   loadTreasury,
   loadSweepHealth,
+  loadFeeConfig,
+  updateFeeConfig,
   AdminSettings,
   AdminSweepConfig,
   AdminIdentityProviderConfig,
+  AdminFeeConfig,
   DripLedger,
   TreasurySnapshot,
   SweepHealth,
@@ -57,12 +60,14 @@ import {
   Sliders,
   Coins,
   FileText,
+  Percent,
 } from 'lucide-react';
 
-type SettingsTab = 'general' | 'treasury' | 'compliance' | 'infra' | 'audit';
+type SettingsTab = 'general' | 'fees' | 'treasury' | 'compliance' | 'infra' | 'audit';
 
 const SETTINGS_TABS: Array<{ id: SettingsTab; label: string; Icon: React.ElementType }> = [
   { id: 'general', label: 'General & Maintenance', Icon: Sliders },
+  { id: 'fees', label: 'Withdrawal Fees', Icon: Percent },
   { id: 'treasury', label: 'Treasury & Sweeps', Icon: Coins },
   { id: 'compliance', label: 'Compliance & KYC', Icon: ShieldCheck },
   { id: 'infra', label: 'Infrastructure', Icon: Server },
@@ -118,6 +123,22 @@ function SettingsPageInner() {
     SUMSUB: false,
   });
   const [identityUpdatedAt, setIdentityUpdatedAt] = useState<string | null>(null);
+
+  // Withdrawal Fee config state (Fiat NGN + Crypto USDC + per-chain overrides)
+  const [fiatFlatNGN, setFiatFlatNGN] = useState('20');
+  const [fiatPercent, setFiatPercent] = useState('0');
+  const [fiatMinNGN, setFiatMinNGN] = useState('0');
+  const [fiatMaxNGN, setFiatMaxNGN] = useState('');
+  const [cryptoFlatUSDC, setCryptoFlatUSDC] = useState('0.01');
+  const [cryptoPercent, setCryptoPercent] = useState('0');
+  const [cryptoMinUSDC, setCryptoMinUSDC] = useState('0');
+  const [cryptoMaxUSDC, setCryptoMaxUSDC] = useState('');
+  const [solanaFlatOverride, setSolanaFlatOverride] = useState('');
+  const [monadFlatOverride, setMonadFlatOverride] = useState('');
+  const [stellarFlatOverride, setStellarFlatOverride] = useState('');
+  const [feeUpdatedAt, setFeeUpdatedAt] = useState<string | null>(null);
+  const [feeSaving, setFeeSaving] = useState(false);
+  const [feeBanner, setFeeBanner] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
   const [identityWarning, setIdentityWarning] = useState<string | null>(null);
   const [identitySaving, setIdentitySaving] = useState(false);
 
@@ -181,8 +202,9 @@ function SettingsPageInner() {
       loadDrips(),
       loadSweepHealth(),
       loadIdentityProviderConfig(),
+      loadFeeConfig(),
     ]).then(
-      ([systemData, maintData, sweepData, treasuryData, dripsData, healthData, identityData]) => {
+      ([systemData, maintData, sweepData, treasuryData, dripsData, healthData, identityData, feeData]) => {
         setSettings(systemData);
         setAutoFailover(systemData.autoFailoverEnabled);
         const limitStr = systemData.maxDailySpendLimitNGN.toString();
@@ -192,6 +214,22 @@ function SettingsPageInner() {
         setDripLedger(dripsData);
         setSweepHealth(healthData);
         applyIdentityConfig(identityData);
+
+        if (feeData) {
+          setFiatFlatNGN(String(feeData.fiatWithdrawal?.flatNGN ?? 20));
+          setFiatPercent(String(feeData.fiatWithdrawal?.percent ?? 0));
+          setFiatMinNGN(String(feeData.fiatWithdrawal?.minNGN ?? 0));
+          setFiatMaxNGN(feeData.fiatWithdrawal?.maxNGN != null ? String(feeData.fiatWithdrawal.maxNGN) : '');
+          setCryptoFlatUSDC(String(feeData.cryptoWithdrawal?.flatUSDC ?? 0.01));
+          setCryptoPercent(String(feeData.cryptoWithdrawal?.percent ?? 0));
+          setCryptoMinUSDC(String(feeData.cryptoWithdrawal?.minUSDC ?? 0));
+          setCryptoMaxUSDC(feeData.cryptoWithdrawal?.maxUSDC != null ? String(feeData.cryptoWithdrawal.maxUSDC) : '');
+          const ov = feeData.cryptoWithdrawal?.chainOverrides || {};
+          setSolanaFlatOverride(ov.solana?.flatUSDC !== undefined ? String(ov.solana.flatUSDC) : '');
+          setMonadFlatOverride(ov.monad?.flatUSDC !== undefined ? String(ov.monad.flatUSDC) : '');
+          setStellarFlatOverride(ov.stellar?.flatUSDC !== undefined ? String(ov.stellar.flatUSDC) : '');
+          if (feeData.updatedAt) setFeeUpdatedAt(feeData.updatedAt);
+        }
 
         if (maintData) {
           setMaintenanceEnabled(Boolean(maintData.enabled));
@@ -1033,6 +1071,306 @@ function SettingsPageInner() {
               </div>
             )}
           </Card>
+        </div>
+      )}
+
+      {/* ─── TAB 1b: WITHDRAWAL FEES ─── */}
+      {activeTab === 'fees' && (
+        <div className="space-y-5">
+          {feeBanner && (
+            <div
+              className={`rounded-xl border px-4 py-2.5 text-xs font-medium flex items-center justify-between gap-3 ${
+                feeBanner.tone === 'success'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                  : 'border-destructive/30 bg-destructive/10 text-red-700 dark:text-destructive'
+              }`}
+            >
+              <span>{feeBanner.message}</span>
+              <button
+                type="button"
+                onClick={() => setFeeBanner(null)}
+                className="text-xs underline cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            {/* Fiat (NGN) Withdrawal Fee */}
+            <Card
+              title="Fiat (NGN) Withdrawal Fee"
+              subtitle="Applied to NGN bank payouts and off-ramp cashouts. Broadcast live to the Wallet app."
+            >
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block">
+                      Flat Fee (₦ NGN)
+                    </label>
+                    <Input
+                      type="number"
+                      step="1"
+                      min="0"
+                      mono
+                      value={fiatFlatNGN}
+                      onChange={(e) => setFiatFlatNGN(e.target.value)}
+                      placeholder="20"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block">
+                      Percentage Fee (%)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.05"
+                      min="0"
+                      max="25"
+                      mono
+                      value={fiatPercent}
+                      onChange={(e) => setFiatPercent(e.target.value)}
+                      placeholder="0"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block">
+                      Min Fee (₦ NGN)
+                    </label>
+                    <Input
+                      type="number"
+                      step="1"
+                      min="0"
+                      mono
+                      value={fiatMinNGN}
+                      onChange={(e) => setFiatMinNGN(e.target.value)}
+                      placeholder="0"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block">
+                      Max Cap (₦, optional)
+                    </label>
+                    <Input
+                      type="number"
+                      step="1"
+                      min="0"
+                      mono
+                      value={fiatMaxNGN}
+                      onChange={(e) => setFiatMaxNGN(e.target.value)}
+                      placeholder="No cap"
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs font-mono flex items-center justify-between">
+                  <span className="text-muted-foreground">Preview on ₦50,000 payout:</span>
+                  <span className="font-bold text-foreground">
+                    ₦
+                    {(() => {
+                      const flat = Number(fiatFlatNGN) || 0;
+                      const pct = Number(fiatPercent) || 0;
+                      const min = Number(fiatMinNGN) || 0;
+                      const max = fiatMaxNGN.trim() !== '' ? Number(fiatMaxNGN) : null;
+                      let fee = flat + 50000 * (pct / 100);
+                      if (min > 0) fee = Math.max(fee, min);
+                      if (max !== null && Number.isFinite(max)) fee = Math.min(fee, max);
+                      return fee.toLocaleString('en-NG', { maximumFractionDigits: 2 });
+                    })()}
+                  </span>
+                </div>
+              </div>
+            </Card>
+
+            {/* Crypto Withdrawal Fee */}
+            <Card
+              title="Crypto Withdrawal Fee"
+              subtitle="Applied to on-chain sends (Solana, Monad/EVM, Stellar). Supports optional per-chain flat overrides."
+            >
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block">
+                      Default Flat Fee (USDC)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      mono
+                      value={cryptoFlatUSDC}
+                      onChange={(e) => setCryptoFlatUSDC(e.target.value)}
+                      placeholder="0.01"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block">
+                      Percentage Fee (%)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.05"
+                      min="0"
+                      max="25"
+                      mono
+                      value={cryptoPercent}
+                      onChange={(e) => setCryptoPercent(e.target.value)}
+                      placeholder="0"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block">
+                      Min Fee (USDC)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      mono
+                      value={cryptoMinUSDC}
+                      onChange={(e) => setCryptoMinUSDC(e.target.value)}
+                      placeholder="0"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-[11px] font-mono uppercase tracking-wider text-muted-foreground block">
+                      Max Cap (USDC, optional)
+                    </label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      mono
+                      value={cryptoMaxUSDC}
+                      onChange={(e) => setCryptoMaxUSDC(e.target.value)}
+                      placeholder="No cap"
+                    />
+                  </div>
+                </div>
+
+                <div className="pt-2 border-t border-border/60 space-y-2">
+                  <span className="text-[10.5px] font-mono uppercase tracking-wider text-muted-foreground block">
+                    Per-Chain Flat Override (USDC — leave blank to use default)
+                  </span>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[10.5px] font-mono text-muted-foreground">Solana</label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        mono
+                        value={solanaFlatOverride}
+                        onChange={(e) => setSolanaFlatOverride(e.target.value)}
+                        placeholder={cryptoFlatUSDC || '0.01'}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10.5px] font-mono text-muted-foreground">Monad</label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        mono
+                        value={monadFlatOverride}
+                        onChange={(e) => setMonadFlatOverride(e.target.value)}
+                        placeholder={cryptoFlatUSDC || '0.01'}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10.5px] font-mono text-muted-foreground">Stellar</label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        mono
+                        value={stellarFlatOverride}
+                        onChange={(e) => setStellarFlatOverride(e.target.value)}
+                        placeholder={cryptoFlatUSDC || '0.01'}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs font-mono flex items-center justify-between">
+                  <span className="text-muted-foreground">Preview on $100 crypto send:</span>
+                  <span className="font-bold text-foreground">
+                    $
+                    {(() => {
+                      const flat = Number(cryptoFlatUSDC) || 0;
+                      const pct = Number(cryptoPercent) || 0;
+                      const min = Number(cryptoMinUSDC) || 0;
+                      const max = cryptoMaxUSDC.trim() !== '' ? Number(cryptoMaxUSDC) : null;
+                      let fee = flat + 100 * (pct / 100);
+                      if (min > 0) fee = Math.max(fee, min);
+                      if (max !== null && Number.isFinite(max)) fee = Math.min(fee, max);
+                      return fee.toFixed(4).replace(/\.?0+$/, '');
+                    })()}{' '}
+                    USDC
+                  </span>
+                </div>
+              </div>
+            </Card>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-5 py-3.5">
+            <div className="text-xs text-muted-foreground font-mono">
+              {feeUpdatedAt
+                ? `Last updated: ${new Date(feeUpdatedAt).toLocaleString()}`
+                : 'Using default fee schedule (₦20 fiat · $0.01 crypto)'}
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={feeSaving}
+              onClick={async () => {
+                setFeeSaving(true);
+                setFeeBanner(null);
+                try {
+                  const chainOverrides: Record<string, { flatUSDC?: number }> = {};
+                  if (solanaFlatOverride.trim() !== '') chainOverrides.solana = { flatUSDC: Number(solanaFlatOverride) };
+                  if (monadFlatOverride.trim() !== '') chainOverrides.monad = { flatUSDC: Number(monadFlatOverride) };
+                  if (stellarFlatOverride.trim() !== '') chainOverrides.stellar = { flatUSDC: Number(stellarFlatOverride) };
+
+                  const saved: AdminFeeConfig = await updateFeeConfig({
+                    fiatWithdrawal: {
+                      flatNGN: Number(fiatFlatNGN) || 0,
+                      percent: Number(fiatPercent) || 0,
+                      minNGN: Number(fiatMinNGN) || 0,
+                      maxNGN: fiatMaxNGN.trim() !== '' ? Number(fiatMaxNGN) : null,
+                    },
+                    cryptoWithdrawal: {
+                      flatUSDC: Number(cryptoFlatUSDC) || 0,
+                      percent: Number(cryptoPercent) || 0,
+                      minUSDC: Number(cryptoMinUSDC) || 0,
+                      maxUSDC: cryptoMaxUSDC.trim() !== '' ? Number(cryptoMaxUSDC) : null,
+                      chainOverrides,
+                    },
+                  });
+                  if (saved.updatedAt) setFeeUpdatedAt(saved.updatedAt);
+                  setFeeBanner({
+                    tone: 'success',
+                    message: 'Withdrawal fee schedule saved & broadcast live to all connected apps.',
+                  });
+                } catch (err) {
+                  setFeeBanner({
+                    tone: 'error',
+                    message: err instanceof Error ? err.message : 'Failed to save withdrawal fees.',
+                  });
+                } finally {
+                  setFeeSaving(false);
+                }
+              }}
+            >
+              Save Fee Schedule
+            </Button>
+          </div>
         </div>
       )}
 

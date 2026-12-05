@@ -44,17 +44,37 @@ export function mapApiTransactions(
         : 'payout';
 
     const rawChain = (tx.metadata?.chain || tx.chain || '').toLowerCase();
+    const isStellar = rawChain.includes('stellar') || rawChain === 'xlm';
     const isMonad =
-      rawChain.includes('monad') ||
-      tx.currency === 'AUSD' ||
-      tx.metadata?.tokenSymbol === 'AUSD' ||
-      String(tx.metadata?.title || '').includes('AUSD');
+      !isStellar &&
+      (rawChain.includes('monad') ||
+        tx.currency === 'AUSD' ||
+        tx.metadata?.tokenSymbol === 'AUSD' ||
+        String(tx.metadata?.title || '').includes('AUSD'));
+    const isCustomChain =
+      !isStellar &&
+      !isMonad &&
+      rawChain.length > 0 &&
+      !rawChain.includes('solana');
     const isSolana =
-      rawChain.includes('solana') || tx.currency === 'USDC' || (!isMonad && isDeposit);
+      !isStellar &&
+      !isMonad &&
+      !isCustomChain &&
+      (rawChain.includes('solana') || tx.currency === 'USDC' || isDeposit);
 
     const isBankPayout = direction === 'payout';
-    const tokenSymbol = isMonad ? 'AUSD' : isBankPayout ? 'NGN' : tx.currency || 'USDC';
-    const chainName = isMonad ? 'monad' : isSolana ? 'solana' : '';
+    const tokenSymbol = isBankPayout
+      ? 'NGN'
+      : tx.metadata?.tokenSymbol || (isMonad ? 'AUSD' : tx.currency || 'USDC');
+    const chainName = isStellar
+      ? 'stellar'
+      : isMonad
+        ? 'monad'
+        : isCustomChain
+          ? rawChain
+          : isSolana
+            ? 'solana'
+            : '';
 
     const rawAmount =
       typeof tx.amount === 'number' ? tx.amount.toFixed(2) : String(tx.amount || '0.00');
@@ -67,8 +87,16 @@ export function mapApiTransactions(
     const defaultTitle = isDeposit
       ? `${tokenSymbol} Deposit`
       : isCryptoSend
-        ? `Send to ${(tx.metadata?.chain || 'solana').toUpperCase()}`
+        ? `Send to ${(tx.metadata?.chain || chainName || 'solana').toUpperCase()}`
         : 'Bank Payout';
+
+    const defaultDepositSubtitle = isStellar
+      ? 'Stellar Network'
+      : isMonad
+        ? 'Monad Testnet'
+        : isCustomChain
+          ? `${rawChain.toUpperCase()} Network`
+          : 'Solana Network';
 
     return {
       id: ref || `tx_${idx}`,
@@ -78,7 +106,7 @@ export function mapApiTransactions(
       subtitle:
         tx.metadata?.subtitle ||
         (isDeposit
-          ? `${isMonad ? 'Monad Testnet' : 'Solana Network'}`
+          ? defaultDepositSubtitle
           : isCryptoSend && tx.metadata?.toAddress
             ? `${String(tx.metadata.toAddress).slice(0, 6)}...${String(tx.metadata.toAddress).slice(-4)}`
             : `${tx.currency || 'NGN'} Transfer`),

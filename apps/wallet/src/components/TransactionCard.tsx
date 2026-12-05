@@ -74,14 +74,21 @@ function detectProvider(item: TransactionData): BrandProvider {
   return 'generic';
 }
 
-function detectChain(item: TransactionData): 'monad' | 'solana' | null {
+function detectChain(item: TransactionData): string | null {
   if (item.chain) {
     const c = item.chain.toLowerCase();
+    if (c.includes('stellar') || c === 'xlm') return 'stellar';
     if (c.includes('monad')) return 'monad';
-    if (c.includes('solana')) return 'solana';
+    if (c.includes('solana') || c === 'sol') return 'solana';
+    if (c.trim().length > 0) return c.trim();
   }
   const text = `${item.title} ${item.subtitle || ''} ${item.amount}`.toLowerCase();
+  if (text.includes('stellar') || text.includes('xlm')) return 'stellar';
   if (text.includes('monad') || text.includes('ausd')) return 'monad';
+  if (text.includes('base')) return 'base';
+  if (text.includes('polygon')) return 'polygon';
+  if (text.includes('arbitrum')) return 'arbitrum';
+  if (text.includes('optimism')) return 'optimism';
   if (text.includes('solana') || text.includes('usdc')) return 'solana';
   return null;
 }

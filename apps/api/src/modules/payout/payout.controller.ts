@@ -6,6 +6,7 @@ import { validateCryptoAddress } from '@kudi/chains-core';
 import { LedgerService } from '../../services/ledgerService';
 import { RateService } from '../../services/rateService';
 import { ChainRegistryService } from '../../services/chainRegistryService';
+import { getFeeConfig, extractFiatFeeFromGrossNGN, calculateCryptoFeeUSDC } from '../../services/feeConfigService';
 import { errorResponse, successResponse } from '../../utils/response';
 import { verifyPin, generateReference } from '../../utils/hash';
 import { getAuthenticatedUser } from '../../utils/authGuards';
@@ -59,16 +60,21 @@ export class PayoutController {
 
     const currentRate = this.rateService.getCurrentRate();
     const tier = user?.kycTier || KYCTier.UNVERIFIED;
+    const feeCfg = await getFeeConfig();
     const dailyLimit = { ...buildDailyLimitCheck(tier, amountUSDC, currentRate), sourceType: 'BANK_PAYOUT' };
-    const amountNGN = dailyLimit.amountNGN;
+    const grossAmountNGN = dailyLimit.amountNGN;
+    const { feeNGN, netAmountNGN: amountNGN } = extractFiatFeeFromGrossNGN(grossAmountNGN, feeCfg);
 
-    const singleLimitCheck = buildSingleLimitCheck(tier, amountNGN);
+    const singleLimitCheck = buildSingleLimitCheck(tier, grossAmountNGN);
     if (singleLimitCheck.singleLimitNGN <= 0 || singleLimitCheck.amountNGN > singleLimitCheck.singleLimitNGN) {
       return reply.status(403).send(errorResponse(
         'SINGLE_LIMIT_EXCEEDED',
         formatSingleLimitMessage(singleLimitCheck.amountNGN, singleLimitCheck.singleLimitNGN, tier),
         403
       ));
+    }
+    if (amountNGN <= 0) {
+      return reply.status(400).send(errorResponse('AMOUNT_TOO_SMALL', `Payout amount must exceed the ₦${feeNGN} withdrawal fee`));
     }
 
     const reference = generateReference('KUDI_SPEND');
@@ -119,6 +125,7 @@ export class PayoutController {
           title: 'Bank Payout',
           subtitle: `${accountName || 'Bank Transfer'} (${accountNumber || ''})`,
           amountNGN,
+          feeNGN,
           exchangeRateNGN: currentRate,
           recipientBankCode: bankCode,
           onChainTxHash,
@@ -313,11 +320,9 @@ export class PayoutController {
       chain: string;
       feeUSDC?: number;
     };
-    const feeUSDC = typeof requestedFeeUSDC === 'number' && Number.isFinite(requestedFeeUSDC) && requestedFeeUSDC > 0
-      ? requestedFeeUSDC
-      : apiConfig.USDC_FEE ?? 0.01;
-
     const numAmountUSDC = typeof amountUSDC === 'number' ? amountUSDC : parseFloat(String(amountUSDC || 0)) || 0;
+    const feeCfg = await getFeeConfig();
+    const feeUSDC = calculateCryptoFeeUSDC(numAmountUSDC, chain, feeCfg);
 
     // 1. PIN verification
     const userId = authUser?.userId;
@@ -583,7 +588,7 @@ await prisma.transferMetadata.create({
       amountUSDC: spend.amountUSDC,
       exchangeRateNGN: spend.exchangeRateNGN,
       amountNGN: spend.amountNGN,
-      feeNGN: 0,
+      feeNGN: spend.feeNGN ?? 0,
       recipientBank: spend.recipientBankCode === '058' ? 'GTBank' : spend.recipientBankCode,
       recipientAccountNumber: spend.recipientAccountNumber,
       recipientAccountName: spend.recipientAccountName,
@@ -713,7 +718,8 @@ await prisma.transferMetadata.create({
       // sendCrypto always adds a fee transfer (sender -> treasury) regardless of
       // gas payment mode — the old 0.001 TREASURY_FEE_PAYER-only guess drifted
       // from the actual fee and left the ledger inflated.
-      const feeUSDC = apiConfig.USDC_FEE ?? 0.01;
+      const feeCfg = await getFeeConfig();
+      const feeUSDC = calculateCryptoFeeUSDC(body.amountUSDC, chain, feeCfg);
       const totalDebitUSDC = Math.round((body.amountUSDC + feeUSDC) * 1e6) / 1e6;
 
       await this.ledgerService.debitBalanceAtomic({
@@ -759,9 +765,8 @@ await prisma.transferMetadata.create({
       if (body.type === 'NGN_PAYOUT') {
         // Convert USDC to NGN
         const rate = this.rateService.getCurrentRate();
-        const amountNGN = Math.floor(body.amountUSDC * rate);
-        const feeNGN = 20; // ₦20 flat fee
-        const netAmountNGN = amountNGN - feeNGN;
+        const grossAmountNGN = Math.floor(body.amountUSDC * rate);
+        const { feeNGN, netAmountNGN } = extractFiatFeeFromGrossNGN(grossAmountNGN, feeCfg);
 
         // Use existing payout provider failover
         const transferRes = await this.paymentRegistry.initiateTransferWithFailover({

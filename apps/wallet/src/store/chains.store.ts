@@ -101,16 +101,41 @@ export const DEFAULT_CHAINS: PublicChainConfig[] = [
   },
 ];
 
+export interface FeeConfig {
+  fiatWithdrawal: {
+    flatNGN: number;
+    percent: number;
+    minNGN: number;
+    maxNGN: number | null;
+  };
+  cryptoWithdrawal: {
+    flatUSDC: number;
+    percent: number;
+    minUSDC: number;
+    maxUSDC: number | null;
+    chainOverrides?: Record<string, { flatUSDC?: number; percent?: number }>;
+  };
+  updatedAt?: string;
+}
+
+export const DEFAULT_FEE_CONFIG: FeeConfig = {
+  fiatWithdrawal: { flatNGN: 20, percent: 0, minNGN: 0, maxNGN: null },
+  cryptoWithdrawal: { flatUSDC: 0.01, percent: 0, minUSDC: 0, maxUSDC: null, chainOverrides: {} },
+};
+
 export interface ChainsState {
   chains: PublicChainConfig[];
+  fees: FeeConfig;
   isHydrated: boolean;
   isLoading: boolean;
   hydrate: () => Promise<void>;
   setChains: (chains: PublicChainConfig[]) => void;
+  setFees: (fees: FeeConfig) => void;
 }
 
 export const useChainsStore = create<ChainsState>()((set) => ({
   chains: DEFAULT_CHAINS,
+  fees: DEFAULT_FEE_CONFIG,
   isHydrated: false,
   isLoading: false,
 
@@ -124,11 +149,13 @@ export const useChainsStore = create<ChainsState>()((set) => ({
       }
       const json = await res.json();
       const incoming = json?.data?.chains;
-      if (Array.isArray(incoming) && incoming.length > 0) {
-        set({ chains: incoming, isHydrated: true, isLoading: false });
-      } else {
-        set({ isHydrated: true, isLoading: false });
-      }
+      const incomingFees = json?.data?.fees;
+      set((state) => ({
+        chains: Array.isArray(incoming) && incoming.length > 0 ? incoming : state.chains,
+        fees: incomingFees && typeof incomingFees === 'object' ? incomingFees : state.fees,
+        isHydrated: true,
+        isLoading: false,
+      }));
     } catch {
       set({ isLoading: false });
     }
@@ -139,7 +166,41 @@ export const useChainsStore = create<ChainsState>()((set) => ({
       set({ chains, isHydrated: true });
     }
   },
+
+  setFees: (fees: FeeConfig) => {
+    if (fees && typeof fees === 'object') {
+      set({ fees });
+    }
+  },
 }));
+
+export function calculateFiatFeeNGN(netAmountNGN: number, fees: FeeConfig = DEFAULT_FEE_CONFIG): number {
+  const { flatNGN, percent, minNGN, maxNGN } = fees.fiatWithdrawal || DEFAULT_FEE_CONFIG.fiatWithdrawal;
+  const amt = Number.isFinite(netAmountNGN) && netAmountNGN > 0 ? netAmountNGN : 0;
+  let fee = flatNGN + amt * (percent / 100);
+  if (minNGN > 0) fee = Math.max(fee, minNGN);
+  if (maxNGN !== null && maxNGN !== undefined && maxNGN >= 0) fee = Math.min(fee, maxNGN);
+  return Math.round(fee * 100) / 100;
+}
+
+export function calculateCryptoFeeUSDC(
+  amountUSDC: number,
+  chain: string,
+  fees: FeeConfig = DEFAULT_FEE_CONFIG
+): number {
+  const { flatUSDC, percent, minUSDC, maxUSDC, chainOverrides } =
+    fees.cryptoWithdrawal || DEFAULT_FEE_CONFIG.cryptoWithdrawal;
+  const slug = (chain || '').trim().toLowerCase();
+  const normalizedSlug = slug === 'monad-testnet' ? 'monad' : slug.startsWith('stellar') ? 'stellar' : slug;
+  const override = chainOverrides?.[normalizedSlug] || chainOverrides?.[slug];
+  const effectiveFlat = override?.flatUSDC ?? flatUSDC;
+  const effectivePct = override?.percent ?? percent;
+  const amt = Number.isFinite(amountUSDC) && amountUSDC > 0 ? amountUSDC : 0;
+  let fee = effectiveFlat + amt * (effectivePct / 100);
+  if (minUSDC > 0) fee = Math.max(fee, minUSDC);
+  if (maxUSDC !== null && maxUSDC !== undefined && maxUSDC >= 0) fee = Math.min(fee, maxUSDC);
+  return Math.round(fee * 1e4) / 1e4;
+}
 
 // ─── Selectors & Helpers ──────────────────────────────────────────────────────
 
