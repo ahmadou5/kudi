@@ -9,6 +9,8 @@ const optionalUrl = z.preprocess(emptyStringToUndefined, z.string().url().option
 
 const evmAddressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/, 'Invalid EVM address');
 const solanaAddressSchema = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, 'Invalid Solana address');
+const stellarAddressSchema = z.string().regex(/^G[A-Z2-7]{55}$/, 'Invalid Stellar address');
+const stellarOrLegacyPubkeySchema = z.union([stellarAddressSchema, solanaAddressSchema]);
 
 const apiEnvSchema = z
   .object({
@@ -27,15 +29,27 @@ const apiEnvSchema = z
     MONAD_RPC_URL: z.string().url().default('https://testnet-rpc.monad.xyz'),
     MONAD_RPC_URL_FALLBACK: optionalUrl,
     USDC_MINT_ADDRESS: solanaAddressSchema,
+    USDT_MINT_ADDRESS: z.preprocess(emptyStringToUndefined, solanaAddressSchema.optional()),
     AUSD_TOKEN_ADDRESS: evmAddressSchema,
     MONAD_CHAIN_ID: z.coerce.number().int().positive().default(10143),
     SOLANA_CAIP2: z.string().default('solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1'),
+
+    // Stellar network config
+    STELLAR_HORIZON_URL: z.string().url().default('https://horizon-testnet.stellar.org'),
+    STELLAR_HORIZON_URL_FALLBACK: optionalUrl,
+    STELLAR_NETWORK: z.enum(['testnet', 'public']).default('testnet'),
+    STELLAR_USDC_ISSUER: z.preprocess(
+      emptyStringToUndefined,
+      stellarAddressSchema.default('GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5')
+    ),
+    KUDI_TREASURY_STELLAR_ADDRESS: z.preprocess(emptyStringToUndefined, stellarAddressSchema.optional()),
+    KUDI_STELLAR_TREASURY_WALLET_ID: z.string().optional(),
 
     // Three-chain sponsorship configuration (pila pattern)
     PRIVY_SOLANA_GAS_WALLET_ID: z.string(),
     PRIVY_SOLANA_GAS_WALLET_PUBKEY: solanaAddressSchema,
     PRIVY_STELLAR_GAS_WALLET_ID: z.string(),
-    PRIVY_STELLAR_GAS_WALLET_PUBKEY: solanaAddressSchema,
+    PRIVY_STELLAR_GAS_WALLET_PUBKEY: stellarOrLegacyPubkeySchema,
     PRIVY_EVM_GAS_WALLET_ID: z.string(),
     PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID: z.string(),
     PRIVY_EVM_FEES_WALLET_ID: z.string(),
@@ -158,14 +172,24 @@ const workerEnvSchema = z.object({
   MONAD_RPC_URL: z.string().url().default('https://testnet-rpc.monad.xyz'),
   MONAD_RPC_URL_FALLBACK: optionalUrl,
   USDC_MINT_ADDRESS: solanaAddressSchema,
+  USDT_MINT_ADDRESS: z.preprocess(emptyStringToUndefined, solanaAddressSchema.optional()),
   AUSD_TOKEN_ADDRESS: evmAddressSchema,
   MONAD_CHAIN_ID: z.coerce.number().int().positive().default(10143),
   SOLANA_RPC_URL: z.string().url().default('https://api.devnet.solana.com'),
   SOLANA_RPC_URL_FALLBACK: optionalUrl,
+  STELLAR_HORIZON_URL: z.string().url().default('https://horizon-testnet.stellar.org'),
+  STELLAR_HORIZON_URL_FALLBACK: optionalUrl,
+  STELLAR_NETWORK: z.enum(['testnet', 'public']).default('testnet'),
+  STELLAR_USDC_ISSUER: z.preprocess(
+    emptyStringToUndefined,
+    stellarAddressSchema.default('GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5')
+  ),
+  KUDI_TREASURY_STELLAR_ADDRESS: z.preprocess(emptyStringToUndefined, stellarAddressSchema.optional()),
+  KUDI_STELLAR_TREASURY_WALLET_ID: z.string().optional(),
   PRIVY_SOLANA_GAS_WALLET_ID: z.string(),
   PRIVY_SOLANA_GAS_WALLET_PUBKEY: solanaAddressSchema,
   PRIVY_STELLAR_GAS_WALLET_ID: z.string(),
-  PRIVY_STELLAR_GAS_WALLET_PUBKEY: solanaAddressSchema,
+  PRIVY_STELLAR_GAS_WALLET_PUBKEY: stellarOrLegacyPubkeySchema,
   PRIVY_EVM_GAS_WALLET_ID: z.string(),
   PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID: z.string(),
   PRIVY_EVM_FEES_WALLET_ID: z.string(),
@@ -320,6 +344,11 @@ export function isValidSolanaAddress(value: string | undefined): value is string
 /** True for a real EVM address: 0x + 40 hex chars. */
 export function isValidEvmAddress(value: string | undefined): value is string {
   return !!value && /^0x[0-9a-fA-F]{40}$/.test(value.trim());
+}
+
+/** True for a Stellar StrKey public key: G + 55 base32 chars. */
+export function isValidStellarAddress(value: string | undefined): value is string {
+  return !!value && /^G[A-Z2-7]{55}$/.test(value.trim());
 }
 
 const PLACEHOLDER_HINT = /(\.\.\.|kudi|treasury|ausd|xxxx|your_|example|placeholder|test_|todo|changeme)/i;

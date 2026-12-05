@@ -83,7 +83,21 @@ export interface PaymentProvider {
 
 export enum ChainType {
   SOLANA = 'solana',
-  EVM = 'evm'
+  EVM = 'evm',
+  STELLAR = 'stellar'
+}
+
+export interface ChainTokenConfig {
+  symbol: string;
+  name: string;
+  /** ERC-20 contract address, Solana SPL mint address, or Stellar asset issuer (G... address). */
+  contractAddress: string;
+  decimals: number;
+  logoUrl?: string;
+  enabled: boolean;
+  depositsEnabled: boolean;
+  withdrawalsEnabled: boolean;
+  isDefault?: boolean;
 }
 
 export interface EVMChainConfig {
@@ -92,9 +106,10 @@ export interface EVMChainConfig {
   chainId: number;
   type: ChainType.EVM;
   rpcUrl: string;
-  tokenContractAddress: string; // USDC/AUSD contract address
+  tokenContractAddress: string; // Primary USDC/AUSD contract address
   tokenSymbol: string;
   tokenDecimals: number;
+  tokens?: ChainTokenConfig[];
   confirmationThreshold: number;
   enabled: boolean;
 }
@@ -106,18 +121,34 @@ export interface SolanaChainConfig {
   rpcUrl: string;
   rpcUrlFallback?: string;
   usdcMintAddress: string;
+  tokens?: ChainTokenConfig[];
   confirmationThreshold: number;
   enabled: boolean;
 }
 
-export type ChainConfig = EVMChainConfig | SolanaChainConfig;
+export interface StellarChainConfig {
+  id: string;
+  name: string;
+  type: ChainType.STELLAR;
+  horizonUrl: string;
+  horizonUrlFallback?: string;
+  network: 'testnet' | 'public';
+  usdcIssuer: string;
+  tokens?: ChainTokenConfig[];
+  confirmationThreshold: number;
+  enabled: boolean;
+}
+
+export type ChainConfig = EVMChainConfig | SolanaChainConfig | StellarChainConfig;
 
 export interface RuntimeChainConfig {
   id: string;
   name: string;
   shortName: string;
-  type: 'SOLANA' | 'EVM';
+  type: 'SOLANA' | 'EVM' | 'STELLAR';
   evmChainId?: number;
+  stellarNetwork?: 'testnet' | 'public';
+  gasSponsored?: boolean;
   enabled: boolean;
   depositsEnabled: boolean;
   withdrawalsEnabled: boolean;
@@ -126,13 +157,14 @@ export interface RuntimeChainConfig {
   tokenContractAddress: string;
   tokenSymbol: string;
   tokenDecimals: number;
+  tokens?: ChainTokenConfig[];
   treasuryAddress: string;
   confirmationThreshold: number;
   explorerTxUrlTemplate: string;
   explorerName?: string;
   color?: string;
   logoUrl?: string;
-  minDeposit?: string;
+  minDeposit?: string | number;
   speed?: string;
   isDefault?: boolean;
 }

@@ -1,11 +1,14 @@
 import { apiConfig } from '@kudi/config';
+import type { ChainTokenConfig } from '@kudi/types';
 import { prisma } from '../lib/prisma';
 import type { Server as SocketIOServer } from 'socket.io';
 
 export const CHAIN_REGISTRY_CONFIG_KEY = 'chain_registry';
 
-export type ChainKind = 'SOLANA' | 'EVM';
+export type ChainKind = 'SOLANA' | 'EVM' | 'STELLAR';
 export type ChainMode = 'SINGLE' | 'MULTI';
+
+export type { ChainTokenConfig };
 
 export interface RuntimeChainConfig {
   id: string;
@@ -13,6 +16,8 @@ export interface RuntimeChainConfig {
   shortName: string;
   type: ChainKind;
   evmChainId?: number;
+  stellarNetwork?: 'testnet' | 'public';
+  gasSponsored?: boolean;
   enabled: boolean;
   depositsEnabled: boolean;
   withdrawalsEnabled: boolean;
@@ -21,6 +26,7 @@ export interface RuntimeChainConfig {
   tokenContractAddress: string;
   tokenSymbol: string;
   tokenDecimals: number;
+  tokens: ChainTokenConfig[];
   treasuryAddress: string;
   confirmationThreshold: number;
   explorerTxUrlTemplate: string;
@@ -41,6 +47,25 @@ export interface ToggleChainPatch {
   enabled?: boolean;
   depositsEnabled?: boolean;
   withdrawalsEnabled?: boolean;
+  gasSponsored?: boolean;
+}
+
+export interface ToggleChainTokenPatch {
+  enabled?: boolean;
+  depositsEnabled?: boolean;
+  withdrawalsEnabled?: boolean;
+}
+
+export interface AddChainTokenInput {
+  symbol: string;
+  name?: string;
+  contractAddress: string;
+  decimals?: number;
+  logoUrl?: string;
+  enabled?: boolean;
+  depositsEnabled?: boolean;
+  withdrawalsEnabled?: boolean;
+  skipRpcCheck?: boolean;
 }
 
 export interface AddEvmChainInput {
@@ -81,13 +106,61 @@ export class ChainRegistryError extends Error {
 const SLUG_REGEX = /^[a-z0-9-]+$/;
 const EVM_ADDRESS_REGEX = /^0x[0-9a-fA-F]{40}$/;
 const ZERO_EVM_ADDRESS_REGEX = /^0x0{40}$/i;
+const SOLANA_ADDRESS_REGEX = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const STELLAR_ADDRESS_REGEX = /^G[A-Z2-7]{55}$/;
 const RPC_PREFLIGHT_TIMEOUT_MS = 6000;
 const ERC20_DECIMALS_SELECTOR = '0x313ce567';
+
+// Standard stablecoin presets per built-in chain
+const DEFAULT_SOLANA_USDT_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB';
+const DEFAULT_MONAD_USDC_TESTNET = '0xf817257fed379853cDe0fa4F97AB987181B1E5Ea';
+const DEFAULT_STELLAR_TESTNET_USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const DEFAULT_STELLAR_MAINNET_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+
+const TOKEN_DISPLAY_NAMES: Record<string, string> = {
+  USDC: 'USD Coin',
+  USDT: 'Tether USD',
+  AUSD: 'Agora USD',
+  EURC: 'Euro Coin',
+  PYUSD: 'PayPal USD',
+  USDS: 'Sky Dollar'
+};
+
+function defaultLogoForToken(symbol: string): string | undefined {
+  const s = symbol.trim().toLowerCase();
+  if (s === 'usdc' || s === 'ausd' || s === 'usdt') return `/logos/${s}.png`;
+  return undefined;
+}
+
+function defaultLogoForChain(id: string): string | undefined {
+  const lower = id.trim().toLowerCase();
+  if (lower.includes('solana')) return '/logos/solana.png';
+  if (lower.includes('monad')) return '/logos/monad.png';
+  if (lower.includes('stellar')) return '/logos/stellar.svg';
+  return undefined;
+}
 
 function normalizeChainId(id: string): string {
   const cleaned = id.trim().toLowerCase();
   if (cleaned === 'monad-testnet') return 'monad';
+  if (cleaned === 'stellar-testnet' || cleaned === 'stellar-public') return 'stellar';
   return cleaned;
+}
+
+function syncPrimaryTokenFields(chain: RuntimeChainConfig): RuntimeChainConfig {
+  const tokens = Array.isArray(chain.tokens) ? chain.tokens : [];
+  const primary =
+    tokens.find((t) => t.enabled && t.isDefault) ||
+    tokens.find((t) => t.enabled) ||
+    tokens[0];
+  if (!primary) return chain;
+  return {
+    ...chain,
+    tokenSymbol: primary.symbol,
+    tokenContractAddress: primary.contractAddress,
+    tokenDecimals: primary.decimals,
+    tokens
+  };
 }
 
 function isPrivateOrBlockedHost(hostname: string): boolean {
@@ -208,12 +281,62 @@ export class ChainRegistryService {
     this.io = io;
   }
 
+  private buildDefaultStellarChain(): RuntimeChainConfig {
+    const stellarNetwork = apiConfig.STELLAR_NETWORK === 'public' ? 'public' : 'testnet';
+    const usdcIssuer =
+      apiConfig.STELLAR_USDC_ISSUER ||
+      (stellarNetwork === 'public' ? DEFAULT_STELLAR_MAINNET_USDC_ISSUER : DEFAULT_STELLAR_TESTNET_USDC_ISSUER);
+
+    return {
+      id: 'stellar',
+      name: stellarNetwork === 'public' ? 'Stellar Mainnet' : 'Stellar Testnet',
+      shortName: 'XLM',
+      type: 'STELLAR',
+      stellarNetwork,
+      gasSponsored: true,
+      enabled: true,
+      depositsEnabled: true,
+      withdrawalsEnabled: true,
+      rpcUrl: apiConfig.STELLAR_HORIZON_URL || 'https://horizon-testnet.stellar.org',
+      rpcUrlFallback: apiConfig.STELLAR_HORIZON_URL_FALLBACK,
+      tokenContractAddress: usdcIssuer,
+      tokenSymbol: 'USDC',
+      tokenDecimals: 7,
+      tokens: [
+        {
+          symbol: 'USDC',
+          name: 'USD Coin',
+          contractAddress: usdcIssuer,
+          decimals: 7,
+          logoUrl: '/logos/usdc.png',
+          enabled: true,
+          depositsEnabled: true,
+          withdrawalsEnabled: true,
+          isDefault: true
+        }
+      ],
+      treasuryAddress: apiConfig.KUDI_TREASURY_STELLAR_ADDRESS || '',
+      confirmationThreshold: 1,
+      explorerTxUrlTemplate:
+        stellarNetwork === 'public'
+          ? 'https://stellar.expert/explorer/public/tx/{txHash}'
+          : 'https://stellar.expert/explorer/testnet/tx/{txHash}',
+      explorerName: 'Stellar.expert',
+      color: '#14B6E7',
+      logoUrl: '/logos/stellar.svg',
+      minDeposit: 1,
+      speed: '~5s',
+      isDefault: true
+    };
+  }
+
   private buildDefaultChains(): RuntimeChainConfig[] {
     const solana: RuntimeChainConfig = {
       id: 'solana',
       name: 'Solana Devnet',
       shortName: 'SOL',
       type: 'SOLANA',
+      gasSponsored: true,
       enabled: true,
       depositsEnabled: true,
       withdrawalsEnabled: true,
@@ -222,11 +345,36 @@ export class ChainRegistryService {
       tokenContractAddress: apiConfig.USDC_MINT_ADDRESS,
       tokenSymbol: 'USDC',
       tokenDecimals: 6,
+      tokens: [
+        {
+          symbol: 'USDC',
+          name: 'USD Coin',
+          contractAddress: apiConfig.USDC_MINT_ADDRESS,
+          decimals: 6,
+          logoUrl: '/logos/usdc.png',
+          enabled: true,
+          depositsEnabled: true,
+          withdrawalsEnabled: true,
+          isDefault: true
+        },
+        {
+          symbol: 'USDT',
+          name: 'Tether USD',
+          contractAddress: apiConfig.USDT_MINT_ADDRESS || DEFAULT_SOLANA_USDT_MINT,
+          decimals: 6,
+          logoUrl: '/logos/usdt.svg',
+          enabled: false,
+          depositsEnabled: true,
+          withdrawalsEnabled: false,
+          isDefault: false
+        }
+      ],
       treasuryAddress: apiConfig.KUDI_TREASURY_SOLANA_ADDRESS || '',
       confirmationThreshold: 1,
       explorerTxUrlTemplate: 'https://explorer.solana.com/tx/{txHash}?cluster=devnet',
       explorerName: 'Solana Explorer',
       color: '#9945FF',
+      logoUrl: '/logos/solana.png',
       minDeposit: 1,
       speed: '~400ms',
       isDefault: true
@@ -238,6 +386,7 @@ export class ChainRegistryService {
       shortName: 'MON',
       type: 'EVM',
       evmChainId: apiConfig.MONAD_CHAIN_ID || 10143,
+      gasSponsored: true,
       enabled: true,
       depositsEnabled: true,
       withdrawalsEnabled: true,
@@ -246,17 +395,104 @@ export class ChainRegistryService {
       tokenContractAddress: apiConfig.AUSD_TOKEN_ADDRESS,
       tokenSymbol: 'AUSD',
       tokenDecimals: 6,
+      tokens: [
+        {
+          symbol: 'AUSD',
+          name: 'Agora USD',
+          contractAddress: apiConfig.AUSD_TOKEN_ADDRESS,
+          decimals: 6,
+          logoUrl: '/logos/ausd.png',
+          enabled: true,
+          depositsEnabled: true,
+          withdrawalsEnabled: true,
+          isDefault: true
+        },
+        {
+          symbol: 'USDC',
+          name: 'USD Coin',
+          contractAddress: DEFAULT_MONAD_USDC_TESTNET,
+          decimals: 6,
+          logoUrl: '/logos/usdc.png',
+          enabled: false,
+          depositsEnabled: true,
+          withdrawalsEnabled: false,
+          isDefault: false
+        }
+      ],
       treasuryAddress: apiConfig.KUDI_TREASURY_EVM_ADDRESS || '',
       confirmationThreshold: 1,
       explorerTxUrlTemplate: 'https://testnet.monadexplorer.com/tx/{txHash}',
       explorerName: 'Monad Explorer',
       color: '#836EF9',
+      logoUrl: '/logos/monad.png',
       minDeposit: 1,
       speed: '~1s',
       isDefault: true
     };
 
-    return [solana, monad];
+    const stellar = this.buildDefaultStellarChain();
+
+    return [solana, monad, stellar];
+  }
+
+  /**
+   * Hydrate legacy persisted chain_registry rows so every chain has a populated `tokens[]`
+   * array, a default logoUrl, and built-in Stellar present.
+   */
+  private hydrateChains(rawList: RuntimeChainConfig[]): RuntimeChainConfig[] {
+    const defaults = this.buildDefaultChains();
+    const defaultById = new Map(defaults.map((d) => [d.id, d]));
+
+    const hydrated = rawList.map((raw) => {
+      const def = defaultById.get(raw.id);
+      let tokens: ChainTokenConfig[] = Array.isArray(raw.tokens) && raw.tokens.length > 0
+        ? raw.tokens.map((t) => ({
+            ...t,
+            symbol: t.symbol.toUpperCase(),
+            name: t.name || TOKEN_DISPLAY_NAMES[t.symbol.toUpperCase()] || t.symbol.toUpperCase(),
+            logoUrl: t.logoUrl || defaultLogoForToken(t.symbol),
+            enabled: Boolean(t.enabled),
+            depositsEnabled: t.depositsEnabled !== false,
+            withdrawalsEnabled: t.withdrawalsEnabled !== false
+          }))
+        : [
+            {
+              symbol: (raw.tokenSymbol || 'USDC').toUpperCase(),
+              name: TOKEN_DISPLAY_NAMES[(raw.tokenSymbol || 'USDC').toUpperCase()] || (raw.tokenSymbol || 'USDC'),
+              contractAddress: raw.tokenContractAddress || '',
+              decimals: raw.tokenDecimals ?? 6,
+              logoUrl: defaultLogoForToken(raw.tokenSymbol || 'USDC'),
+              enabled: true,
+              depositsEnabled: raw.depositsEnabled ?? true,
+              withdrawalsEnabled: raw.withdrawalsEnabled ?? true,
+              isDefault: true
+            }
+          ];
+
+      // For built-in chains migrated from pre-multi-token schema, merge any default secondary tokens (disabled)
+      if (def && (!Array.isArray(raw.tokens) || raw.tokens.length === 0)) {
+        const existingSymbols = new Set(tokens.map((t) => t.symbol.toUpperCase()));
+        for (const dt of def.tokens) {
+          if (!existingSymbols.has(dt.symbol.toUpperCase())) {
+            tokens = [...tokens, { ...dt, enabled: false }];
+          }
+        }
+      }
+
+      return syncPrimaryTokenFields({
+        ...raw,
+        logoUrl: raw.logoUrl || defaultLogoForChain(raw.id),
+        gasSponsored: raw.gasSponsored ?? (raw.id === 'stellar' || raw.id === 'solana' || raw.id === 'monad'),
+        tokens
+      });
+    });
+
+    // Ensure built-in Stellar chain is available even on DBs seeded before Stellar was added
+    if (!hydrated.some((c) => c.id === 'stellar' || c.type === 'STELLAR')) {
+      hydrated.push(this.buildDefaultStellarChain());
+    }
+
+    return hydrated;
   }
 
   private async persistChains(chains: RuntimeChainConfig[]): Promise<void> {
@@ -295,7 +531,7 @@ export class ChainRegistryService {
               ? parsed.chains
               : null;
           if (list && list.length > 0) {
-            this.cache = list as RuntimeChainConfig[];
+            this.cache = this.hydrateChains(list as RuntimeChainConfig[]);
             this.lastFetchedAt = now;
             return this.cache;
           }
@@ -349,11 +585,12 @@ export class ChainRegistryService {
     const hasValidPatch =
       typeof patch.enabled === 'boolean' ||
       typeof patch.depositsEnabled === 'boolean' ||
-      typeof patch.withdrawalsEnabled === 'boolean';
+      typeof patch.withdrawalsEnabled === 'boolean' ||
+      typeof patch.gasSponsored === 'boolean';
     if (!hasValidPatch) {
       throw new ChainRegistryError(
         'INVALID_PATCH',
-        'At least one boolean field ("enabled", "depositsEnabled", or "withdrawalsEnabled") is required',
+        'At least one boolean field ("enabled", "depositsEnabled", "withdrawalsEnabled", or "gasSponsored") is required',
         400
       );
     }
@@ -370,7 +607,8 @@ export class ChainRegistryService {
       ...current,
       ...(typeof patch.enabled === 'boolean' ? { enabled: patch.enabled } : {}),
       ...(typeof patch.depositsEnabled === 'boolean' ? { depositsEnabled: patch.depositsEnabled } : {}),
-      ...(typeof patch.withdrawalsEnabled === 'boolean' ? { withdrawalsEnabled: patch.withdrawalsEnabled } : {})
+      ...(typeof patch.withdrawalsEnabled === 'boolean' ? { withdrawalsEnabled: patch.withdrawalsEnabled } : {}),
+      ...(typeof patch.gasSponsored === 'boolean' ? { gasSponsored: patch.gasSponsored } : {})
     };
 
     const nextChains = chains.map((c, idx) => (idx === index ? updated : c));
@@ -384,6 +622,205 @@ export class ChainRegistryService {
 
     await this.persistChains(nextChains);
     return updated;
+  }
+
+  public async toggleChainToken(
+    chainId: string,
+    symbol: string,
+    patch: ToggleChainTokenPatch
+  ): Promise<RuntimeChainConfig> {
+    const hasValidPatch =
+      typeof patch.enabled === 'boolean' ||
+      typeof patch.depositsEnabled === 'boolean' ||
+      typeof patch.withdrawalsEnabled === 'boolean';
+    if (!hasValidPatch) {
+      throw new ChainRegistryError(
+        'INVALID_TOKEN_PATCH',
+        'At least one boolean field ("enabled", "depositsEnabled", or "withdrawalsEnabled") is required',
+        400
+      );
+    }
+
+    const normalizedChain = normalizeChainId(chainId);
+    const normalizedSymbol = (symbol || '').trim().toUpperCase();
+    if (!normalizedSymbol) {
+      throw new ChainRegistryError('INVALID_TOKEN_SYMBOL', 'Token symbol is required', 400);
+    }
+
+    const chains = await this.getAllChains(true);
+    const chainIdx = chains.findIndex((c) => c.id === normalizedChain);
+    if (chainIdx === -1) {
+      throw new ChainRegistryError('CHAIN_NOT_FOUND', `Chain "${chainId}" not found`, 404);
+    }
+
+    const chain = chains[chainIdx];
+    const tokenIdx = chain.tokens.findIndex((t) => t.symbol.toUpperCase() === normalizedSymbol);
+    if (tokenIdx === -1) {
+      throw new ChainRegistryError(
+        'TOKEN_NOT_FOUND',
+        `Stablecoin "${normalizedSymbol}" is not configured on chain "${chain.name}"`,
+        404
+      );
+    }
+
+    const nextTokens = chain.tokens.map((t, idx) =>
+      idx === tokenIdx
+        ? {
+            ...t,
+            ...(typeof patch.enabled === 'boolean' ? { enabled: patch.enabled } : {}),
+            ...(typeof patch.depositsEnabled === 'boolean' ? { depositsEnabled: patch.depositsEnabled } : {}),
+            ...(typeof patch.withdrawalsEnabled === 'boolean' ? { withdrawalsEnabled: patch.withdrawalsEnabled } : {})
+          }
+        : t
+    );
+
+    if (chain.enabled && nextTokens.filter((t) => t.enabled).length === 0) {
+      throw new ChainRegistryError(
+        'LAST_ENABLED_TOKEN',
+        `Cannot disable the last active stablecoin on ${chain.name}. Enable another stablecoin first.`,
+        400
+      );
+    }
+
+    const updatedChain = syncPrimaryTokenFields({ ...chain, tokens: nextTokens });
+    const nextChains = chains.map((c, idx) => (idx === chainIdx ? updatedChain : c));
+    await this.persistChains(nextChains);
+    return updatedChain;
+  }
+
+  public async addChainToken(chainId: string, input: AddChainTokenInput): Promise<RuntimeChainConfig> {
+    const normalizedChain = normalizeChainId(chainId);
+    const symbol = typeof input?.symbol === 'string' ? input.symbol.trim().toUpperCase() : '';
+    if (!symbol || !/^[A-Z0-9]{2,12}$/.test(symbol)) {
+      throw new ChainRegistryError(
+        'INVALID_TOKEN_SYMBOL',
+        'Token symbol must be 2-12 uppercase alphanumeric characters (e.g. USDC, USDT, AUSD)',
+        400
+      );
+    }
+
+    const contractAddress = typeof input?.contractAddress === 'string' ? input.contractAddress.trim() : '';
+    const chains = await this.getAllChains(true);
+    const chainIdx = chains.findIndex((c) => c.id === normalizedChain);
+    if (chainIdx === -1) {
+      throw new ChainRegistryError('CHAIN_NOT_FOUND', `Chain "${chainId}" not found`, 404);
+    }
+
+    const chain = chains[chainIdx];
+    if (chain.tokens.some((t) => t.symbol.toUpperCase() === symbol)) {
+      throw new ChainRegistryError('TOKEN_EXISTS', `Token "${symbol}" already exists on ${chain.name}`, 409);
+    }
+
+    if (chain.type === 'EVM') {
+      if (!EVM_ADDRESS_REGEX.test(contractAddress) || ZERO_EVM_ADDRESS_REGEX.test(contractAddress)) {
+        throw new ChainRegistryError(
+          'INVALID_TOKEN_ADDRESS',
+          'EVM token contractAddress must be a valid non-zero 0x address',
+          400
+        );
+      }
+    } else if (chain.type === 'SOLANA') {
+      if (!SOLANA_ADDRESS_REGEX.test(contractAddress)) {
+        throw new ChainRegistryError(
+          'INVALID_TOKEN_ADDRESS',
+          'Solana token contractAddress must be a valid base58 SPL mint address',
+          400
+        );
+      }
+    } else if (chain.type === 'STELLAR') {
+      if (!STELLAR_ADDRESS_REGEX.test(contractAddress)) {
+        throw new ChainRegistryError(
+          'INVALID_TOKEN_ADDRESS',
+          'Stellar token contractAddress must be a valid 56-character G... issuer address',
+          400
+        );
+      }
+    }
+
+    let decimals =
+      input.decimals !== undefined && input.decimals !== null
+        ? Number(input.decimals)
+        : chain.type === 'STELLAR'
+          ? 7
+          : 6;
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+      throw new ChainRegistryError('INVALID_TOKEN_DECIMALS', 'Token decimals must be an integer between 0 and 18', 400);
+    }
+
+    // Optional ERC-20 decimals() check on EVM chains
+    if (chain.type === 'EVM' && input.skipRpcCheck !== true && chain.rpcUrl) {
+      try {
+        const decimalsHex = await jsonRpcCall(chain.rpcUrl, 'eth_call', [
+          { to: contractAddress, data: ERC20_DECIMALS_SELECTOR },
+          'latest'
+        ]);
+        if (typeof decimalsHex === 'string' && /^0x[0-9a-fA-F]+$/.test(decimalsHex) && decimalsHex.length > 2) {
+          const detected = Number(BigInt(decimalsHex));
+          if (Number.isInteger(detected) && detected >= 0 && detected <= 18) {
+            decimals = detected;
+          }
+        }
+      } catch (err: any) {
+        console.warn(`[ChainRegistryService] ERC-20 decimals() check skipped for ${symbol} on ${chain.id}:`, err?.message || err);
+      }
+    }
+
+    const newToken: ChainTokenConfig = {
+      symbol,
+      name: (typeof input.name === 'string' && input.name.trim()) || TOKEN_DISPLAY_NAMES[symbol] || symbol,
+      contractAddress,
+      decimals,
+      logoUrl: (typeof input.logoUrl === 'string' && input.logoUrl.trim()) || defaultLogoForToken(symbol),
+      enabled: input.enabled ?? true,
+      depositsEnabled: input.depositsEnabled ?? true,
+      withdrawalsEnabled: input.withdrawalsEnabled ?? false,
+      isDefault: false
+    };
+
+    const updatedChain = syncPrimaryTokenFields({
+      ...chain,
+      tokens: [...chain.tokens, newToken]
+    });
+    const nextChains = chains.map((c, idx) => (idx === chainIdx ? updatedChain : c));
+    await this.persistChains(nextChains);
+    return updatedChain;
+  }
+
+  public async removeChainToken(chainId: string, symbol: string): Promise<RuntimeChainConfig> {
+    const normalizedChain = normalizeChainId(chainId);
+    const normalizedSymbol = (symbol || '').trim().toUpperCase();
+    const chains = await this.getAllChains(true);
+    const chainIdx = chains.findIndex((c) => c.id === normalizedChain);
+    if (chainIdx === -1) {
+      throw new ChainRegistryError('CHAIN_NOT_FOUND', `Chain "${chainId}" not found`, 404);
+    }
+
+    const chain = chains[chainIdx];
+    const target = chain.tokens.find((t) => t.symbol.toUpperCase() === normalizedSymbol);
+    if (!target) {
+      throw new ChainRegistryError('TOKEN_NOT_FOUND', `Token "${normalizedSymbol}" not found on ${chain.name}`, 404);
+    }
+    if (target.isDefault) {
+      throw new ChainRegistryError(
+        'CANNOT_DELETE_DEFAULT_TOKEN',
+        `Default stablecoin "${normalizedSymbol}" cannot be removed from ${chain.name}`,
+        400
+      );
+    }
+
+    const nextTokens = chain.tokens.filter((t) => t.symbol.toUpperCase() !== normalizedSymbol);
+    if (chain.enabled && nextTokens.filter((t) => t.enabled).length === 0) {
+      throw new ChainRegistryError(
+        'LAST_ENABLED_TOKEN',
+        `Cannot remove the last enabled stablecoin on ${chain.name}`,
+        400
+      );
+    }
+
+    const updatedChain = syncPrimaryTokenFields({ ...chain, tokens: nextTokens });
+    const nextChains = chains.map((c, idx) => (idx === chainIdx ? updatedChain : c));
+    await this.persistChains(nextChains);
+    return updatedChain;
   }
 
   public async setChainMode(
@@ -616,6 +1053,19 @@ export class ChainRegistryService {
       tokenContractAddress,
       tokenSymbol,
       tokenDecimals: tokenDecimals ?? 6,
+      tokens: [
+        {
+          symbol: tokenSymbol,
+          name: TOKEN_DISPLAY_NAMES[tokenSymbol] || tokenSymbol,
+          contractAddress: tokenContractAddress,
+          decimals: tokenDecimals ?? 6,
+          logoUrl: defaultLogoForToken(tokenSymbol),
+          enabled: true,
+          depositsEnabled: input.depositsEnabled ?? true,
+          withdrawalsEnabled: input.withdrawalsEnabled ?? false,
+          isDefault: true
+        }
+      ],
       treasuryAddress,
       confirmationThreshold,
       explorerTxUrlTemplate: typeof input.explorerTxUrlTemplate === 'string' ? input.explorerTxUrlTemplate.trim() : '',
@@ -640,7 +1090,7 @@ export class ChainRegistryService {
       throw new ChainRegistryError('CHAIN_NOT_FOUND', `Chain "${id}" not found`, 404);
     }
 
-    if (target.isDefault || target.id === 'solana' || target.id === 'monad') {
+    if (target.isDefault || target.id === 'solana' || target.id === 'monad' || target.id === 'stellar') {
       throw new ChainRegistryError(
         'CANNOT_DELETE_DEFAULT_CHAIN',
         `Built-in chain "${target.id}" cannot be deleted`,

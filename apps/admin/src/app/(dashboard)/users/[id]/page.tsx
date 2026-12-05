@@ -24,7 +24,7 @@ import {
   RelativeTime,
   ModalDialog,
 } from '@/components/motion/primitives';
-import { formatNGN, formatUSDC, formatShortDate, truncateHash } from '@/lib/format';
+import { formatNGN, formatUSDC, formatShortDate, truncateHash, truncateReference } from '@/lib/format';
 import {
   ArrowLeft,
   ShieldCheck,
@@ -505,8 +505,11 @@ export default function UserDetailPage() {
                         key={s.id}
                         className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors"
                       >
-                        <td className="px-5 py-3 font-mono text-[11px] text-foreground whitespace-nowrap">
-                          {s.reference}
+                        <td
+                          className="px-5 py-3 font-mono text-[11px] text-foreground whitespace-nowrap"
+                          title={s.reference}
+                        >
+                          {truncateReference(s.reference)}
                         </td>
                         <td className="px-3 py-3 text-muted-foreground whitespace-nowrap">
                           {s.recipientAccountName} ({s.recipientAccountNumber})
@@ -577,8 +580,11 @@ export default function UserDetailPage() {
                           key={w.id}
                           className="border-l-2 border-l-transparent hover:border-l-emerald-500 hover:bg-muted/35 transition-colors"
                         >
-                          <td className="px-5 py-3 font-mono text-[11px] text-foreground whitespace-nowrap">
-                            {w.reference}
+                          <td
+                            className="px-5 py-3 font-mono text-[11px] text-foreground whitespace-nowrap"
+                            title={w.reference}
+                          >
+                            {truncateReference(w.reference)}
                           </td>
                           <td className="px-3 py-3 text-center whitespace-nowrap">
                             <Badge variant="outline">{w.chain}</Badge>
@@ -712,8 +718,11 @@ export default function UserDetailPage() {
                         <td className="px-5 py-3 font-mono text-[11px] font-bold text-foreground whitespace-nowrap">
                           {l.type}
                         </td>
-                        <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap">
-                          {truncateHash(l.referenceId, 14, 6)}
+                        <td
+                          className="px-3 py-3 font-mono text-[11px] text-muted-foreground whitespace-nowrap"
+                          title={l.referenceId}
+                        >
+                          {truncateReference(l.referenceId)}
                         </td>
                         <td
                           className={`px-3 py-3 text-right font-mono font-bold tabular-nums whitespace-nowrap ${

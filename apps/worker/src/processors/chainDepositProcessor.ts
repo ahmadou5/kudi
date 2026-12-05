@@ -1,12 +1,14 @@
 import {
   SolanaListener,
   GeneralizedEVMListener,
+  StellarListener,
   parseDepositAmount,
   type EVMDepositEvent,
-  type SolanaDepositEvent
+  type SolanaDepositEvent,
+  type StellarDepositEvent
 } from '@kudi/chains';
 import { prisma } from '@kudi/database';
-import { ChainType, EVMChainConfig, RuntimeChainConfig, SolanaChainConfig } from '@kudi/types';
+import { ChainType, EVMChainConfig, RuntimeChainConfig, SolanaChainConfig, StellarChainConfig } from '@kudi/types';
 import { REDACTED, redactAddress, redactRpcUrl } from '@kudi/config';
 
 interface DepositWalletRow {
@@ -21,10 +23,16 @@ interface DepositWalletRow {
 export class ChainDepositProcessor {
   private evmListener: GeneralizedEVMListener;
   private solanaListener: SolanaListener;
+  private stellarListener: StellarListener;
 
-  constructor(monadConfig: EVMChainConfig, solanaConfig?: Partial<SolanaChainConfig>) {
+  constructor(
+    monadConfig: EVMChainConfig,
+    solanaConfig?: Partial<SolanaChainConfig>,
+    stellarConfig?: Partial<StellarChainConfig>
+  ) {
     this.evmListener = new GeneralizedEVMListener([monadConfig]);
     this.solanaListener = new SolanaListener(solanaConfig);
+    this.stellarListener = new StellarListener(stellarConfig);
   }
 
   public getSolanaConfig() {
@@ -37,6 +45,10 @@ export class ChainDepositProcessor {
       if (!this.watchedEvmAddresses.includes(address)) {
         this.watchedEvmAddresses.push(address);
       }
+    } else if (/^G[A-Z2-7]{55}$/.test(address)) {
+      if (!this.watchedStellarAddresses.includes(address)) {
+        this.watchedStellarAddresses.push(address);
+      }
     } else {
       if (!this.watchedSolanaAddresses.includes(address)) {
         this.watchedSolanaAddresses.push(address);
@@ -46,6 +58,7 @@ export class ChainDepositProcessor {
 
   private watchedEvmAddresses: string[] = [];
   private watchedSolanaAddresses: string[] = [];
+  private watchedStellarAddresses: string[] = [];
   private cachedRegistry: RuntimeChainConfig[] | null = null;
   private registryFetchedAt = 0;
   private static readonly REGISTRY_CACHE_TTL_MS = 20_000;
@@ -76,9 +89,10 @@ export class ChainDepositProcessor {
     }
   }
 
-  private async getActiveAddresses(): Promise<{ evm: string[]; solana: string[] }> {
+  private async getActiveAddresses(): Promise<{ evm: string[]; solana: string[]; stellar: string[] }> {
     const evmSet = new Set<string>(this.watchedEvmAddresses);
     const solanaSet = new Set<string>(this.watchedSolanaAddresses);
+    const stellarSet = new Set<string>(this.watchedStellarAddresses);
 
     try {
       const wallets = await prisma.wallet.findMany({
@@ -89,6 +103,8 @@ export class ChainDepositProcessor {
         // Universal EVM address reuse across all EVM chains: any 0x address is watched on every enabled EVM chain
         if (w.address.startsWith('0x')) {
           evmSet.add(w.address);
+        } else if (w.chain?.toLowerCase().includes('stellar') || /^G[A-Z2-7]{55}$/.test(w.address)) {
+          stellarSet.add(w.address);
         } else {
           solanaSet.add(w.address);
         }
@@ -100,7 +116,8 @@ export class ChainDepositProcessor {
 
     return {
       evm: Array.from(evmSet),
-      solana: Array.from(solanaSet)
+      solana: Array.from(solanaSet),
+      stellar: Array.from(stellarSet)
     };
   }
 
@@ -123,12 +140,29 @@ export class ChainDepositProcessor {
   public async pollAllChains(): Promise<void> {
     const registry = await this.getChainRegistry();
     let solanaEnabled = true;
+    let stellarEnabled = false;
 
     if (registry !== null) {
       const solanaEntry = registry.find((c) => c.type === 'SOLANA' || c.id === 'solana');
       solanaEnabled = Boolean(solanaEntry && solanaEntry.enabled && solanaEntry.depositsEnabled);
+      if (solanaEntry?.tokens && Array.isArray(solanaEntry.tokens)) {
+        this.solanaListener.setTokens(solanaEntry.tokens);
+      }
 
-      // Dynamically sync EVM listener with enabled deposit chains from registry
+      const stellarEntry = registry.find((c) => c.type === 'STELLAR' || c.id === 'stellar');
+      stellarEnabled = Boolean(stellarEntry && stellarEntry.enabled && stellarEntry.depositsEnabled);
+      if (stellarEntry) {
+        this.stellarListener.updateConfig({
+          horizonUrl: stellarEntry.rpcUrl,
+          horizonUrlFallback: stellarEntry.rpcUrlFallback,
+          network: stellarEntry.stellarNetwork || (process.env.STELLAR_NETWORK === 'public' ? 'public' : 'testnet'),
+          usdcIssuer: stellarEntry.tokenContractAddress,
+          tokens: stellarEntry.tokens,
+          enabled: stellarEnabled
+        });
+      }
+
+      // Dynamically sync EVM listener with enabled deposit chains & per-chain tokens from registry
       const desiredEvmChains = registry.filter((c) => c.type === 'EVM' && c.enabled && c.depositsEnabled);
       const desiredIds = new Set(desiredEvmChains.map((c) => c.id));
 
@@ -148,13 +182,14 @@ export class ChainDepositProcessor {
           tokenContractAddress: cfg.tokenContractAddress,
           tokenSymbol: cfg.tokenSymbol,
           tokenDecimals: cfg.tokenDecimals,
+          tokens: cfg.tokens,
           confirmationThreshold: cfg.confirmationThreshold,
           enabled: true
         });
       }
     }
 
-    const { evm: evmAddresses, solana: solanaAddresses } = await this.getActiveAddresses();
+    const { evm: evmAddresses, solana: solanaAddresses, stellar: stellarAddresses } = await this.getActiveAddresses();
     const enabledEVMs = this.evmListener.getEnabledChains();
 
     for (const chain of enabledEVMs) {
@@ -170,13 +205,14 @@ export class ChainDepositProcessor {
             console.log(`⏳ [Chain Processor] Skipping unconfirmed EVM deposit ${ev.txHash.slice(0, 12)}... (block ${ev.blockNumber})`);
             continue;
           }
-          console.log(`✅ [Chain Processor] Confirmed EVM Deposit: ${ev.amountToken} ${chain.tokenSymbol} on ${chain.name} (Tx: ${ev.txHash.slice(0, 12)}...)`);
+          const symbol = ev.tokenSymbol || chain.tokenSymbol;
+          console.log(`✅ [Chain Processor] Confirmed EVM Deposit: ${ev.amountToken} ${symbol} on ${chain.name} (Tx: ${ev.txHash.slice(0, 12)}...)`);
           await this.processDepositEvent({
             address: ev.userWalletAddress,
             amountUSDC: Number(ev.amountToken),
             signature: ev.txHash,
             chain: chain.id,
-            tokenSymbol: chain.tokenSymbol,
+            tokenSymbol: symbol,
             blockNumber: ev.blockNumber,
             confirmed: ev.confirmed
           });
@@ -187,37 +223,61 @@ export class ChainDepositProcessor {
       }
     }
 
-    if (!solanaEnabled) {
-      return;
-    }
-
-    if (solanaAddresses.length === 0) {
-      console.log(`🔗 [Chain Processor] No Solana user deposit addresses registered in DB.`);
-      return;
-    }
-
-    console.log(`🔗 [Chain Processor] Polling Solana SPL-Token RPC (${this.solanaListener.getConfig().usdcMintAddress}) for ${solanaAddresses.length} wallet(s)...`);
-    try {
-      const processedSignatures = await this.getRecentProcessedSignatures();
-      const solEvents: SolanaDepositEvent[] = await this.solanaListener.pollSolanaForDeposits(solanaAddresses, processedSignatures);
-      for (const ev of solEvents) {
-        if (!ev.confirmed) {
-          console.log(`⏳ [Chain Processor] Skipping unconfirmed Solana deposit ${ev.signature.slice(0, 12)}...`);
-          continue;
+    if (solanaEnabled) {
+      if (solanaAddresses.length === 0) {
+        console.log(`🔗 [Chain Processor] No Solana user deposit addresses registered in DB.`);
+      } else {
+        console.log(`🔗 [Chain Processor] Polling Solana SPL-Token RPC (${this.solanaListener.getConfig().usdcMintAddress}) for ${solanaAddresses.length} wallet(s)...`);
+        try {
+          const processedSignatures = await this.getRecentProcessedSignatures();
+          const solEvents: SolanaDepositEvent[] = await this.solanaListener.pollSolanaForDeposits(solanaAddresses, processedSignatures);
+          for (const ev of solEvents) {
+            if (!ev.confirmed) {
+              console.log(`⏳ [Chain Processor] Skipping unconfirmed Solana deposit ${ev.signature.slice(0, 12)}...`);
+              continue;
+            }
+            const symbol = ev.tokenSymbol || 'USDC';
+            console.log(`✅ [Chain Processor] Confirmed Solana Deposit: ${ev.amountUSDC} ${symbol} (Signature: ${ev.signature.slice(0, 12)}...)`);
+            await this.processDepositEvent({
+              address: ev.userWalletAddress,
+              amountUSDC: Number(ev.amountUSDC),
+              signature: ev.signature,
+              chain: 'solana',
+              tokenSymbol: symbol,
+              confirmed: ev.confirmed
+            });
+          }
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.error(`⚠️ [Chain Processor] Error polling Solana RPC: ${msg}`);
         }
-        console.log(`✅ [Chain Processor] Confirmed Solana Deposit: ${ev.amountUSDC} USDC (Signature: ${ev.signature.slice(0, 12)}...)`);
-        await this.processDepositEvent({
-          address: ev.userWalletAddress,
-          amountUSDC: Number(ev.amountUSDC),
-          signature: ev.signature,
-          chain: 'solana',
-          tokenSymbol: 'USDC',
-          confirmed: ev.confirmed
-        });
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`⚠️ [Chain Processor] Error polling Solana RPC: ${msg}`);
+    }
+
+    if (stellarEnabled && stellarAddresses.length > 0) {
+      console.log(`🔗 [Chain Processor] Polling Stellar Horizon (${redactRpcUrl(this.stellarListener.getConfig().horizonUrl)}) for ${stellarAddresses.length} wallet(s)...`);
+      try {
+        const processedSignatures = await this.getRecentProcessedSignatures();
+        const stellarEvents: StellarDepositEvent[] = await this.stellarListener.pollStellarForDeposits(
+          stellarAddresses,
+          processedSignatures
+        );
+        for (const ev of stellarEvents) {
+          if (!ev.confirmed) continue;
+          console.log(`✅ [Chain Processor] Confirmed Stellar Deposit: ${ev.amountToken} ${ev.tokenSymbol} (Tx: ${ev.signature.slice(0, 12)}...)`);
+          await this.processDepositEvent({
+            address: ev.userWalletAddress,
+            amountUSDC: Number(ev.amountToken),
+            signature: ev.signature,
+            chain: 'stellar',
+            tokenSymbol: ev.tokenSymbol,
+            confirmed: ev.confirmed
+          });
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`⚠️ [Chain Processor] Error polling Stellar Horizon: ${msg}`);
+      }
     }
   }
 

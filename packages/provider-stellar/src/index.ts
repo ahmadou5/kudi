@@ -1,18 +1,45 @@
 /**
- * provider-stellar - Stellar transfer logic
+ * provider-stellar - Stellar transfer & gas-sponsorship logic
  *
- * Stellar fee bump transaction pattern per pila:
- * 1. Build inner transaction
- * 2. User signs via Privy wallets RPC (stellar_sign)
- * 3. Build fee bump tx with gas account
- * 4. Gas wallet signs fee bump
- * 5. Submit fee bump tx
+ * Supports:
+ * 1. Fee-Bump Transactions (CAP-15):
+ *    - Build real Stellar Transaction XDR (PaymentOp for USDC/USDT/etc.)
+ *    - User wallet signs via Privy wallets RPC (raw_sign / stellar_sign)
+ *    - Gas sponsor wallet wraps & signs FeeBumpTransaction (pays 100% of XLM gas)
+ *    - Submit directly to Stellar Horizon `/transactions`
+ *
+ * 2. Sponsored Reserves (CAP-33 — Option A):
+ *    - Atomically activates a new user Stellar wallet (`CreateAccount`, 0 XLM starting balance)
+ *      and creates its stablecoin trustline(s) (`ChangeTrust`) with 100% of the 1.5 XLM
+ *      base reserves sponsored by `PRIVY_STELLAR_GAS_WALLET`.
+ *    - Users hold 0 XLM and can immediately receive & send stablecoins.
  */
+
+import {
+  ENVELOPE_TYPE_TX,
+  ENVELOPE_TYPE_TX_FEE_BUMP,
+  StellarAssetSpec,
+  computeTransactionHash,
+  encodeBeginSponsoringFutureReservesOp,
+  encodeChangeTrustOp,
+  encodeCreateAccountOp,
+  encodeEndSponsoringFutureReservesOp,
+  encodeFeeBumpEnvelope,
+  encodeFeeBumpTransaction,
+  encodePaymentOp,
+  encodeTransactionEnvelopeV1,
+  encodeTransactionV1,
+  isValidStellarPublicKey
+} from './xdr';
+
+export * from './xdr';
 
 export interface StellarTransferConfig {
   gasWalletId: string;
   gasWalletPubkey: string;
   network: 'testnet' | 'public';
+  /** Horizon REST URL. Defaults to Stellar public/testnet Horizon. */
+  horizonUrl?: string;
   /** Overrides PRIVY_APP_ID. Used for Privy wallets RPC auth. */
   privyAppId?: string;
   /** Overrides PRIVY_APP_SECRET. Used for Privy wallets RPC auth (Basic appId:appSecret). */
@@ -26,15 +53,28 @@ export interface StellarTransferResult {
   baseTxXdr: string;
 }
 
+export interface SponsorAccountResult {
+  txHash: string;
+  alreadyActivated: boolean;
+  sponsoredAssets: string[];
+}
+
 /** Testnet USDC issuer (Circle testnet). Overridable via STELLAR_USDC_ISSUER. */
-const TESTNET_USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
-/** Public-network USDC issuer (Centre). Used when network is 'public'. */
-const MAINNET_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+export const TESTNET_USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+/** Public-network USDC issuer (Circle). Used when network is 'public'. */
+export const MAINNET_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+
+const DEFAULT_TESTNET_HORIZON = 'https://horizon-testnet.stellar.org';
+const DEFAULT_PUBLIC_HORIZON = 'https://horizon.stellar.org';
+
+const DEFAULT_BASE_FEE_STROOPS = 1000; // 0.0001 XLM (10x min base fee for fast inclusion)
+const DEFAULT_FEE_BUMP_STROOPS = BigInt(10_000); // 0.001 XLM max fee cap
 
 export class StellarProvider {
   private gasWalletId: string;
   private gasWalletPubkey: string;
   private network: 'testnet' | 'public';
+  private horizonUrl: string;
   private privyAppId: string;
   private privyAppSecret: string;
   private usdcIssuer: string;
@@ -43,6 +83,11 @@ export class StellarProvider {
     this.gasWalletId = config.gasWalletId;
     this.gasWalletPubkey = config.gasWalletPubkey;
     this.network = config.network;
+    this.horizonUrl = (
+      config.horizonUrl ??
+      process.env.STELLAR_HORIZON_URL ??
+      (this.network === 'public' ? DEFAULT_PUBLIC_HORIZON : DEFAULT_TESTNET_HORIZON)
+    ).replace(/\/+$/, '');
     this.privyAppId = config.privyAppId ?? process.env.PRIVY_APP_ID ?? '';
     this.privyAppSecret = config.privyAppSecret ?? process.env.PRIVY_APP_SECRET ?? '';
     this.usdcIssuer =
@@ -55,20 +100,21 @@ export class StellarProvider {
     return {
       gasWalletId: this.gasWalletId,
       gasWalletPubkey: this.gasWalletPubkey,
-      network: this.network
+      network: this.network,
+      horizonUrl: this.horizonUrl,
+      usdcIssuer: this.usdcIssuer
     };
   }
 
   /**
    * Network passphrase for the configured Stellar network.
    * Testnet uses "Test SDF Network ; September 2015"; public uses
-   * "Public Network". The passphrase binds the transaction hash to the
-   * network so a testnet signature cannot replay on public.
+   * "Public Global Stellar Network ; September 2015".
    */
-  private networkPassphrase(): string {
+  public networkPassphrase(): string {
     return this.network === 'testnet'
       ? 'Test SDF Network ; September 2015'
-      : 'Public Network';
+      : 'Public Global Stellar Network ; September 2015';
   }
 
   private hasPrivyCreds(): boolean {
@@ -84,12 +130,6 @@ export class StellarProvider {
     };
   }
 
-  /**
-   * Call the Privy wallets RPC endpoint.
-   * Production path: POST https://api.privy.io/v1/wallets/{walletId}/rpc
-   * with `privy-app-id` header plus Basic auth (base64 of appId:appSecret),
-   * body { method, params }. Returns the decoded `data` payload.
-   */
   private async privyWalletsRpc<T>(walletId: string, method: string, params: Record<string, unknown>): Promise<T> {
     const url = `https://api.privy.io/v1/wallets/${walletId}/rpc`;
     const res = await fetch(url, {
@@ -105,84 +145,309 @@ export class StellarProvider {
     return (json.data as T) ?? (json as unknown as T);
   }
 
-  /** Deterministic digest of arbitrary input (hex, no randomness). */
+  /**
+   * Sign a 32-byte Stellar transaction hash via Privy raw_sign (Ed25519).
+   * Returns a 64-byte signature Buffer.
+   */
+  private async privyRawSignHash(walletId: string, txHash: Buffer): Promise<Buffer> {
+    const hashHex = `0x${txHash.toString('hex')}`;
+    const data = await this.privyWalletsRpc<{ signature?: string }>(walletId, 'raw_sign', {
+      params: { hash: hashHex }
+    });
+    const rawSig = data?.signature;
+    if (!rawSig) {
+      throw new Error('Privy raw_sign response missing signature');
+    }
+    const cleanHex = rawSig.startsWith('0x') ? rawSig.slice(2) : rawSig;
+    const sigBuf = Buffer.from(cleanHex, 'hex');
+    if (sigBuf.length !== 64) {
+      throw new Error(`Expected 64-byte Ed25519 signature from Privy, got ${sigBuf.length} bytes`);
+    }
+    return sigBuf;
+  }
+
+  /** Fetch a Stellar account's current sequence number and balances from Horizon. */
+  public async getAccount(address: string): Promise<{
+    exists: boolean;
+    sequence: bigint;
+    balances: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }>;
+  }> {
+    const res = await fetch(`${this.horizonUrl}/accounts/${address}`);
+    if (res.status === 404) {
+      return { exists: false, sequence: BigInt(0), balances: [] };
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Horizon getAccount failed (${res.status}): ${text.slice(0, 200)}`);
+    }
+    const data = (await res.json()) as {
+      sequence?: string;
+      balances?: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }>;
+    };
+    return {
+      exists: true,
+      sequence: BigInt(data.sequence || '0'),
+      balances: Array.isArray(data.balances) ? data.balances : []
+    };
+  }
+
+  /** Submit a base64-encoded signed TransactionEnvelope XDR to Horizon `/transactions`. */
+  public async submitToHorizon(envelopeXdrBase64: string): Promise<{ hash: string; ledger?: number }> {
+    const body = new URLSearchParams({ tx: envelopeXdrBase64 });
+    const res = await fetch(`${this.horizonUrl}/transactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body.toString()
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      hash?: string;
+      ledger?: number;
+      title?: string;
+      detail?: string;
+      extras?: { result_codes?: unknown };
+    };
+    if (!res.ok || !json.hash) {
+      const codes = json.extras?.result_codes ? JSON.stringify(json.extras.result_codes) : '';
+      throw new Error(
+        `Horizon submitTransaction failed (${res.status}): ${json.detail || json.title || 'unknown'} ${codes}`.trim()
+      );
+    }
+    return { hash: json.hash, ledger: json.ledger };
+  }
+
+  /** Deterministic digest of arbitrary input (hex, no randomness) for offline dev fallback. */
   private digestHex(input: string, length = 48): string {
     return Buffer.from(input, 'utf8').toString('hex').slice(0, length).padEnd(length, '0');
   }
 
   /**
-   * Build a base Stellar inner transaction for a payment.
-   * This is the transaction the user signs via the Privy wallets RPC
-   * (stellar_sign method).
+   * CAP-33 Sponsored Account Activation & Stablecoin Trustline Setup (Option A).
    *
-   * Asset resolution: explicit `assetIssuer` param wins, then the provider
-   * `usdcIssuer` config, then STELLAR_USDC_ISSUER env, then the network
-   * default (testnet USDC issuer on testnet, Centre USDC on public).
+   * Atomically submits a single transaction where `PRIVY_STELLAR_GAS_WALLET`:
+   *   1. Begins sponsoring future reserves for `userPubkey`
+   *   2. Creates `userPubkey` with startingBalance = "0" (if not yet activated)
+   *   3. Adds `ChangeTrust` for every requested stablecoin asset not yet trusted
+   *   4. Ends sponsoring future reserves (signed by `userWalletId`)
    *
-   * networkPassphrase usage: recorded alongside the operations so downstream
-   * signing (TransactionBuilder / Privy stellar_sign) hashes the envelope
-   * with the correct network passphrase.
-   *
-   * baseOperations always carries a proper asset object
-   * ({ code, issuer, type: credit_alphanum4 }) plus destination and amount.
+   * Result: User holds 0 XLM, sponsor locks 1.5 XLM reserve (reclaimable),
+   * and user can immediately receive & send USDC/USDT on Stellar.
    */
-  public buildBaseTransaction(toAddress: string, amount: string, assetIssuer?: string): {
+  public async sponsorAccountAndTrustline(params: {
+    userWalletId: string;
+    userPubkey: string;
+    assets?: StellarAssetSpec[];
+  }): Promise<SponsorAccountResult> {
+    const assets: StellarAssetSpec[] =
+      params.assets && params.assets.length > 0
+        ? params.assets
+        : [{ code: 'USDC', issuer: this.usdcIssuer }];
+
+    if (!isValidStellarPublicKey(params.userPubkey)) {
+      throw new Error(`Invalid user Stellar public key: ${params.userPubkey}`);
+    }
+    if (!isValidStellarPublicKey(this.gasWalletPubkey) || !this.gasWalletId) {
+      throw new Error(
+        'PRIVY_STELLAR_GAS_WALLET_ID and a valid G... PRIVY_STELLAR_GAS_WALLET_PUBKEY are required for CAP-33 sponsorship'
+      );
+    }
+    if (!this.hasPrivyCreds()) {
+      throw new Error('PRIVY_APP_ID and PRIVY_APP_SECRET are required for CAP-33 sponsorship');
+    }
+
+    const userAcct = await this.getAccount(params.userPubkey);
+    const missingAssets = assets.filter((asset) => {
+      if (!asset.issuer) return false;
+      return !userAcct.balances.some(
+        (b) => b.asset_code?.toUpperCase() === asset.code.toUpperCase() && b.asset_issuer === asset.issuer
+      );
+    });
+
+    if (userAcct.exists && missingAssets.length === 0) {
+      return {
+        txHash: '',
+        alreadyActivated: true,
+        sponsoredAssets: []
+      };
+    }
+
+    const sponsorAcct = await this.getAccount(this.gasWalletPubkey);
+    if (!sponsorAcct.exists) {
+      throw new Error(
+        `Stellar gas sponsor account ${this.gasWalletPubkey.slice(0, 8)}... is not funded on ${this.network}`
+      );
+    }
+
+    const ops: Buffer[] = [
+      encodeBeginSponsoringFutureReservesOp(params.userPubkey)
+    ];
+
+    if (!userAcct.exists) {
+      ops.push(encodeCreateAccountOp(params.userPubkey, '0'));
+    }
+
+    for (const asset of missingAssets) {
+      ops.push(encodeChangeTrustOp(asset, undefined, params.userPubkey));
+    }
+
+    ops.push(encodeEndSponsoringFutureReservesOp(params.userPubkey));
+
+    const txXdr = encodeTransactionV1({
+      sourceAccount: this.gasWalletPubkey,
+      sequenceNumber: sponsorAcct.sequence + BigInt(1),
+      feeStroops: DEFAULT_BASE_FEE_STROOPS * ops.length,
+      operations: ops,
+      timeoutSeconds: 60
+    });
+
+    const txHash = computeTransactionHash(txXdr, this.networkPassphrase(), ENVELOPE_TYPE_TX);
+
+    // Dual-sign: sponsor signs outer tx + BeginSponsoring; user signs ChangeTrust + EndSponsoring
+    const [sponsorSig, userSig] = await Promise.all([
+      this.privyRawSignHash(this.gasWalletId, txHash),
+      this.privyRawSignHash(params.userWalletId, txHash)
+    ]);
+
+    const envelope = encodeTransactionEnvelopeV1(txXdr, [
+      { signerPublicKey: this.gasWalletPubkey, signatureBytes: sponsorSig },
+      { signerPublicKey: params.userPubkey, signatureBytes: userSig }
+    ]);
+
+    const submitted = await this.submitToHorizon(envelope.toString('base64'));
+    return {
+      txHash: submitted.hash,
+      alreadyActivated: userAcct.exists,
+      sponsoredAssets: missingAssets.map((a) => a.code)
+    };
+  }
+
+  /**
+   * Build a real Stellar Payment Transaction (base64 XDR) when sourceAccount + sequenceNumber
+   * are provided, or a metadata-rich payment descriptor for callers that pass them at sign time.
+   */
+  public buildBaseTransaction(
+    toAddress: string,
+    amount: string,
+    assetIssuer?: string,
+    options?: {
+      assetCode?: string;
+      sourceAccount?: string;
+      sequenceNumber?: bigint;
+      feeStroops?: number;
+      timeoutSeconds?: number;
+    }
+  ): {
     baseOperations: any[];
     baseTxXdr: string;
+    txBodyBase64?: string;
     networkPassphrase: string;
     asset: { code: string; issuer: string; type: string };
   } {
+    const code = (options?.assetCode || 'USDC').toUpperCase();
     const issuer = assetIssuer ?? this.usdcIssuer;
     const asset = {
-      code: 'USDC',
+      code,
       issuer,
-      type: 'credit_alphanum4'
+      type: code.length <= 4 ? 'credit_alphanum4' : 'credit_alphanum12'
     };
     const baseOperations = [
       {
         type: 'payment',
         destination: toAddress,
         asset,
-        amount: amount
+        amount
       }
     ];
 
-    // Network passphrase for the configured network; signers must use this
-    // exact value when hashing the transaction envelope.
     const networkPassphrase = this.networkPassphrase();
 
-    // Deterministic envelope marker derived from destination/amount/issuer
-    // so local/dev output is traceable to its inputs. Real XDR comes from
-    // StellarSdk.TransactionBuilder(source, { fee, networkPassphrase })
-    // .addOperation(Operation.payment({ destination, asset, amount }))
-    // .setTimeout(30).build().toXDR().
-    const envelopeDigest = this.digestHex(`${toAddress}:${amount}:${issuer}:${networkPassphrase}`, 48);
-    const baseTxXdr = `AAAAAHL-base-${envelopeDigest}`;
+    // Build real Stellar XDR whenever valid G... source & destination keys are provided
+    if (
+      options?.sourceAccount &&
+      isValidStellarPublicKey(options.sourceAccount) &&
+      isValidStellarPublicKey(toAddress) &&
+      isValidStellarPublicKey(issuer) &&
+      options.sequenceNumber !== undefined
+    ) {
+      const paymentOp = encodePaymentOp(toAddress, { code, issuer }, amount);
+      const txBody = encodeTransactionV1({
+        sourceAccount: options.sourceAccount,
+        sequenceNumber: options.sequenceNumber,
+        feeStroops: options.feeStroops ?? DEFAULT_BASE_FEE_STROOPS,
+        operations: [paymentOp],
+        timeoutSeconds: options.timeoutSeconds ?? 60
+      });
+      const unsignedEnvelope = encodeTransactionEnvelopeV1(txBody, []);
+      return {
+        baseOperations,
+        baseTxXdr: unsignedEnvelope.toString('base64'),
+        txBodyBase64: txBody.toString('base64'),
+        networkPassphrase,
+        asset
+      };
+    }
 
+    // Fallback descriptor when called without sourceAccount/sequence (e.g., unit tests)
+    const envelopeDigest = this.digestHex(`${toAddress}:${amount}:${code}:${issuer}:${networkPassphrase}`, 48);
+    const baseTxXdr = `AAAAAHL-base-${envelopeDigest}`;
     return { baseOperations, baseTxXdr, networkPassphrase, asset };
   }
 
   /**
-   * Sign a base transaction via the Privy wallets RPC (stellar_sign).
-   * Returns the XDR signed by the user's wallet.
-   *
-   * Production path:
-   *   POST https://api.privy.io/v1/wallets/{walletId}/rpc
-   *   Headers: privy-app-id, Authorization: Basic base64(appId:appSecret)
-   *   Body: { method: "stellar_sign", params: { xdr, network } }
-   *   Response data: { signed_xdr } (also accepts { xdr } / { signedXdr })
-   *
-   * Without Privy credentials, logs a warning and returns a deterministic
-   * XDR derived from the input operations so dev/test flows stay traceable.
+   * Build + sign a base Stellar payment transaction via Privy wallets RPC.
+   * When `sourceAccount` is a valid Stellar pubkey and Privy credentials are set,
+   * fetches the live sequence number from Horizon, encodes real XDR, signs the
+   * SHA-256 transaction hash via Privy `raw_sign`, and returns a valid signed
+   * TransactionEnvelope XDR (base64).
    */
   public async signBaseTransaction(baseTxOptions: {
-    network: 'testnet' | 'public';
+    network?: 'testnet' | 'public';
     baseOperations: any[];
     walletId?: string;
+    sourceAccount?: string;
     baseTxXdr?: string;
+    txBodyBase64?: string;
   }): Promise<{ xdr: string }> {
     const walletId = baseTxOptions.walletId ?? process.env.PRIVY_USER_WALLET_ID ?? '';
     const network = baseTxOptions.network ?? this.network;
+    const passphrase =
+      network === 'testnet'
+        ? 'Test SDF Network ; September 2015'
+        : 'Public Global Stellar Network ; September 2015';
+
+    if (this.hasPrivyCreds() && walletId && baseTxOptions.sourceAccount && isValidStellarPublicKey(baseTxOptions.sourceAccount)) {
+      let txBody: Buffer;
+      if (baseTxOptions.txBodyBase64) {
+        txBody = Buffer.from(baseTxOptions.txBodyBase64, 'base64');
+      } else {
+        const op = baseTxOptions.baseOperations?.[0];
+        if (!op || op.type !== 'payment') {
+          throw new Error('StellarProvider.signBaseTransaction requires a payment operation');
+        }
+        const acct = await this.getAccount(baseTxOptions.sourceAccount);
+        if (!acct.exists) {
+          throw new Error(`Source Stellar account ${baseTxOptions.sourceAccount.slice(0, 8)}... is not activated`);
+        }
+        const paymentOp = encodePaymentOp(
+          op.destination,
+          { code: op.asset?.code || 'USDC', issuer: op.asset?.issuer || this.usdcIssuer },
+          String(op.amount)
+        );
+        txBody = encodeTransactionV1({
+          sourceAccount: baseTxOptions.sourceAccount,
+          sequenceNumber: acct.sequence + BigInt(1),
+          feeStroops: DEFAULT_BASE_FEE_STROOPS,
+          operations: [paymentOp],
+          timeoutSeconds: 60
+        });
+      }
+
+      const txHash = computeTransactionHash(txBody, passphrase, ENVELOPE_TYPE_TX);
+      const signatureBytes = await this.privyRawSignHash(walletId, txHash);
+      const signedEnvelope = encodeTransactionEnvelopeV1(txBody, [
+        { signerPublicKey: baseTxOptions.sourceAccount, signatureBytes }
+      ]);
+      return { xdr: signedEnvelope.toString('base64') };
+    }
 
     if (this.hasPrivyCreds() && walletId) {
       const data = await this.privyWalletsRpc<{ signed_xdr?: string; xdr?: string; signedXdr?: string }>(
@@ -195,16 +460,9 @@ export class StellarProvider {
       return { xdr: signed };
     }
 
-    if (!this.hasPrivyCreds()) {
-      console.warn(
-        '[StellarProvider] PRIVY_APP_ID/PRIVY_APP_SECRET missing; returning deterministic dev XDR derived from baseOperations.'
-      );
-    } else {
-      console.warn(
-        '[StellarProvider] No user wallet id available (walletId / PRIVY_USER_WALLET_ID); returning deterministic dev XDR derived from baseOperations.'
-      );
-    }
-
+    console.warn(
+      '[StellarProvider] Privy credentials or user wallet id missing; returning deterministic dev XDR.'
+    );
     const input = baseTxOptions.baseTxXdr ?? JSON.stringify(baseTxOptions.baseOperations);
     const digest = this.digestHex(`${network}:${input}`, 48);
     const passphraseTag = network === 'testnet' ? 'testnet' : 'public';
@@ -212,24 +470,36 @@ export class StellarProvider {
   }
 
   /**
-   * Build and sign a fee bump transaction with the gas account.
-   * The fee bump tx wraps the signed base tx; the gas wallet pays the fee.
-   *
-   * Production path:
-   *   POST https://api.privy.io/v1/wallets/{gasWalletId}/rpc
-   *   Headers: privy-app-id, Authorization: Basic base64(appId:appSecret)
-   *   Body: { method: "stellar_signFeeBump", params: { xdr: baseTxXdr, feeSource: gasWalletPubkey } }
-   *   Response data: { signed_xdr } (also accepts { xdr } / { signedXdr })
-   *
-   * Without Privy credentials, logs a warning and returns a deterministic
-   * fee-bump XDR derived from baseTxXdr plus the gas pubkey.
+   * Wrap a signed inner TransactionEnvelope XDR in a CAP-15 FeeBumpTransaction
+   * and sign it with `PRIVY_STELLAR_GAS_WALLET` so the sponsor pays 100% of XLM gas.
    */
-  public async signFeeBumpTransaction(baseTxXdr: string): Promise<{ xdr: string }> {
-    if (this.hasPrivyCreds() && this.gasWalletId) {
+  public async signFeeBumpTransaction(signedInnerEnvelopeXdrBase64: string): Promise<{ xdr: string }> {
+    if (this.hasPrivyCreds() && this.gasWalletId && isValidStellarPublicKey(this.gasWalletPubkey)) {
+      const innerBuf = Buffer.from(signedInnerEnvelopeXdrBase64, 'base64');
+      // Verify inner envelope starts with ENVELOPE_TYPE_TX (2) before wrapping
+      if (innerBuf.length >= 4 && innerBuf.readInt32BE(0) === ENVELOPE_TYPE_TX) {
+        const feeBumpTx = encodeFeeBumpTransaction(
+          this.gasWalletPubkey,
+          DEFAULT_FEE_BUMP_STROOPS,
+          innerBuf
+        );
+        const feeBumpHash = computeTransactionHash(
+          feeBumpTx,
+          this.networkPassphrase(),
+          ENVELOPE_TYPE_TX_FEE_BUMP
+        );
+        const sponsorSig = await this.privyRawSignHash(this.gasWalletId, feeBumpHash);
+        const feeBumpEnvelope = encodeFeeBumpEnvelope(feeBumpTx, [
+          { signerPublicKey: this.gasWalletPubkey, signatureBytes: sponsorSig }
+        ]);
+        return { xdr: feeBumpEnvelope.toString('base64') };
+      }
+
+      // Legacy fallback via Privy stellar_signFeeBump RPC
       const data = await this.privyWalletsRpc<{ signed_xdr?: string; xdr?: string; signedXdr?: string }>(
         this.gasWalletId,
         'stellar_signFeeBump',
-        { xdr: baseTxXdr, feeSource: this.gasWalletPubkey, network: this.network }
+        { xdr: signedInnerEnvelopeXdrBase64, feeSource: this.gasWalletPubkey, network: this.network }
       );
       const signed = data.signed_xdr ?? data.xdr ?? data.signedXdr;
       if (!signed) throw new Error('Privy stellar_signFeeBump response missing signed XDR');
@@ -237,30 +507,31 @@ export class StellarProvider {
     }
 
     console.warn(
-      '[StellarProvider] Privy credentials or gas wallet id missing; returning deterministic dev fee-bump XDR derived from baseTxXdr.'
+      '[StellarProvider] Privy credentials or valid Stellar gas wallet missing; returning deterministic dev fee-bump XDR.'
     );
-    const digest = this.digestHex(`${baseTxXdr}:${this.gasWalletPubkey}`, 48);
+    const digest = this.digestHex(`${signedInnerEnvelopeXdrBase64}:${this.gasWalletPubkey}`, 48);
     return { xdr: `AAAAAQ-feeBump-${digest}` };
   }
 
   /**
-   * Submit a signed fee bump transaction to the Stellar network.
-   *
-   * Production path:
-   *   POST https://api.privy.io/v1/wallets/{gasWalletId}/rpc
-   *   Headers: privy-app-id, Authorization: Basic base64(appId:appSecret)
-   *   Body: { method: "stellar_submitTransaction", params: { xdr: feeBumpXdr, network } }
-   *   Response data: { hash } (also accepts { tx_hash } / { txHash })
-   *
-   * Without Privy credentials, logs a warning and returns a deterministic
-   * 64-hex-char hash derived from feeBumpXdr (same shape as a Stellar tx hash).
+   * Submit a signed FeeBumpTransactionEnvelope XDR to Stellar Horizon `/transactions`.
    */
-  public async submitFeeBumpTransaction(feeBumpXdr: string): Promise<{ hash: string }> {
+  public async submitFeeBumpTransaction(feeBumpXdrBase64: string): Promise<{ hash: string }> {
+    const buf = Buffer.from(feeBumpXdrBase64, 'base64');
+    const isRealEnvelope =
+      buf.length >= 4 &&
+      (buf.readInt32BE(0) === ENVELOPE_TYPE_TX_FEE_BUMP || buf.readInt32BE(0) === ENVELOPE_TYPE_TX);
+
+    if (isRealEnvelope) {
+      const submitted = await this.submitToHorizon(feeBumpXdrBase64);
+      return { hash: submitted.hash };
+    }
+
     if (this.hasPrivyCreds() && this.gasWalletId) {
       const data = await this.privyWalletsRpc<{ hash?: string; tx_hash?: string; txHash?: string }>(
         this.gasWalletId,
         'stellar_submitTransaction',
-        { xdr: feeBumpXdr, network: this.network }
+        { xdr: feeBumpXdrBase64, network: this.network }
       );
       const hash = data.hash ?? data.tx_hash ?? data.txHash;
       if (!hash) throw new Error('Privy stellar_submitTransaction response missing hash');
@@ -268,9 +539,51 @@ export class StellarProvider {
     }
 
     console.warn(
-      '[StellarProvider] Privy credentials or gas wallet id missing; returning deterministic dev hash derived from feeBumpXdr.'
+      '[StellarProvider] Non-XDR dev envelope; returning deterministic dev hash.'
     );
-    const hash = this.digestHex(`submit:${feeBumpXdr}`, 64);
+    const hash = this.digestHex(`submit:${feeBumpXdrBase64}`, 64);
     return { hash };
+  }
+
+  /**
+   * High-level gas-sponsored Stellar payment (builds real XDR -> user signs -> sponsor fee-bumps -> Horizon submit).
+   */
+  public async executeSponsoredPayment(params: {
+    userWalletId: string;
+    userPubkey: string;
+    toAddress: string;
+    amount: string;
+    assetCode?: string;
+    assetIssuer?: string;
+  }): Promise<StellarTransferResult> {
+    const code = (params.assetCode || 'USDC').toUpperCase();
+    const issuer = params.assetIssuer || this.usdcIssuer;
+    const acct = await this.getAccount(params.userPubkey);
+    if (!acct.exists) {
+      throw new Error(`Stellar source account ${params.userPubkey.slice(0, 8)}... is not activated`);
+    }
+
+    const built = this.buildBaseTransaction(params.toAddress, params.amount, issuer, {
+      assetCode: code,
+      sourceAccount: params.userPubkey,
+      sequenceNumber: acct.sequence + BigInt(1)
+    });
+
+    const signedBase = await this.signBaseTransaction({
+      network: this.network,
+      baseOperations: built.baseOperations,
+      walletId: params.userWalletId,
+      sourceAccount: params.userPubkey,
+      baseTxXdr: built.baseTxXdr,
+      txBodyBase64: built.txBodyBase64
+    });
+
+    const feeBumped = await this.signFeeBumpTransaction(signedBase.xdr);
+    const submitted = await this.submitFeeBumpTransaction(feeBumped.xdr);
+
+    return {
+      feeBumpTxHash: submitted.hash,
+      baseTxXdr: signedBase.xdr
+    };
   }
 }

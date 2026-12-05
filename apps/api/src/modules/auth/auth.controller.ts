@@ -94,6 +94,12 @@ export class AuthController {
       const solanaWallet = await custodyProvider.generateWallet(user.id, 'solana');
       const monadWallet = await custodyProvider.generateWallet(user.id, 'monad-testnet');
       userWallets = [solanaWallet, monadWallet];
+      try {
+        const stellarWallet = await custodyProvider.generateWallet(user.id, 'stellar');
+        userWallets.push(stellarWallet);
+      } catch (err) {
+        console.warn(`[Auth] Stellar wallet provisioning skipped for ${user.id}:`, err instanceof Error ? err.message : err);
+      }
       this.ledgerService.setUserWallets(user.id, userWallets);
     }
 
@@ -140,6 +146,12 @@ export class AuthController {
       const solanaWallet = await custodyProvider.generateWallet(user.id, 'solana');
       const monadWallet = await custodyProvider.generateWallet(user.id, 'monad-testnet');
       userWallets = [solanaWallet, monadWallet];
+      try {
+        const stellarWallet = await custodyProvider.generateWallet(user.id, 'stellar');
+        userWallets.push(stellarWallet);
+      } catch (err) {
+        console.warn(`[Auth] Stellar wallet provisioning skipped for ${user.id}:`, err instanceof Error ? err.message : err);
+      }
       this.ledgerService.setUserWallets(user.id, userWallets);
     }
 
@@ -203,6 +215,12 @@ export class AuthController {
       const solanaWallet = await custodyProvider.generateWallet(user.id, 'solana');
       const monadWallet = await custodyProvider.generateWallet(user.id, 'monad-testnet');
       userWallets = [solanaWallet, monadWallet];
+      try {
+        const stellarWallet = await custodyProvider.generateWallet(user.id, 'stellar');
+        userWallets.push(stellarWallet);
+      } catch (err) {
+        console.warn(`[Auth] Stellar wallet provisioning skipped for ${user.id}:`, err instanceof Error ? err.message : err);
+      }
       this.ledgerService.setUserWallets(user.id, userWallets);
     }
 
@@ -266,6 +284,12 @@ export class AuthController {
       const solanaWallet = await custodyProvider.generateWallet(userId, 'solana');
       const monadWallet = await custodyProvider.generateWallet(userId, 'monad-testnet');
       wallets = [solanaWallet, monadWallet];
+      try {
+        const stellarWallet = await custodyProvider.generateWallet(userId, 'stellar');
+        wallets.push(stellarWallet);
+      } catch (err) {
+        console.warn(`[Auth] Stellar wallet provisioning skipped for ${userId}:`, err instanceof Error ? err.message : err);
+      }
       this.ledgerService.setUserWallets(userId, wallets);
     }
 

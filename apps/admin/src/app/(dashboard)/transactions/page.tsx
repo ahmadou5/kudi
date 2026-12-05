@@ -16,7 +16,7 @@ import {
   CopyButton,
   RelativeTime,
 } from '@/components/motion/primitives';
-import { formatNGN, formatUSDC, truncateHash } from '@/lib/format';
+import { formatNGN, formatUSDC, truncateHash, truncateReference } from '@/lib/format';
 import {
   Search,
   Download,
@@ -366,8 +366,11 @@ export default function TransactionsPage() {
                         >
                           <td className="px-4 py-3 whitespace-nowrap">
                             <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-bold text-foreground text-[11px]">
-                                {tx.reference}
+                              <span
+                                className="font-mono font-bold text-foreground text-[11px]"
+                                title={tx.reference}
+                              >
+                                {truncateReference(tx.reference)}
                               </span>
                               {isOnChainOut && (
                                 <Badge variant="warning" className="text-[9px] px-1.5 py-0">
@@ -515,7 +518,13 @@ export default function TransactionsPage() {
         isOpen={Boolean(selectedTx)}
         onClose={() => setSelectedTx(null)}
         title="Transaction Audit Trail"
-        subtitle={selectedTx?.reference}
+        subtitle={
+          selectedTx?.reference ? (
+            <span className="font-mono" title={selectedTx.reference}>
+              {truncateReference(selectedTx.reference)}
+            </span>
+          ) : undefined
+        }
         headerBadge={
           selectedTx ? (
             <Badge dot variant={getStatusVariant(selectedTx.status)}>
@@ -603,9 +612,15 @@ export default function TransactionsPage() {
                   </span>
                 </div>
                 {selectedTx.sweepTxHash && (
-                  <p className="break-all font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
-                    {selectedTx.sweepTxHash}
-                  </p>
+                  <div className="flex items-center gap-1 min-w-0">
+                    <span
+                      className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400 truncate"
+                      title={selectedTx.sweepTxHash}
+                    >
+                      {truncateHash(selectedTx.sweepTxHash, 10, 8)}
+                    </span>
+                    <CopyButton value={selectedTx.sweepTxHash} label="Copy sweep hash" />
+                  </div>
                 )}
                 {selectedTx.sweepError && (
                   <p className="text-[11px] text-amber-800 dark:text-amber-400">
@@ -619,8 +634,11 @@ export default function TransactionsPage() {
               <div className="flex items-center justify-between gap-3 py-2.5">
                 <span className="text-muted-foreground">Reference</span>
                 <div className="flex items-center gap-1 min-w-0">
-                  <span className="font-mono font-bold text-foreground truncate">
-                    {selectedTx.reference}
+                  <span
+                    className="font-mono font-bold text-foreground truncate"
+                    title={selectedTx.reference}
+                  >
+                    {truncateReference(selectedTx.reference, { head: 10, tail: 8 })}
                   </span>
                   <CopyButton value={selectedTx.reference} label="Copy reference" />
                 </div>

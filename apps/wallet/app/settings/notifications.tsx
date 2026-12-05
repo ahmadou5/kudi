@@ -193,8 +193,8 @@ export default function NotificationsScreen() {
                 />
                 <Text
                   style={[
-                    Typography.footnote,
-                    { color: isGranted ? palette.success : palette.error, fontWeight: '700' }
+                    Typography.title3,
+                    { color: isGranted ? palette.success : palette.error, fontSize: 10 }
                   ]}
                 >
                   {isGranted ? 'Active' : 'Disabled'}
@@ -204,7 +204,7 @@ export default function NotificationsScreen() {
             <Text style={[Typography.title3, { color: palette.text, marginTop: 14 }]}>
               Real-Time Push Alerts
             </Text>
-            <Text style={[Typography.footnote, { color: hexToRgba(palette.text, 0.55), marginTop: 4, lineHeight: 20 }]}>
+            <Text style={[Typography.title3, { color: hexToRgba(palette.text, 0.55), marginTop: 4, lineHeight: 14, fontSize: 12 }]}>
               Get instant mobile alerts for incoming Solana/Monad USDC deposits, virtual card
               spends, and identity verification.
             </Text>
@@ -222,7 +222,7 @@ export default function NotificationsScreen() {
                 </View>
                 <View style={styles.rowCopy}>
                   <Text style={[Typography.currencySub, { color: palette.text }]}>Push Notifications</Text>
-                  <Text style={[Typography.footnote, { color: hexToRgba(palette.text, 0.5) }]}>
+                  <Text style={[Typography.title3, { color: hexToRgba(palette.text, 0.5), fontSize: 11, lineHeight: 14 }]}>
                     Allow Kudi to send pop-up alerts on this device
                   </Text>
                 </View>
@@ -253,7 +253,7 @@ export default function NotificationsScreen() {
                   <Text style={[Typography.currencySub, { color: palette.text }]}>
                     USDC Deposit & Payout Alerts
                   </Text>
-                  <Text style={[Typography.footnote, { color: hexToRgba(palette.text, 0.5) }]}>
+                  <Text style={[Typography.title3, { color: hexToRgba(palette.text, 0.5), fontSize: 11, lineHeight: 14 }]}>
                     Alerts when deposits land on Solana Devnet or payouts settle
                   </Text>
                 </View>
@@ -273,7 +273,7 @@ export default function NotificationsScreen() {
               <View style={styles.row}>
                 <View style={styles.rowCopy}>
                   <Text style={[Typography.currencySub, { color: palette.text }]}>Security & PIN Alerts</Text>
-                  <Text style={[Typography.footnote, { color: hexToRgba(palette.text, 0.5) }]}>
+                  <Text style={[Typography.title3, { color: hexToRgba(palette.text, 0.5), fontSize: 11, lineHeight: 14 }]}>
                     Instant notifications on login attempts and PIN updates
                   </Text>
                 </View>
@@ -390,7 +390,7 @@ const styles = StyleSheet.create({
   },
   group: { gap: 8 },
   groupLabel: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 11,
     letterSpacing: 1.6,
     textTransform: 'uppercase',

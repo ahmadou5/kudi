@@ -2236,4 +2236,80 @@ export class AdminController {
       return this.handleChainError(reply, err, 'Failed to delete chain');
     }
   };
+
+  public toggleChainToken = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.chainRegistryService) {
+      return reply.status(503).send(errorResponse('SERVICE_UNAVAILABLE', 'Chain registry service not initialized', 503));
+    }
+    const { chainId, symbol } = request.params as { chainId: string; symbol: string };
+    const patch = (request.body || {}) as {
+      enabled?: boolean;
+      depositsEnabled?: boolean;
+      withdrawalsEnabled?: boolean;
+    };
+    try {
+      const chain = await this.chainRegistryService.toggleChainToken(chainId, symbol, patch);
+      const chains = await this.chainRegistryService.getAllChains();
+      await this.recordAdminAudit(request, {
+        action: 'CHAIN_TOKEN_TOGGLE',
+        targetType: 'CHAIN_REGISTRY',
+        targetId: `${chain.id}:${symbol.toUpperCase()}`,
+        details: { chainId: chain.id, symbol: symbol.toUpperCase(), patch }
+      });
+      return successResponse({ chain, chains }, `Token "${symbol.toUpperCase()}" on ${chain.name} updated`);
+    } catch (err) {
+      return this.handleChainError(reply, err, 'Failed to update chain token');
+    }
+  };
+
+  public addChainToken = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.chainRegistryService) {
+      return reply.status(503).send(errorResponse('SERVICE_UNAVAILABLE', 'Chain registry service not initialized', 503));
+    }
+    const { chainId } = request.params as { chainId: string };
+    const body = (request.body || {}) as {
+      symbol: string;
+      name?: string;
+      contractAddress: string;
+      decimals?: number;
+      logoUrl?: string;
+      enabled?: boolean;
+      depositsEnabled?: boolean;
+      withdrawalsEnabled?: boolean;
+      skipRpcCheck?: boolean;
+    };
+    try {
+      const chain = await this.chainRegistryService.addChainToken(chainId, body);
+      const chains = await this.chainRegistryService.getAllChains();
+      await this.recordAdminAudit(request, {
+        action: 'CHAIN_TOKEN_ADD',
+        targetType: 'CHAIN_REGISTRY',
+        targetId: `${chain.id}:${(body.symbol || '').toUpperCase()}`,
+        details: { chainId: chain.id, symbol: body.symbol, contractAddress: body.contractAddress }
+      });
+      return reply.status(201).send(successResponse({ chain, chains }, `Added ${body.symbol.toUpperCase()} to ${chain.name}`));
+    } catch (err) {
+      return this.handleChainError(reply, err, 'Failed to add token to chain');
+    }
+  };
+
+  public removeChainToken = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.chainRegistryService) {
+      return reply.status(503).send(errorResponse('SERVICE_UNAVAILABLE', 'Chain registry service not initialized', 503));
+    }
+    const { chainId, symbol } = request.params as { chainId: string; symbol: string };
+    try {
+      const chain = await this.chainRegistryService.removeChainToken(chainId, symbol);
+      const chains = await this.chainRegistryService.getAllChains();
+      await this.recordAdminAudit(request, {
+        action: 'CHAIN_TOKEN_DELETE',
+        targetType: 'CHAIN_REGISTRY',
+        targetId: `${chain.id}:${symbol.toUpperCase()}`,
+        details: { chainId: chain.id, symbol: symbol.toUpperCase() }
+      });
+      return successResponse({ chain, chains }, `Removed ${symbol.toUpperCase()} from ${chain.name}`);
+    } catch (err) {
+      return this.handleChainError(reply, err, 'Failed to remove token from chain');
+    }
+  };
 }

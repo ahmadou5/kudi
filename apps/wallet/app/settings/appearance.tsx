@@ -376,13 +376,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4
   },
   groupLabel: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 11,
     letterSpacing: 1.6,
     textTransform: 'uppercase'
   },
   groupLabelRight: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 11,
     letterSpacing: 0.6,
     textTransform: 'uppercase'
@@ -393,7 +393,7 @@ const styles = StyleSheet.create({
   },
   previewCopy: { flex: 1 },
   summary: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 10,
     letterSpacing: 0.8,
     lineHeight: 15
@@ -404,7 +404,7 @@ const styles = StyleSheet.create({
     borderRadius: 999
   },
   customChipText: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 10,
     letterSpacing: 0.8
   },
@@ -445,7 +445,7 @@ const styles = StyleSheet.create({
     marginTop: 'auto'
   },
   modeLabel: {
-    fontFamily: Typography.family.sans,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 11
   },
   swatchRow: {
@@ -474,7 +474,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   swatchLabel: {
-    fontSize: 10
+    fontSize: 10,
+    fontFamily: Typography.title3.fontFamily
   },
   segment: {
     flexDirection: 'row',
@@ -502,7 +503,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth
   },
   segmentText: {
-    fontFamily: Typography.family.sans,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 12
   }
 });

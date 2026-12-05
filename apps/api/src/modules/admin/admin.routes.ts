@@ -103,4 +103,10 @@ export async function adminRoutes(server: FastifyInstance, controller: AdminCont
   server.patch('/api/admin/chains/:chainId', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.toggleChain);
   server.delete('/api/v1/admin/chains/:chainId', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.deleteChain);
   server.delete('/api/admin/chains/:chainId', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.deleteChain);
+  server.patch('/api/v1/admin/chains/:chainId/tokens/:symbol', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.toggleChainToken);
+  server.patch('/api/admin/chains/:chainId/tokens/:symbol', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.toggleChainToken);
+  server.post('/api/v1/admin/chains/:chainId/tokens', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.addChainToken);
+  server.post('/api/admin/chains/:chainId/tokens', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.addChainToken);
+  server.delete('/api/v1/admin/chains/:chainId/tokens/:symbol', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.removeChainToken);
+  server.delete('/api/admin/chains/:chainId/tokens/:symbol', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.removeChainToken);
 }

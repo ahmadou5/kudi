@@ -4,14 +4,19 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   loadChainsState,
   toggleChainConfig,
+  toggleChainToken,
+  addChainToken,
+  removeChainToken,
   setChainMode,
   addEvmChain,
   deleteCustomChain,
   testChainRpc,
   AdminChainItem,
+  AdminChainToken,
   ChainMode,
   AddEvmChainPayload,
 } from '@/lib/admin-data';
+import { ChainLogo, TokenLogo } from '@/components/ui/ChainTokenLogo';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -37,6 +42,8 @@ import {
   RefreshCw,
   Globe,
   Power,
+  Zap,
+  Coins,
 } from 'lucide-react';
 
 type EvmPreset = {
@@ -198,7 +205,7 @@ const EMPTY_FORM: AddChainFormState = {
 function isDefaultChain(chain: AdminChainItem): boolean {
   if (typeof chain.isDefault === 'boolean') return chain.isDefault;
   const lower = chain.id.toLowerCase();
-  return lower.includes('solana') || lower.includes('monad');
+  return lower.includes('solana') || lower.includes('monad') || lower.includes('stellar');
 }
 
 function getRpcHost(rpcUrl: string): string {
@@ -238,6 +245,19 @@ export default function ChainsConfigPage() {
   } | null>(null);
   const [submittingAdd, setSubmittingAdd] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
+
+  // Add Stablecoin to Chain modal state
+  const [addTokenChain, setAddTokenChain] = useState<AdminChainItem | null>(null);
+  const [tokenForm, setTokenForm] = useState({
+    symbol: 'USDT',
+    name: 'Tether USD',
+    contractAddress: '',
+    decimals: '6',
+    depositsEnabled: true,
+    withdrawalsEnabled: false,
+  });
+  const [submittingToken, setSubmittingToken] = useState(false);
+  const [addTokenError, setAddTokenError] = useState<string | null>(null);
 
   const showBanner = useCallback((tone: 'success' | 'error', message: string) => {
     setBanner({ tone, message });
@@ -293,7 +313,12 @@ export default function ChainsConfigPage() {
     (c) => c.type === 'SOLANA' || c.id.toLowerCase().includes('solana')
   );
   const monadChain = chains.find((c) => c.id.toLowerCase().includes('monad'));
-  const customChains = chains.filter((c) => c.id !== solanaChain?.id && c.id !== monadChain?.id);
+  const stellarChain = chains.find(
+    (c) => c.type === 'STELLAR' || c.id.toLowerCase().includes('stellar')
+  );
+  const customChains = chains.filter(
+    (c) => c.id !== solanaChain?.id && c.id !== monadChain?.id && c.id !== stellarChain?.id
+  );
 
   const handleModeSwitch = async (
     targetKey: string,
@@ -385,6 +410,99 @@ export default function ChainsConfigPage() {
       showBanner('error', err instanceof Error ? err.message : `Failed to update ${chain.name}.`);
     } finally {
       setBusyChainKey(null);
+    }
+  };
+
+  const handleToggleToken = async (chain: AdminChainItem, token: AdminChainToken) => {
+    const actionKey = `${chain.id}:token:${token.symbol}`;
+    setBusyChainKey(actionKey);
+    setBanner(null);
+    try {
+      const res = await toggleChainToken(chain.id, token.symbol, { enabled: !token.enabled });
+      if (res.chains.length > 0) setChains(res.chains);
+      else await fetchChains(true);
+      showBanner(
+        'success',
+        `${token.symbol} ${!token.enabled ? 'enabled' : 'disabled'} on ${chain.shortName || chain.name}.`
+      );
+    } catch (err) {
+      showBanner('error', err instanceof Error ? err.message : `Failed to toggle ${token.symbol}.`);
+    } finally {
+      setBusyChainKey(null);
+    }
+  };
+
+  const handleRemoveToken = async (chain: AdminChainItem, token: AdminChainToken) => {
+    const actionKey = `${chain.id}:token-del:${token.symbol}`;
+    setBusyChainKey(actionKey);
+    setBanner(null);
+    try {
+      const res = await removeChainToken(chain.id, token.symbol);
+      if (res.chains.length > 0) setChains(res.chains);
+      else await fetchChains(true);
+      showBanner('success', `Removed ${token.symbol} from ${chain.shortName || chain.name}.`);
+    } catch (err) {
+      showBanner('error', err instanceof Error ? err.message : `Failed to remove ${token.symbol}.`);
+    } finally {
+      setBusyChainKey(null);
+    }
+  };
+
+  const openAddTokenModal = (chain: AdminChainItem) => {
+    setAddTokenChain(chain);
+    setAddTokenError(null);
+    setTokenForm({
+      symbol: 'USDT',
+      name: 'Tether USD',
+      contractAddress: '',
+      decimals: chain.type === 'STELLAR' ? '7' : '6',
+      depositsEnabled: true,
+      withdrawalsEnabled: false,
+    });
+  };
+
+  const handleAddTokenSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!addTokenChain) return;
+    setAddTokenError(null);
+
+    const symbol = tokenForm.symbol.trim().toUpperCase();
+    const contractAddress = tokenForm.contractAddress.trim();
+    const decimals = Number(tokenForm.decimals);
+
+    if (!symbol) return setAddTokenError('Token symbol is required (e.g. USDT, USDC, AUSD).');
+    if (!contractAddress) {
+      return setAddTokenError(
+        addTokenChain.type === 'STELLAR'
+          ? 'Stellar G... issuer address is required.'
+          : addTokenChain.type === 'SOLANA'
+            ? 'Solana SPL mint address is required.'
+            : 'ERC-20 contract address is required.'
+      );
+    }
+    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) {
+      return setAddTokenError('Decimals must be an integer between 0 and 18.');
+    }
+
+    setSubmittingToken(true);
+    try {
+      const res = await addChainToken(addTokenChain.id, {
+        symbol,
+        name: tokenForm.name.trim() || symbol,
+        contractAddress,
+        decimals,
+        enabled: true,
+        depositsEnabled: tokenForm.depositsEnabled,
+        withdrawalsEnabled: tokenForm.withdrawalsEnabled,
+      });
+      if (res.chains.length > 0) setChains(res.chains);
+      else await fetchChains(true);
+      setAddTokenChain(null);
+      showBanner('success', `Added ${symbol} to ${addTokenChain.name}.`);
+    } catch (err) {
+      setAddTokenError(err instanceof Error ? err.message : 'Failed to add stablecoin.');
+    } finally {
+      setSubmittingToken(false);
     }
   };
 
@@ -636,13 +754,14 @@ export default function ChainsConfigPage() {
                   onClick={() =>
                     handleModeSwitch(solanaChain.id, { mode: 'SINGLE', chainId: solanaChain.id })
                   }
-                  className={`rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
                     effectiveMode === 'SINGLE' && singleActiveChainId === solanaChain.id
                       ? 'bg-card text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  Solana Only
+                  <ChainLogo chainId={solanaChain.id} name={solanaChain.name} logoUrl={solanaChain.logoUrl} color={solanaChain.color} size={14} />
+                  <span>Solana Only</span>
                 </button>
               )}
               {monadChain && (
@@ -652,13 +771,31 @@ export default function ChainsConfigPage() {
                   onClick={() =>
                     handleModeSwitch(monadChain.id, { mode: 'SINGLE', chainId: monadChain.id })
                   }
-                  className={`rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
                     effectiveMode === 'SINGLE' && singleActiveChainId === monadChain.id
                       ? 'bg-card text-foreground shadow-xs'
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  Monad Only
+                  <ChainLogo chainId={monadChain.id} name={monadChain.name} logoUrl={monadChain.logoUrl} color={monadChain.color} size={14} />
+                  <span>Monad Only</span>
+                </button>
+              )}
+              {stellarChain && (
+                <button
+                  type="button"
+                  disabled={modeSwitching !== null || loading}
+                  onClick={() =>
+                    handleModeSwitch(stellarChain.id, { mode: 'SINGLE', chainId: stellarChain.id })
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 font-mono text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                    effectiveMode === 'SINGLE' && singleActiveChainId === stellarChain.id
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <ChainLogo chainId={stellarChain.id} name={stellarChain.name} logoUrl={stellarChain.logoUrl} color={stellarChain.color} size={14} />
+                  <span>Stellar Only</span>
                 </button>
               )}
               {customChains.map((chain) => (
@@ -673,10 +810,7 @@ export default function ChainsConfigPage() {
                       : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
-                  <span
-                    className="h-2 w-2 rounded-full shrink-0"
-                    style={{ backgroundColor: chain.color || '#10B981' }}
-                  />
+                  <ChainLogo chainId={chain.id} name={chain.name} logoUrl={chain.logoUrl} color={chain.color} size={14} />
                   <span>{chain.shortName || chain.name} Only</span>
                 </button>
               ))}
@@ -721,36 +855,58 @@ export default function ChainsConfigPage() {
                   const chainIdBadge =
                     chain.type === 'SOLANA'
                       ? 'Solana'
-                      : chain.evmChainId
-                        ? `eip155:${chain.evmChainId}`
-                        : 'EVM';
+                      : chain.type === 'STELLAR'
+                        ? `Stellar · ${chain.stellarNetwork === 'public' ? 'Mainnet' : 'Testnet'}`
+                        : chain.evmChainId
+                          ? `eip155:${chain.evmChainId}`
+                          : 'EVM';
                   const rpcHost = getRpcHost(chain.rpcUrl);
                   const isDepositOnly = chain.enabled && depositsOn && !withdrawalsOn;
+                  const chainTokens: AdminChainToken[] =
+                    chain.tokens && chain.tokens.length > 0
+                      ? chain.tokens
+                      : [
+                          {
+                            symbol: tokenSymbol,
+                            name: tokenSymbol,
+                            contractAddress: chain.contractAddress || '',
+                            decimals: tokenDecimals,
+                            enabled: true,
+                            depositsEnabled: depositsOn,
+                            withdrawalsEnabled: withdrawalsOn,
+                            isDefault: true,
+                          },
+                        ];
+                  const enabledTokenCount = chainTokens.filter((t) => t.enabled).length;
 
                   return (
                     <div
                       key={chain.id}
-                      className={`px-5 py-4 transition-colors hover:bg-muted/25 ${
+                      className={`px-5 py-4 transition-colors hover:bg-muted/25 space-y-3.5 ${
                         !chain.enabled ? 'opacity-80' : ''
                       }`}
                     >
                       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-                        {/* Left: Chain Identity, RPC & Addresses */}
+                        {/* Left: Chain Identity, Logo, RPC & Addresses */}
                         <div className="space-y-2 min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span
-                              className="h-2.5 w-2.5 rounded-full shrink-0"
-                              style={{
-                                backgroundColor: chain.color || (chain.enabled ? '#26CF7E' : '#71717A'),
-                              }}
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <ChainLogo
+                              chainId={chain.id}
+                              name={chain.name}
+                              logoUrl={chain.logoUrl}
+                              color={chain.color}
+                              size={28}
                             />
                             <span className="font-mono text-[15px] font-bold text-foreground">
                               {chain.name}
                             </span>
                             <Badge variant="silver">{chainIdBadge}</Badge>
-                            <Badge variant="outline">
-                              {tokenSymbol} · {tokenDecimals} dec
-                            </Badge>
+                            {chain.gasSponsored && (
+                              <Badge variant="success">
+                                <Zap className="h-3 w-3 mr-0.5 inline" />
+                                {chain.type === 'STELLAR' ? 'FEE-BUMP + CAP-33' : 'GAS SPONSORED'}
+                              </Badge>
+                            )}
                             {isDepositOnly && <Badge variant="warning">DEPOSIT-ONLY</Badge>}
                             {!isDefault && <Badge variant="secondary">Custom EVM</Badge>}
                           </div>
@@ -885,6 +1041,74 @@ export default function ChainsConfigPage() {
                               ))}
                           </div>
                         </div>
+                      </div>
+
+                      {/* Per-Chain Stablecoin Toggler Strip */}
+                      <div className="pt-2.5 border-t border-border/60 flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 text-[10.5px] font-mono uppercase tracking-wider text-muted-foreground mr-1">
+                          <Coins className="h-3.5 w-3.5" />
+                          Stablecoins ({enabledTokenCount}/{chainTokens.length})
+                        </span>
+
+                        {chainTokens.map((tok) => {
+                          const isLastEnabledToken = chain.enabled && tok.enabled && enabledTokenCount <= 1;
+                          return (
+                            <div
+                              key={`${chain.id}-${tok.symbol}`}
+                              className={`inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[11.5px] font-mono transition-colors ${
+                                tok.enabled
+                                  ? 'border-emerald-500/35 bg-emerald-500/8 text-foreground'
+                                  : 'border-border bg-muted/30 text-muted-foreground opacity-75'
+                              }`}
+                            >
+                              <TokenLogo symbol={tok.symbol} logoUrl={tok.logoUrl} size={18} />
+                              <div className="flex flex-col leading-tight">
+                                <span className="font-bold text-[11.5px]">
+                                  {tok.symbol}
+                                  <span className="text-[10px] font-normal text-muted-foreground ml-1">
+                                    {tok.decimals}d
+                                  </span>
+                                </span>
+                                {tok.contractAddress && (
+                                  <span
+                                    className="text-[9.5px] text-muted-foreground"
+                                    title={tok.contractAddress}
+                                  >
+                                    {truncateHash(tok.contractAddress, 6, 4)}
+                                  </span>
+                                )}
+                              </div>
+                              <ToggleSwitch
+                                checked={Boolean(tok.enabled)}
+                                disabled={busyChainKey !== null || isLastEnabledToken}
+                                onChange={() => void handleToggleToken(chain, tok)}
+                                label={`Toggle ${tok.symbol} on ${chain.name}`}
+                              />
+                              {!tok.isDefault && (
+                                <button
+                                  type="button"
+                                  disabled={busyChainKey !== null || isLastEnabledToken}
+                                  onClick={() => void handleRemoveToken(chain, tok)}
+                                  className="p-0.5 rounded text-muted-foreground hover:text-destructive transition-colors cursor-pointer disabled:opacity-40"
+                                  title={`Remove ${tok.symbol} from ${chain.name}`}
+                                  aria-label={`Remove ${tok.symbol} from ${chain.name}`}
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+
+                        <button
+                          type="button"
+                          disabled={busyChainKey !== null}
+                          onClick={() => openAddTokenModal(chain)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-dashed border-border px-2.5 py-1.5 text-[11px] font-mono text-muted-foreground hover:text-foreground hover:border-foreground/40 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Plus className="h-3 w-3" />
+                          <span>Add Stablecoin</span>
+                        </button>
                       </div>
                     </div>
                   );
@@ -1021,10 +1245,7 @@ export default function ChainsConfigPage() {
                         : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{ backgroundColor: preset.color }}
-                    />
+                    <ChainLogo chainId={preset.id || preset.key} name={preset.label} color={preset.color} size={16} />
                     {preset.label}
                   </button>
                 );
@@ -1298,6 +1519,143 @@ export default function ChainsConfigPage() {
                 <span>Withdrawals</span>
               </label>
             </div>
+          </div>
+        </form>
+      </ModalDialog>
+
+      {/* Add Stablecoin to Chain Modal */}
+      <ModalDialog
+        isOpen={Boolean(addTokenChain)}
+        onClose={() => !submittingToken && setAddTokenChain(null)}
+        maxWidthClass="max-w-lg"
+        title={`Add Stablecoin to ${addTokenChain?.name || ''}`}
+        subtitle={
+          addTokenChain?.type === 'STELLAR'
+            ? 'Provide a Stellar asset code and 56-char G... issuer address.'
+            : addTokenChain?.type === 'SOLANA'
+              ? 'Provide an SPL token symbol and base58 mint address.'
+              : 'Provide an ERC-20 token symbol and 0x contract address.'
+        }
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={submittingToken}
+              onClick={() => setAddTokenChain(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="add-chain-token-form"
+              variant="primary"
+              size="sm"
+              loading={submittingToken}
+            >
+              {submittingToken ? 'Adding...' : 'Add Stablecoin'}
+            </Button>
+          </>
+        }
+      >
+        <form id="add-chain-token-form" onSubmit={handleAddTokenSubmit} className="space-y-4">
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { symbol: 'USDC', name: 'USD Coin' },
+              { symbol: 'USDT', name: 'Tether USD' },
+              { symbol: 'AUSD', name: 'Agora USD' },
+              { symbol: 'EURC', name: 'Euro Coin' },
+            ].map((preset) => (
+              <button
+                key={preset.symbol}
+                type="button"
+                onClick={() =>
+                  setTokenForm((prev) => ({ ...prev, symbol: preset.symbol, name: preset.name }))
+                }
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-mono font-bold border transition-colors cursor-pointer ${
+                  tokenForm.symbol === preset.symbol
+                    ? 'border-emerald-600/50 bg-emerald-500/12 text-emerald-800 dark:text-emerald-400'
+                    : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                <TokenLogo symbol={preset.symbol} size={14} />
+                {preset.symbol}
+              </button>
+            ))}
+          </div>
+
+          {addTokenError && (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-red-700 dark:text-destructive font-medium flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{addTokenError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-foreground">Symbol *</label>
+              <Input
+                value={tokenForm.symbol}
+                onChange={(e) => setTokenForm((prev) => ({ ...prev, symbol: e.target.value.toUpperCase() }))}
+                placeholder="USDT"
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-foreground">Decimals *</label>
+              <Input
+                type="number"
+                min={0}
+                max={18}
+                value={tokenForm.decimals}
+                onChange={(e) => setTokenForm((prev) => ({ ...prev, decimals: e.target.value }))}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="text-[11px] font-mono text-foreground">
+              {addTokenChain?.type === 'STELLAR'
+                ? 'Asset Issuer (G...) *'
+                : addTokenChain?.type === 'SOLANA'
+                  ? 'SPL Mint Address *'
+                  : 'ERC-20 Contract Address *'}
+            </label>
+            <Input
+              value={tokenForm.contractAddress}
+              onChange={(e) => setTokenForm((prev) => ({ ...prev, contractAddress: e.target.value }))}
+              placeholder={
+                addTokenChain?.type === 'STELLAR'
+                  ? 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
+                  : addTokenChain?.type === 'SOLANA'
+                    ? 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
+                    : '0x...'
+              }
+              required
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-5 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs text-foreground cursor-pointer">
+              <ToggleSwitch
+                checked={tokenForm.depositsEnabled}
+                disabled={submittingToken}
+                onChange={(v) => setTokenForm((prev) => ({ ...prev, depositsEnabled: v }))}
+                label="Enable deposits for this token"
+              />
+              <span>Deposits</span>
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs text-foreground cursor-pointer">
+              <ToggleSwitch
+                checked={tokenForm.withdrawalsEnabled}
+                disabled={submittingToken}
+                onChange={(v) => setTokenForm((prev) => ({ ...prev, withdrawalsEnabled: v }))}
+                label="Enable withdrawals for this token"
+              />
+              <span>Withdrawals</span>
+            </label>
           </div>
         </form>
       </ModalDialog>

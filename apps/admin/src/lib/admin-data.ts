@@ -179,15 +179,30 @@ export type AdminRateState = {
 
 export type ChainMode = 'SINGLE' | 'MULTI';
 
+export type AdminChainToken = {
+  symbol: string;
+  name: string;
+  contractAddress: string;
+  decimals: number;
+  logoUrl?: string;
+  enabled: boolean;
+  depositsEnabled: boolean;
+  withdrawalsEnabled: boolean;
+  isDefault?: boolean;
+};
+
 export type AdminChainItem = {
   id: string;
   name: string;
   shortName?: string;
-  type: 'EVM' | 'SOLANA';
+  type: 'EVM' | 'SOLANA' | 'STELLAR';
   evmChainId?: number | null;
+  stellarNetwork?: 'testnet' | 'public';
+  gasSponsored?: boolean;
   token: string;
   tokenSymbol?: string;
   tokenDecimals?: number;
+  tokens?: AdminChainToken[];
   enabled: boolean;
   depositsEnabled?: boolean;
   withdrawalsEnabled?: boolean;
@@ -200,6 +215,7 @@ export type AdminChainItem = {
   explorerTxUrlTemplate?: string;
   explorerName?: string;
   color?: string;
+  logoUrl?: string;
   isDefault?: boolean;
 };
 
@@ -1147,10 +1163,39 @@ function normalizeChainItem(raw: Partial<AdminChainItem> & Record<string, unknow
       : typeof raw.tokenContractAddress === 'string'
         ? raw.tokenContractAddress
         : '';
-  const type: 'EVM' | 'SOLANA' =
+  const type: 'EVM' | 'SOLANA' | 'STELLAR' =
     raw.type === 'SOLANA' || (typeof raw.id === 'string' && raw.id.toLowerCase().includes('solana'))
       ? 'SOLANA'
-      : 'EVM';
+      : raw.type === 'STELLAR' || (typeof raw.id === 'string' && raw.id.toLowerCase().includes('stellar'))
+        ? 'STELLAR'
+        : 'EVM';
+
+  const rawTokens = Array.isArray(raw.tokens) ? raw.tokens : [];
+  const tokens: AdminChainToken[] =
+    rawTokens.length > 0
+      ? rawTokens.map((t: any) => ({
+          symbol: String(t.symbol || 'USDC').toUpperCase(),
+          name: String(t.name || t.symbol || 'USDC'),
+          contractAddress: String(t.contractAddress || ''),
+          decimals: typeof t.decimals === 'number' ? t.decimals : 6,
+          logoUrl: typeof t.logoUrl === 'string' ? t.logoUrl : undefined,
+          enabled: Boolean(t.enabled),
+          depositsEnabled: t.depositsEnabled !== false,
+          withdrawalsEnabled: t.withdrawalsEnabled !== false,
+          isDefault: Boolean(t.isDefault)
+        }))
+      : [
+          {
+            symbol: tokenSymbol,
+            name: tokenSymbol,
+            contractAddress,
+            decimals: typeof raw.tokenDecimals === 'number' ? raw.tokenDecimals : type === 'STELLAR' ? 7 : 6,
+            enabled: true,
+            depositsEnabled: typeof raw.depositsEnabled === 'boolean' ? raw.depositsEnabled : enabled,
+            withdrawalsEnabled: typeof raw.withdrawalsEnabled === 'boolean' ? raw.withdrawalsEnabled : enabled,
+            isDefault: true
+          }
+        ];
 
   return {
     id: String(raw.id || ''),
@@ -1158,9 +1203,12 @@ function normalizeChainItem(raw: Partial<AdminChainItem> & Record<string, unknow
     shortName: typeof raw.shortName === 'string' && raw.shortName.length > 0 ? raw.shortName : undefined,
     type,
     evmChainId: typeof raw.evmChainId === 'number' ? raw.evmChainId : raw.evmChainId == null ? null : Number(raw.evmChainId) || null,
+    stellarNetwork: raw.stellarNetwork === 'public' || raw.stellarNetwork === 'testnet' ? raw.stellarNetwork : undefined,
+    gasSponsored: typeof raw.gasSponsored === 'boolean' ? raw.gasSponsored : undefined,
     token: tokenSymbol,
     tokenSymbol,
-    tokenDecimals: typeof raw.tokenDecimals === 'number' ? raw.tokenDecimals : 6,
+    tokenDecimals: typeof raw.tokenDecimals === 'number' ? raw.tokenDecimals : type === 'STELLAR' ? 7 : 6,
+    tokens,
     enabled,
     depositsEnabled: typeof raw.depositsEnabled === 'boolean' ? raw.depositsEnabled : enabled,
     withdrawalsEnabled: typeof raw.withdrawalsEnabled === 'boolean' ? raw.withdrawalsEnabled : enabled,
@@ -1173,6 +1221,7 @@ function normalizeChainItem(raw: Partial<AdminChainItem> & Record<string, unknow
     explorerTxUrlTemplate: typeof raw.explorerTxUrlTemplate === 'string' ? raw.explorerTxUrlTemplate : undefined,
     explorerName: typeof raw.explorerName === 'string' ? raw.explorerName : undefined,
     color: typeof raw.color === 'string' ? raw.color : undefined,
+    logoUrl: typeof raw.logoUrl === 'string' ? raw.logoUrl : undefined,
     isDefault: typeof raw.isDefault === 'boolean' ? raw.isDefault : undefined
   };
 }
@@ -1301,6 +1350,50 @@ export async function deleteCustomChain(
 ): Promise<AdminChainsResponse> {
   const data = await adminMutate<{ chains?: unknown[]; mode?: ChainMode; activeCount?: number }>(
     '/chains/' + encodeURIComponent(chainId),
+    'DELETE'
+  );
+  return normalizeChainsPayload(data, []);
+}
+
+export async function toggleChainToken(
+  chainId: string,
+  symbol: string,
+  patch: { enabled?: boolean; depositsEnabled?: boolean; withdrawalsEnabled?: boolean }
+): Promise<AdminChainsResponse> {
+  const data = await adminMutate<{ chains?: unknown[]; mode?: ChainMode; activeCount?: number }>(
+    '/chains/' + encodeURIComponent(chainId) + '/tokens/' + encodeURIComponent(symbol),
+    'PATCH',
+    patch
+  );
+  return normalizeChainsPayload(data, []);
+}
+
+export async function addChainToken(
+  chainId: string,
+  payload: {
+    symbol: string;
+    name?: string;
+    contractAddress: string;
+    decimals?: number;
+    enabled?: boolean;
+    depositsEnabled?: boolean;
+    withdrawalsEnabled?: boolean;
+  }
+): Promise<AdminChainsResponse> {
+  const data = await adminMutate<{ chains?: unknown[]; mode?: ChainMode; activeCount?: number }>(
+    '/chains/' + encodeURIComponent(chainId) + '/tokens',
+    'POST',
+    payload
+  );
+  return normalizeChainsPayload(data, []);
+}
+
+export async function removeChainToken(
+  chainId: string,
+  symbol: string
+): Promise<AdminChainsResponse> {
+  const data = await adminMutate<{ chains?: unknown[]; mode?: ChainMode; activeCount?: number }>(
+    '/chains/' + encodeURIComponent(chainId) + '/tokens/' + encodeURIComponent(symbol),
     'DELETE'
   );
   return normalizeChainsPayload(data, []);

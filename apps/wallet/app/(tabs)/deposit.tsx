@@ -20,6 +20,7 @@ import { useAuthStore } from '../../src/store/auth.store';
 import {
   useChainsStore,
   getDepositChains,
+  getEnabledDepositTokens,
   findChain,
   resolveWalletAddressForChain,
   PublicChainConfig,
@@ -82,14 +83,19 @@ export default function DepositTab() {
     return active.length > 0 ? active : chains;
   }, [chains]);
 
-  // Build token list dynamically from enabled deposit chains
+  // Build token list dynamically from enabled deposit chains & per-chain enabled stablecoins
   const tokens: TokenDefinition[] = useMemo(() => {
     const grouped = new Map<string, PublicChainConfig[]>();
     for (const c of depositChains) {
-      const sym = (c.tokenSymbol || 'USDC').toUpperCase();
-      const existing = grouped.get(sym) || [];
-      existing.push(c);
-      grouped.set(sym, existing);
+      const enabledTokens = getEnabledDepositTokens(c);
+      for (const tok of enabledTokens) {
+        const sym = (tok.symbol || c.tokenSymbol || 'USDC').toUpperCase();
+        const existing = grouped.get(sym) || [];
+        if (!existing.some((item) => item.id === c.id)) {
+          existing.push(c);
+        }
+        grouped.set(sym, existing);
+      }
     }
 
     const list: TokenDefinition[] = [];

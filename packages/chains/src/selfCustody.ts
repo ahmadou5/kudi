@@ -481,7 +481,14 @@ export class SelfCustodyProvider implements CustodyProvider {
 
     if (this.appId && this.appSecret) {
       try {
-        // Call Privy Server Wallet API to generate server-side wallet for user across Solana or EVM
+        const normalizedChain = chain.toLowerCase();
+        const privyChainType = normalizedChain.includes('solana')
+          ? 'solana'
+          : normalizedChain.includes('stellar')
+            ? 'stellar'
+            : 'ethereum';
+
+        // Call Privy Server Wallet API to generate server-side wallet for user across Solana, Stellar, or EVM
         const res = await fetch('https://api.privy.io/v1/wallets', {
           method: 'POST',
           headers: {
@@ -490,19 +497,54 @@ export class SelfCustodyProvider implements CustodyProvider {
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({
-            chain_type: chain.includes('solana') ? 'solana' : 'ethereum'
+            chain_type: privyChainType
           })
         });
 
         if (res.ok) {
           const data = await res.json();
+          const walletMetadata: Record<string, unknown> = {
+            privyWalletId: data.id,
+            createdAt: new Date().toISOString()
+          };
+
+          // Option A: If this is a Stellar wallet and a valid G... gas sponsor is configured,
+          // automatically sponsor account activation + USDC trustline via CAP-33 so the user needs 0 XLM.
+          if (
+            privyChainType === 'stellar' &&
+            this.privyStellarGasWalletId &&
+            /^G[A-Z2-7]{55}$/.test(this.privyStellarGasWalletPubkey)
+          ) {
+            try {
+              const { StellarProvider } = await import('@kudi/provider-stellar');
+              const stellar = new StellarProvider({
+                gasWalletId: this.privyStellarGasWalletId,
+                gasWalletPubkey: this.privyStellarGasWalletPubkey,
+                network: process.env.STELLAR_NETWORK === 'public' ? 'public' : 'testnet',
+                privyAppId: this.appId,
+                privyAppSecret: this.appSecret
+              });
+              const sponsored = await stellar.sponsorAccountAndTrustline({
+                userWalletId: data.id,
+                userPubkey: data.address
+              });
+              walletMetadata.stellarSponsored = true;
+              walletMetadata.stellarActivationTxHash = sponsored.txHash || undefined;
+              walletMetadata.sponsoredAssets = sponsored.sponsoredAssets;
+            } catch (sponsorErr: unknown) {
+              console.warn(
+                `⚠️ [SelfCustody] Stellar CAP-33 activation deferred for ${data.address}: ${
+                  sponsorErr instanceof Error ? sponsorErr.message : String(sponsorErr)
+                }`
+              );
+              walletMetadata.stellarSponsored = false;
+            }
+          }
+
           return {
             address: data.address,
             chain,
-            metadata: {
-              privyWalletId: data.id,
-              createdAt: new Date().toISOString()
-            }
+            metadata: walletMetadata
           };
         }
 

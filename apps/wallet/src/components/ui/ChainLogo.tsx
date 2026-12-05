@@ -59,6 +59,34 @@ export const ChainLogo: React.FC<ChainLogoProps> = ({
     );
   }
 
+  if (normalized.includes('stellar') || normalized === 'xlm') {
+    return (
+      <View
+        style={[
+          styles.monogramBadge,
+          {
+            width: size,
+            height: size,
+            borderRadius: size / 2,
+            backgroundColor: '#0D0F14',
+            borderWidth: 1,
+            borderColor: '#14B6E7',
+          },
+        ]}
+      >
+        <Text
+          style={[
+            styles.monogramText,
+            { color: '#14B6E7', fontSize: Math.max(8, Math.round(size * 0.4)) },
+          ]}
+          numberOfLines={1}
+        >
+          XLM
+        </Text>
+      </View>
+    );
+  }
+
   if (effectiveLogoUrl && !imageError) {
     return (
       <Image

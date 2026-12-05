@@ -12,7 +12,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { loadUsers, loadTransactions, AdminUser, AdminSpendTransaction } from '@/lib/admin-data';
-import { formatNGN, formatUSDC } from '@/lib/format';
+import { formatNGN, formatUSDC, truncateReference } from '@/lib/format';
 import { NAV_ITEMS } from './nav-config';
 import { MOTION_DURATION, MOTION_EASE } from '@/components/motion/primitives';
 
@@ -96,7 +96,7 @@ export function CommandSearchModal({
       .slice(0, 5)
       .map((tx) => ({
         href: `/transactions`,
-        title: tx.reference,
+        title: truncateReference(tx.reference),
         sub: `${tx.userName} · ${formatNGN(tx.amountNGN)} · ${tx.status}`,
         category: 'Payout',
         Icon: ArrowUpRight,
