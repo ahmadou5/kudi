@@ -38,7 +38,19 @@ export function useUserProfile() {
       if (!user?.id) throw new Error('User not logged in');
       const res = await sdk.getUserProfile(user.id);
       if (res && res.success && res.data) {
-        return res.data as UserProfileData;
+        const profileData = res.data as UserProfileData;
+        // Sync newly provisioned wallets (e.g. Stellar backfill for existing users) into auth store
+        if (Array.isArray(profileData.wallets) && profileData.wallets.length > 0) {
+          const currentWallets = useAuthStore.getState().wallets;
+          const currentKey = currentWallets.map((w) => `${w.chain}:${w.address}`).sort().join('|');
+          const nextKey = profileData.wallets.map((w) => `${w.chain}:${w.address}`).sort().join('|');
+          if (currentKey !== nextKey) {
+            useAuthStore.getState().setWallets(
+              profileData.wallets.map((w) => ({ chain: w.chain, address: w.address }))
+            );
+          }
+        }
+        return profileData;
       }
       return {
         user: {
