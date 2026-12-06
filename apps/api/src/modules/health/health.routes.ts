@@ -11,4 +11,6 @@ export async function healthRoutes(server: FastifyInstance, controller: HealthCo
   server.get('/api/health/sweep', controller.getSweepHealth);
   server.get('/api/v1/chains', controller.getPublicChains);
   server.get('/api/chains', controller.getPublicChains);
+  server.get('/api/v1/public/stats', controller.getPublicStats);
+  server.get('/api/public/stats', controller.getPublicStats);
 }

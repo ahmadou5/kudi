@@ -2,6 +2,15 @@ import fs from 'fs';
 import path from 'path';
 import { chromium, Page } from 'playwright';
 
+const ROUTES = [
+  { slug: 'home', path: '/' },
+  { slug: 'download', path: '/download' },
+  { slug: 'careers', path: '/careers' },
+  { slug: 'support', path: '/support' },
+  { slug: 'privacy', path: '/privacy' },
+  { slug: 'terms', path: '/terms' },
+] as const;
+
 const VIEWPORTS = [
   { name: '1440x900', width: 1440, height: 900 },
   { name: '1024x768', width: 1024, height: 768 },
@@ -116,37 +125,59 @@ async function main() {
   });
   page.on('pageerror', (err) => pageErrors.push(err.message));
 
-  await page.goto(baseUrl, { waitUntil: 'networkidle' }).catch(async () => {
-    await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
-  });
-  await page.waitForTimeout(800);
+  for (const route of ROUTES) {
+    const targetUrl = `${baseUrl.replace(/\/$/, '')}${route.path}`;
+    await page.goto(targetUrl, { waitUntil: 'networkidle' }).catch(async () => {
+      await page.goto(targetUrl, { waitUntil: 'domcontentloaded' });
+    });
+    await page.waitForTimeout(600);
 
-  for (const vp of VIEWPORTS) {
-    await page.setViewportSize({ width: vp.width, height: vp.height });
-    await page.waitForTimeout(150);
-    for (const theme of THEMES) {
-      await applyTheme(page, theme);
-      // Scroll through page once so all whileInView animations settle and images decode
-      const maxH = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
-      for (const pct of [0.25, 0.5, 0.75, 1, 0]) {
-        await page.evaluate((y) => window.scrollTo(0, y), Math.round(maxH * pct));
-        await page.waitForTimeout(160);
+    for (const vp of VIEWPORTS) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.waitForTimeout(150);
+      for (const theme of THEMES) {
+        await applyTheme(page, theme);
+        // Scroll through page once so all whileInView animations settle and lazy bank logos trigger
+        const maxH = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+        for (const pct of [0.25, 0.5, 0.75, 1, 0]) {
+          await page.evaluate((y) => window.scrollTo(0, y), Math.round(maxH * pct));
+          await page.waitForTimeout(220);
+        }
+        // Wait for all images (including live nigerianbanks.xyz bank logos) to finish loading
+        await page.evaluate(async () => {
+          const imgs = Array.from(document.querySelectorAll('img'));
+          await Promise.race([
+            Promise.all(
+              imgs.map((img) =>
+                img.complete
+                  ? Promise.resolve()
+                  : new Promise((res) => {
+                      img.addEventListener('load', res, { once: true });
+                      img.addEventListener('error', res, { once: true });
+                    })
+              )
+            ),
+            new Promise((res) => setTimeout(res, 8000)),
+          ]);
+        });
+        await page.waitForLoadState('networkidle').catch(() => {});
+        await page.waitForTimeout(800);
+        const metrics = await checkMetrics(page);
+        const filename = `${route.slug}-${vp.name}-${theme}.png`;
+        await page.screenshot({ path: path.join(outDir, filename), fullPage: true });
+        report.screenshots.push({
+          file: filename,
+          route: route.path,
+          viewport: vp.name,
+          theme,
+          ...metrics,
+          consoleErrors: [...consoleErrors],
+          pageErrors: [...pageErrors],
+        });
+        console.log(
+          `Captured ${filename} (overflowX=${metrics.overflowX}, h=${metrics.scrollHeight}, nonMono=${metrics.nonMonoCount}, errs=${consoleErrors.length + pageErrors.length})`
+        );
       }
-      await page.waitForTimeout(300);
-      const metrics = await checkMetrics(page);
-      const filename = `home-${vp.name}-${theme}.png`;
-      await page.screenshot({ path: path.join(outDir, filename), fullPage: true });
-      report.screenshots.push({
-        file: filename,
-        viewport: vp.name,
-        theme,
-        ...metrics,
-        consoleErrors: [...consoleErrors],
-        pageErrors: [...pageErrors],
-      });
-      console.log(
-        `Captured ${filename} (overflowX=${metrics.overflowX}, h=${metrics.scrollHeight}, nonMono=${metrics.nonMonoCount}, errs=${consoleErrors.length + pageErrors.length})`
-      );
     }
   }
 

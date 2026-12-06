@@ -51,7 +51,7 @@ const TOPICS: Topic[] = [
   {
     id: 'deposits',
     title: 'Deposits & Chains',
-    description: 'Funding with Solana USDC or Monad AUSD, gas abstraction, and deposit confirmations.',
+    description: 'Funding with Solana USDC, Monad AUSD/USDC, or Stellar USDC, gas abstraction, and deposit confirmations.',
     Icon: Coins,
   },
   {
@@ -93,12 +93,12 @@ const ARTICLES: HelpArticle[] = [
     topic: 'deposits',
     question: 'Which stablecoins and networks can I deposit?',
     answer:
-      'Kudi supports USDC on Solana (SPL) and AUSD/USDC on Monad EVM. Always match the selected network in Kudi with the withdrawal network on your exchange or external wallet.',
+      'Kudi supports USDC on Solana (SPL), AUSD/USDC on Monad EVM, and USDC on Stellar. Always match the selected network in Kudi with the withdrawal network on your exchange or external wallet.',
   },
   {
     id: 'gas-fees',
     topic: 'deposits',
-    question: 'Do I need SOL or MON for gas fees?',
+    question: 'Do I need SOL, MON, or XLM for gas fees?',
     answer:
       'No. Gas sponsorship and sweeping are handled automatically in the background so you can deposit and spend stablecoins without holding native gas tokens.',
   },

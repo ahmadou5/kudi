@@ -50,7 +50,7 @@ const INSTALL_STEPS = [
     step: '03',
     title: 'Sign in and fund your wallet',
     detail:
-      'Launch Kudi, verify with email OTP, deposit Solana USDC or Monad AUSD, and send Naira to any of 284 Nigerian banks.',
+      'Launch Kudi, verify with email OTP, deposit USDC or AUSD on Solana, Monad, or Stellar, and send Naira to any of 284 Nigerian banks.',
   },
 ];
 
@@ -190,14 +190,37 @@ export function DownloadView() {
                 </div>
               </div>
 
-              <div className="lg:col-span-5 flex justify-center lg:justify-end">
-                <ParallaxLayer offset={24}>
-                  <PhoneFrame
-                    src={`/screens/${theme}-deposit-sheet.png`}
-                    alt="Kudi mobile app deposit screen showing Solana USDC and Monad AUSD deposit options"
-                    caption="Kudi Android · Multi-Chain Deposit"
-                  />
-                </ParallaxLayer>
+              <div className="lg:col-span-5 relative flex justify-center lg:justify-end min-h-[560px] sm:min-h-[620px] items-center">
+                {/* Left background phone (Rates) — slower parallax, subtle tilt */}
+                <div className="hidden sm:block absolute -left-8 lg:-left-14 top-14 z-0 opacity-85 scale-[0.82] origin-center pointer-events-none">
+                  <ParallaxLayer offset={24} rotateRange={[-6, -4]}>
+                    <PhoneFrame
+                      src={`/screens/${theme}-rates.png`}
+                      alt="Kudi live P2P exchange rates screen"
+                    />
+                  </ParallaxLayer>
+                </div>
+
+                {/* Right background phone (Bank Picker) — faster parallax, opposite tilt */}
+                <div className="hidden sm:block absolute -right-6 lg:-right-10 bottom-6 z-0 opacity-85 scale-[0.82] origin-center pointer-events-none">
+                  <ParallaxLayer offset={82} rotateRange={[4, 7]}>
+                    <PhoneFrame
+                      src={`/screens/${theme}-bank-picker.png`}
+                      alt="Kudi 284-bank Nigerian NUBAN picker screen"
+                    />
+                  </ParallaxLayer>
+                </div>
+
+                {/* Primary foreground phone (Home) */}
+                <div className="relative z-10">
+                  <ParallaxLayer offset={52} rotateRange={[1, -1.5]}>
+                    <PhoneFrame
+                      src={`/screens/${theme}-home.png`}
+                      alt="Kudi mobile app home screen showing USDC balance and instant NGN payouts"
+                      caption="Kudi Android · Latest Release"
+                    />
+                  </ParallaxLayer>
+                </div>
               </div>
             </div>
           </div>
@@ -232,7 +255,7 @@ export function DownloadView() {
                     <h3 className="text-lg font-bold text-foreground">Android Direct APK</h3>
                     <p className="text-xs sm:text-[13px] text-muted-foreground leading-relaxed">
                       Signed production build for {APK_CONFIG.minAndroid}. Full support for Solana
-                      USDC, Monad AUSD, live P2P rates, and 284 Nigerian NIP banks.
+                      USDC, Monad AUSD/USDC, Stellar USDC, live P2P rates, and 284 Nigerian NIP banks.
                     </p>
                     <p className="text-[11px] text-muted-foreground break-all pt-1">
                       SHA-256: <span className="text-foreground">{APK_CONFIG.sha256}</span>
