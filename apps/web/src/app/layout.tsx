@@ -21,7 +21,7 @@ export const metadata: Metadata = {
     template: '%s | Kudi',
   },
   description:
-    'Deposit Solana USDC or Monad AUSD and pay any of 284 Nigerian bank accounts in seconds at live P2P rates. Download the Kudi Android APK.',
+    'Deposit USDC or AUSD across Solana, Monad, and Stellar and pay any of 284 Nigerian bank accounts in seconds at live P2P rates. Download the Kudi Android APK.',
   alternates: {
     canonical: '/',
   },

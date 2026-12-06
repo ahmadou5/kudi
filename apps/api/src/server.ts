@@ -189,7 +189,7 @@ const maintenanceService = new MaintenanceService(io);
 const chainRegistryService = new ChainRegistryService(io);
 
 // Domain Controllers
-const healthController = new HealthController(custodyManager, paymentRegistry, maintenanceService, chainRegistryService);
+const healthController = new HealthController(custodyManager, paymentRegistry, maintenanceService, chainRegistryService, rateService);
 const authController = new AuthController(custodyManager, ledgerService, rateService);
 const balanceController = new BalanceController(ledgerService, rateService);
 const kycController = new KYCController(ledgerService);

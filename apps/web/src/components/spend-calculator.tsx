@@ -8,9 +8,11 @@ const QUICK_AMOUNTS = [25, 100, 500, 1000] as const;
 
 export function SpendCalculator({
   rateNGN = 1585.5,
+  spreadPercentage = 0.9,
   onDownloadClick,
 }: {
   rateNGN?: number;
+  spreadPercentage?: number;
   onDownloadClick: () => void;
 }) {
   const [token, setToken] = React.useState<'USDC' | 'AUSD'>('USDC');
@@ -54,7 +56,9 @@ export function SpendCalculator({
                 <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
                   Settlement Fee
                 </span>
-                <span className="mt-1 block font-bold text-success">₦0 flat · 0.9% spread</span>
+                <span className="mt-1 block font-bold text-success">
+                  ₦0 flat · {spreadPercentage}% spread
+                </span>
               </div>
             </div>
           </ScrollReveal>

@@ -37,29 +37,23 @@ import { SpendCalculator } from '@/components/spend-calculator';
 import { KudiLogoPatternBackground } from '@/components/kudi-logo-pattern';
 import { SiteFooter, SiteHeader } from '@/components/site-chrome';
 import { useTheme } from '@/components/theme-provider';
-
-const BANKS = [
-  'GTBank',
-  'OPay',
-  'Moniepoint',
-  'PalmPay',
-  'Access Bank',
-  'Zenith Bank',
-  'Kuda',
-  'UBA',
-  'First Bank',
-  'Wema Bank',
-  'Stanbic IBTC',
-  '+273 more NIP banks',
-];
+import {
+  ChainLogoAvatar,
+  ChainLogoStack,
+  SUPPORTED_TOKENS,
+  SupportedBanksPanel,
+  TokenLogoAvatar,
+  useNigerianBanks,
+} from '@/components/ecosystem-logos';
+import { usePublicStats } from '@/hooks/use-public-stats';
 
 const FEATURES = [
   {
     tag: 'CUSTODY',
     title: 'Multi-Chain Self-Custody',
     description:
-      'Deposit Solana USDC or Monad AUSD into your dedicated embedded wallet. Gas sponsorship and sweeping happen automatically so you never hunt for native tokens.',
-    metric: 'Solana · Monad',
+      'Deposit Solana USDC, Monad AUSD/USDC, or Stellar USDC into your dedicated embedded wallet. Gas sponsorship and sweeping happen automatically so you never hunt for native tokens.',
+    metric: 'Solana · Monad · Stellar',
     Icon: Layers,
   },
   {
@@ -99,7 +93,7 @@ const FAQS = [
   },
   {
     q: 'Which stablecoins and networks are supported?',
-    a: 'Kudi supports USDC on Solana and AUSD/USDC on Monad EVM. Additional EVM chains can be enabled dynamically without requiring an app update.',
+    a: 'Kudi supports USDC on Solana (SPL), AUSD/USDC on Monad EVM, and USDC on Stellar. Additional networks can be enabled dynamically without requiring an app update.',
   },
   {
     q: 'Are there hidden fees or P2P chat delays?',
@@ -109,6 +103,9 @@ const FAQS = [
 
 export default function LandingPage() {
   const { theme } = useTheme();
+  const stats = usePublicStats();
+  const { totalCount: directoryBanksCount } = useNigerianBanks();
+  const liveBanksCount = Math.max(stats.supportedBanksCount, directoryBanksCount);
   const [apkModalOpen, setApkModalOpen] = React.useState(false);
   const [openFaq, setOpenFaq] = React.useState<number | null>(0);
   const heroRef = React.useRef<HTMLElement>(null);
@@ -120,16 +117,17 @@ export default function LandingPage() {
   });
 
   const smoothHero = useSpring(heroScroll, {
-    stiffness: 180,
-    damping: 32,
+    stiffness: 150,
+    damping: 26,
     mass: 0.35,
   });
 
-  const heroCopyY = useTransform(smoothHero, [0, 1], [0, 26]);
-  const heroPhoneY = useTransform(smoothHero, [0, 1], [0, -44]);
-  const heroPhoneScale = useTransform(smoothHero, [0, 1], [1, 0.96]);
-  const floatChipTopY = useTransform(smoothHero, [0, 1], [0, -72]);
-  const floatChipBottomY = useTransform(smoothHero, [0, 1], [0, -18]);
+  const heroCopyY = useTransform(smoothHero, [0, 1], [0, 64]);
+  const heroPhoneY = useTransform(smoothHero, [0, 1], [0, -108]);
+  const heroPhoneScale = useTransform(smoothHero, [0, 1], [1, 0.95]);
+  const heroPhoneRotate = useTransform(smoothHero, [0, 1], [0, -2.5]);
+  const floatChipTopY = useTransform(smoothHero, [0, 1], [0, -155]);
+  const floatChipBottomY = useTransform(smoothHero, [0, 1], [0, -42]);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
@@ -137,7 +135,7 @@ export default function LandingPage() {
 
       <main className="flex-1">
         {/* ─── SPLIT HERO WITH ANIMATED LOGO PATTERN & MULTI-LAYER PARALLAX ─── */}
-        <section ref={heroRef} className="relative overflow-hidden py-14 sm:py-20 lg:py-24">
+        <section ref={heroRef} className="relative py-20 sm:py-28 lg:py-36">
           <KudiLogoPatternBackground variant="hero" />
 
           <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
@@ -152,9 +150,16 @@ export default function LandingPage() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: reduced ? 0 : 0.32, ease: MOTION_EASE }}
                 >
-                  <span className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/90 px-3.5 py-1.5 text-[11px] font-bold text-foreground">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/90 px-3.5 py-1.5 text-[11px] font-bold text-foreground tabular-nums">
                     <LiveDot />
-                    <span>Live · 1 USDC = ₦1,585.50</span>
+                    <TokenLogoAvatar token={SUPPORTED_TOKENS[0]} size="xs" />
+                    <span>
+                      Live · 1 USDC = ₦
+                      {stats.rateNGN.toLocaleString('en-US', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                    </span>
                   </span>
                 </motion.div>
 
@@ -173,8 +178,8 @@ export default function LandingPage() {
                   transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : 0.1, ease: MOTION_EASE }}
                   className="max-w-xl text-sm sm:text-base text-muted-foreground leading-relaxed"
                 >
-                  Deposit Solana USDC or Monad AUSD, keep your balance in dollars, and pay any of
-                  284 Nigerian banks in seconds at live P2P rates — no P2P merchants, no waiting.
+                  Deposit USDC or AUSD across Solana, Monad, and Stellar, keep your balance in
+                  dollars, and pay any of 284 Nigerian banks in seconds at live P2P rates.
                 </motion.p>
 
                 <motion.div
@@ -201,13 +206,43 @@ export default function LandingPage() {
                   initial={reduced ? { opacity: 1 } : { opacity: 0 }}
                   animate={{ opacity: 1 }}
                   transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : 0.2 }}
-                  className="flex flex-wrap items-center gap-x-5 gap-y-2 pt-2 text-[11px] text-muted-foreground"
+                  className="space-y-3 pt-2"
                 >
-                  <span>{APK_CONFIG.version} · {APK_CONFIG.minAndroid}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>284 NIP Banks</span>
-                  <span aria-hidden="true">·</span>
-                  <span>Self-Custody Wallets</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {stats.activeChains.map((chain) => (
+                      <span
+                        key={chain.id}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-2.5 py-1 text-[11px] font-bold text-foreground"
+                      >
+                        <ChainLogoAvatar chain={chain} size="xs" />
+                        <span>{chain.name}</span>
+                      </span>
+                    ))}
+                    {SUPPORTED_TOKENS.map((token) => (
+                      <span
+                        key={token.symbol}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-2.5 py-1 text-[11px] text-muted-foreground"
+                      >
+                        <TokenLogoAvatar token={token} size="xs" />
+                        <span>{token.symbol}</span>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-muted-foreground">
+                    <span>{APK_CONFIG.version} · {APK_CONFIG.minAndroid}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{liveBanksCount}+ NIP Banks</span>
+                    {stats.totalCompletedTransactions !== null && stats.totalCompletedTransactions > 0 && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="text-foreground font-bold tabular-nums">
+                          {stats.totalCompletedTransactions.toLocaleString()} settled txs
+                        </span>
+                      </>
+                    )}
+                    <span aria-hidden="true">·</span>
+                    <span>Self-Custody Wallets</span>
+                  </div>
                 </motion.div>
               </motion.div>
 
@@ -221,7 +256,9 @@ export default function LandingPage() {
                   transition={{ duration: reduced ? 0 : 0.45, delay: reduced ? 0 : 0.22, ease: MOTION_EASE }}
                   className="hidden sm:flex absolute -left-2 lg:-left-8 top-10 z-20 items-center gap-2.5 rounded-xl border border-border kudi-glass-chrome px-3.5 py-2.5 text-[11px] shadow-sm will-change-transform"
                 >
-                  <span className="h-2 w-2 rounded-full bg-success" aria-hidden="true" />
+                  <span className="grid h-6 w-6 place-items-center rounded-md bg-white p-0.5 overflow-hidden border border-border/60 shrink-0">
+                    <img src="/logos/gtbank.png" alt="GTBank" className="h-full w-full object-contain" />
+                  </span>
                   <div>
                     <p className="font-bold text-foreground">₦250,000 Sent</p>
                     <p className="text-[10px] text-muted-foreground">GTBank · 4.2s NIP</p>
@@ -230,10 +267,10 @@ export default function LandingPage() {
 
                 {/* Primary Phone */}
                 <motion.div
-                  style={reduced ? undefined : { y: heroPhoneY, scale: heroPhoneScale }}
-                  initial={reduced ? { opacity: 1 } : { opacity: 0, y: 18 }}
+                  style={reduced ? undefined : { y: heroPhoneY, scale: heroPhoneScale, rotate: heroPhoneRotate }}
+                  initial={reduced ? { opacity: 1 } : { opacity: 0, y: 24 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: reduced ? 0 : 0.45, delay: reduced ? 0 : 0.1, ease: MOTION_EASE }}
+                  transition={{ duration: reduced ? 0 : 0.5, delay: reduced ? 0 : 0.1, ease: MOTION_EASE }}
                   className="relative z-10 will-change-transform"
                 >
                   <PhoneFrame
@@ -243,7 +280,7 @@ export default function LandingPage() {
                   />
                 </motion.div>
 
-                {/* Floating Rate Depth Chip (slower parallax) */}
+                {/* Floating Chain Depth Chip (slower parallax) */}
                 <motion.div
                   style={reduced ? undefined : { y: floatChipBottomY }}
                   initial={reduced ? { opacity: 1 } : { opacity: 0, x: 12 }}
@@ -251,10 +288,10 @@ export default function LandingPage() {
                   transition={{ duration: reduced ? 0 : 0.45, delay: reduced ? 0 : 0.28, ease: MOTION_EASE }}
                   className="hidden sm:flex absolute right-0 lg:-right-4 bottom-16 z-20 items-center gap-2.5 rounded-xl border border-border kudi-glass-chrome px-3.5 py-2.5 text-[11px] shadow-sm will-change-transform"
                 >
-                  <span className="h-2 w-2 rounded-full bg-warning" aria-hidden="true" />
+                  <ChainLogoStack size="sm" />
                   <div>
-                    <p className="font-bold text-foreground">Solana · Monad</p>
-                    <p className="text-[10px] text-muted-foreground">Zero gas friction</p>
+                    <p className="font-bold text-foreground">Solana · Monad · Stellar</p>
+                    <p className="text-[10px] text-muted-foreground">USDC &amp; AUSD · Zero gas</p>
                   </div>
                 </motion.div>
               </div>
@@ -262,7 +299,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* ─── METRICS STRIP ─── */}
+        {/* ─── LIVE METRICS STRIP ─── */}
         <section className="border-t border-border bg-surface">
           <div className="mx-auto max-w-6xl px-5 sm:px-8">
             <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border">
@@ -271,7 +308,7 @@ export default function LandingPage() {
                   Bank Coverage
                 </span>
                 <span className="mt-2 block text-2xl sm:text-3xl font-bold text-foreground">
-                  <CountUpMetric value={284} suffix="+" />
+                  <CountUpMetric value={liveBanksCount} suffix="+" />
                 </span>
                 <span className="mt-1 block text-[11px] text-muted-foreground">
                   Nigerian NIP banks &amp; MFBs
@@ -283,10 +320,12 @@ export default function LandingPage() {
                   Median Settlement
                 </span>
                 <span className="mt-2 block text-2xl sm:text-3xl font-bold text-success">
-                  &lt;<CountUpMetric value={10} suffix="s" />
+                  &lt;<CountUpMetric value={stats.medianSettlementSeconds} suffix="s" />
                 </span>
                 <span className="mt-1 block text-[11px] text-muted-foreground">
-                  Direct to recipient bank
+                  {stats.totalCompletedTransactions && stats.totalCompletedTransactions > 0
+                    ? `${stats.totalCompletedTransactions.toLocaleString()} live settled txs`
+                    : 'Direct to recipient bank'}
                 </span>
               </div>
 
@@ -295,7 +334,7 @@ export default function LandingPage() {
                   Rail Reliability
                 </span>
                 <span className="mt-2 block text-2xl sm:text-3xl font-bold text-foreground">
-                  <CountUpMetric value={99.5} decimals={1} suffix="%" />
+                  <CountUpMetric value={stats.railReliabilityPct} decimals={1} suffix="%" />
                 </span>
                 <span className="mt-1 block text-[11px] text-muted-foreground">
                   Auto failover Bachs → Squad
@@ -304,13 +343,14 @@ export default function LandingPage() {
 
               <div className="py-6 sm:py-8 pl-4 sm:pl-6">
                 <span className="block text-[10px] uppercase tracking-widest text-muted-foreground">
-                  Deposit Chains
+                  Active Chains
                 </span>
-                <span className="mt-2 block text-2xl sm:text-3xl font-bold text-foreground">
-                  <CountUpMetric value={2} />
+                <span className="mt-2 flex items-center gap-2.5 text-2xl sm:text-3xl font-bold text-foreground">
+                  <CountUpMetric value={stats.activeChainCount} />
+                  <ChainLogoStack size="sm" />
                 </span>
                 <span className="mt-1 block text-[11px] text-muted-foreground">
-                  Solana USDC · Monad AUSD
+                  {stats.activeChains.map((c) => c.name).join(' · ')}
                 </span>
               </div>
             </div>
@@ -321,14 +361,18 @@ export default function LandingPage() {
         <ScrollWalkthrough theme={theme} />
 
         {/* ─── LIVE SPEND CALCULATOR ─── */}
-        <SpendCalculator onDownloadClick={() => setApkModalOpen(true)} />
+        <SpendCalculator
+          rateNGN={stats.rateNGN}
+          spreadPercentage={stats.spreadPercentage}
+          onDownloadClick={() => setApkModalOpen(true)}
+        />
 
         {/* ─── PARALLAX BENTO ARCHITECTURE & SECURITY ─── */}
-        <section id="security" className="relative overflow-hidden border-t border-border py-20 lg:py-28">
+        <section id="security" className="relative border-t border-border py-28 lg:py-40">
           <KudiLogoPatternBackground variant="section" />
 
           <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
-            <ScrollReveal className="max-w-2xl mb-12">
+            <ScrollReveal className="max-w-2xl mb-16">
               <p className="text-[11px] uppercase tracking-widest text-success font-bold mb-3">
                 INFRASTRUCTURE &amp; TRUST
               </p>
@@ -337,10 +381,10 @@ export default function LandingPage() {
               </h2>
             </ScrollReveal>
 
-            <div className="grid gap-5 md:grid-cols-2">
+            <div className="grid gap-8 md:grid-cols-2 lg:gap-10">
               {FEATURES.map((feat, idx) => {
                 const Icon = feat.Icon;
-                const parallaxOffset = idx % 2 === 0 ? 14 : 26;
+                const parallaxOffset = idx % 2 === 0 ? 44 : -32;
                 return (
                   <ParallaxLayer key={feat.title} offset={parallaxOffset}>
                     <ScrollReveal delay={idx * 0.05} className="h-full">
@@ -370,30 +414,46 @@ export default function LandingPage() {
               })}
             </div>
 
-            {/* Supported Banks Strip */}
-            <ScrollReveal delay={0.1} className="mt-10 rounded-xl border border-border bg-surface/95 p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">
-                  Supported Nigerian Bank Rails
-                </span>
-                <span className="text-[11px] font-bold text-success">Instant NUBAN Lookup</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {BANKS.map((bank) => (
-                  <span
-                    key={bank}
-                    className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
-                  >
-                    {bank}
+            {/* Supported Chains, Stablecoins & Nigerian Bank Rails */}
+            <ScrollReveal delay={0.1} className="mt-12 rounded-xl border border-border bg-surface/95 p-6 space-y-6">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">
+                    Integrated Networks &amp; Stablecoins
                   </span>
-                ))}
+                  <span className="text-[11px] font-bold text-success">Multi-Chain Auto-Sweep</span>
+                </div>
+                <div className="flex flex-wrap gap-2.5">
+                  {stats.activeChains.map((chain) => (
+                    <span
+                      key={chain.id}
+                      className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+                    >
+                      <ChainLogoAvatar chain={chain} size="sm" />
+                      <span className="font-bold">{chain.name}</span>
+                      <span className="text-[10px] text-muted-foreground">{chain.token}</span>
+                    </span>
+                  ))}
+                  {SUPPORTED_TOKENS.map((token) => (
+                    <span
+                      key={token.symbol}
+                      className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+                    >
+                      <TokenLogoAvatar token={token} size="sm" />
+                      <span className="font-bold">{token.symbol}</span>
+                      <span className="text-[10px] text-muted-foreground">{token.name}</span>
+                    </span>
+                  ))}
+                </div>
               </div>
+
+              <SupportedBanksPanel />
             </ScrollReveal>
           </div>
         </section>
 
         {/* ─── FAQ WITH SPRING ACCORDION ─── */}
-        <section id="faq" className="border-t border-border py-20 lg:py-24">
+        <section id="faq" className="border-t border-border py-24 lg:py-32">
           <div className="mx-auto max-w-3xl px-5 sm:px-8">
             <ScrollReveal className="mb-10 flex flex-wrap items-end justify-between gap-4">
               <div>
@@ -457,7 +517,7 @@ export default function LandingPage() {
         </section>
 
         {/* ─── FINAL APK DOWNLOAD BANNER WITH ANIMATED LOGO PATTERN ─── */}
-        <section className="border-t border-border py-20">
+        <section className="border-t border-border py-24 lg:py-32">
           <div className="mx-auto max-w-6xl px-5 sm:px-8">
             <ScrollReveal>
               <div className="relative overflow-hidden rounded-xl border border-border bg-surface px-6 py-10 sm:px-10 sm:py-12 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">

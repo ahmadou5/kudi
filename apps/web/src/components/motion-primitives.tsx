@@ -33,17 +33,19 @@ export function MotionProvider({ children }: { children: React.ReactNode }) {
 
 /**
  * Scroll-linked parallax depth layer using spring-smoothed progress.
- * Strictly animates compositor-only `transform` (y / scale) and disables under reduced motion.
+ * Strictly animates compositor-only `transform` (y / scale / rotate) and disables under reduced motion.
  */
 export function ParallaxLayer({
   children,
-  offset = 32,
+  offset = 56,
   scaleRange,
+  rotateRange,
   className = '',
 }: {
   children: React.ReactNode;
   offset?: number;
   scaleRange?: [number, number];
+  rotateRange?: [number, number];
   className?: string;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
@@ -55,18 +57,35 @@ export function ParallaxLayer({
   });
 
   const smooth = useSpring(scrollYProgress, {
-    stiffness: 180,
-    damping: 32,
+    stiffness: 150,
+    damping: 26,
     mass: 0.35,
   });
 
   const y = useTransform(smooth, [0, 1], [offset, -offset]);
-  const scale = useTransform(smooth, [0, 0.5, 1], scaleRange ? [scaleRange[0], 1, scaleRange[1]] : [1, 1, 1]);
+  const scale = useTransform(
+    smooth,
+    [0, 0.5, 1],
+    scaleRange ? [scaleRange[0], 1, scaleRange[1]] : [1, 1, 1]
+  );
+  const rotate = useTransform(
+    smooth,
+    [0, 1],
+    rotateRange ? [rotateRange[0], rotateRange[1]] : [0, 0]
+  );
 
   return (
-    <div ref={ref} className={className}>
+    <div ref={ref} className={`relative ${className}`}>
       <motion.div
-        style={reduced ? undefined : scaleRange ? { y, scale } : { y }}
+        style={
+          reduced
+            ? undefined
+            : {
+                y,
+                ...(scaleRange ? { scale } : {}),
+                ...(rotateRange ? { rotate } : {}),
+              }
+        }
         className="will-change-transform"
       >
         {children}
@@ -102,7 +121,7 @@ export function ScrollReveal({
   children,
   className = '',
   delay = 0,
-  y = 14,
+  y = 22,
 }: {
   children: React.ReactNode;
   className?: string;
@@ -116,7 +135,7 @@ export function ScrollReveal({
       initial={reduced ? { opacity: 1 } : { opacity: 0, y }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once: true, amount: 0.15 }}
-      transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : delay, ease: MOTION_EASE }}
+      transition={{ duration: reduced ? 0 : 0.44, delay: reduced ? 0 : delay, ease: MOTION_EASE }}
       className={className}
     >
       {children}
@@ -161,7 +180,7 @@ export function CountUpMetric({
       setDisplay(value);
       return;
     }
-    const duration = 600;
+    const duration = 650;
     const start = performance.now();
     let raf = 0;
 
@@ -195,7 +214,9 @@ export function CountUpMetric({
 }
 
 /**
- * Flat hardware phone frame (no glows, no glassmorphism) wrapping real Kudi app screenshots.
+ * Flagship hardware phone mockup wrapping real Kudi app screenshots:
+ * anodized titanium frame, side hardware buttons, integrated Dynamic Island status bar,
+ * exact screenshot fit, bottom home indicator, and realistic elevation shadow.
  */
 export function PhoneFrame({
   src,
@@ -208,30 +229,94 @@ export function PhoneFrame({
   caption?: string;
   className?: string;
 }) {
+  const isLightScreen = src.includes('light-');
+
   return (
     <div className={`inline-flex flex-col items-center ${className}`}>
-      <div className="relative w-[272px] sm:w-[292px] rounded-[34px] border border-border bg-surface p-2.5">
-        {/* Top speaker notch pill */}
-        <div
+      <div className="relative">
+        {/* Left hardware buttons (mute + volume up/down) */}
+        <span
           aria-hidden="true"
-          className="mx-auto mb-2 h-1.5 w-16 rounded-full bg-border"
+          className="absolute -left-[3px] top-[88px] h-7 w-[3px] rounded-l-sm bg-zinc-600/80 dark:bg-zinc-500/70"
         />
-        <div className="relative aspect-[9/19.2] w-full overflow-hidden rounded-[24px] border border-border bg-background">
-          <img
-            src={src}
-            alt={alt}
-            className="h-full w-full object-cover object-top select-none"
-            loading="eager"
-            decoding="async"
-          />
+        <span
+          aria-hidden="true"
+          className="absolute -left-[3px] top-[132px] h-12 w-[3px] rounded-l-sm bg-zinc-600/80 dark:bg-zinc-500/70"
+        />
+        <span
+          aria-hidden="true"
+          className="absolute -left-[3px] top-[190px] h-12 w-[3px] rounded-l-sm bg-zinc-600/80 dark:bg-zinc-500/70"
+        />
+        {/* Right hardware button (power) */}
+        <span
+          aria-hidden="true"
+          className="absolute -right-[3px] top-[148px] h-16 w-[3px] rounded-r-sm bg-zinc-600/80 dark:bg-zinc-500/70"
+        />
+
+        {/* Outer Titanium Chassis */}
+        <div className="relative w-[284px] sm:w-[308px] rounded-[46px] p-[9px] bg-gradient-to-b from-zinc-700 via-zinc-900 to-zinc-800 shadow-[0_28px_70px_-18px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.12)_inset]">
+          {/* Inner Screen Bezel */}
+          <div
+            className={`relative overflow-hidden rounded-[38px] ring-1 ring-black/80 ${
+              isLightScreen ? 'bg-[#F8FAFC] text-zinc-900' : 'bg-[#0D0F10] text-zinc-100'
+            }`}
+          >
+            {/* Realistic Top Status Bar + Dynamic Island */}
+            <div
+              aria-hidden="true"
+              className="relative z-10 flex items-center justify-between px-6 pt-3 pb-2 text-[10px] font-bold select-none"
+            >
+              <span className="tabular-nums tracking-tight">9:41</span>
+              <div className="h-[22px] w-[78px] rounded-full bg-black ring-1 ring-white/10 flex items-center justify-end pr-2">
+                <span className="h-2 w-2 rounded-full bg-zinc-800 ring-1 ring-zinc-700" />
+              </div>
+              <div className="flex items-center gap-1.5">
+                {/* Signal bars */}
+                <span className="inline-flex items-end gap-[1.5px] h-2.5">
+                  <span className="w-[2px] h-1 rounded-full bg-current opacity-85" />
+                  <span className="w-[2px] h-1.5 rounded-full bg-current opacity-85" />
+                  <span className="w-[2px] h-2 rounded-full bg-current opacity-85" />
+                  <span className="w-[2px] h-2.5 rounded-full bg-current" />
+                </span>
+                {/* Battery */}
+                <span className="inline-flex items-center">
+                  <span className="h-[10px] w-[18px] rounded-[3px] border border-current/80 p-[1.5px] flex items-center">
+                    <span className="h-full w-[82%] rounded-[1px] bg-current" />
+                  </span>
+                </span>
+              </div>
+            </div>
+
+            {/* App Screenshot */}
+            <div className="relative w-full aspect-[9/19.2] overflow-hidden">
+              <img
+                src={src}
+                alt={alt}
+                className="h-full w-full object-cover object-top select-none"
+                loading="eager"
+                decoding="async"
+              />
+            </div>
+
+            {/* Bottom Home Indicator */}
+            <div aria-hidden="true" className="flex justify-center pt-1.5 pb-2.5">
+              <span className="h-1 w-28 rounded-full bg-current opacity-25" />
+            </div>
+
+            {/* Subtle top glass reflection */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 rounded-[38px] bg-gradient-to-tr from-transparent via-white/[0.02] to-white/[0.06]"
+            />
+          </div>
         </div>
       </div>
+
       {caption && (
-        <span className="mt-3 text-[11px] uppercase tracking-wider text-muted-foreground">
+        <span className="mt-4 text-[11px] uppercase tracking-wider text-muted-foreground">
           {caption}
         </span>
       )}
     </div>
   );
 }
-

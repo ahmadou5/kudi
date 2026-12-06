@@ -135,10 +135,10 @@ export function CareersView() {
         </section>
 
         {/* ─── VALUES WITH SUBTLE PARALLAX ─── */}
-        <section className="relative overflow-hidden border-t border-border py-16 sm:py-24 bg-surface">
+        <section className="relative border-t border-border py-24 sm:py-32 bg-surface">
           <KudiLogoPatternBackground variant="section" />
           <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
-            <ScrollReveal className="max-w-2xl mb-12">
+            <ScrollReveal className="max-w-2xl mb-14">
               <p className="text-[11px] uppercase tracking-widest text-success font-bold mb-2">
                 HOW WE WORK
               </p>
@@ -147,11 +147,11 @@ export function CareersView() {
               </h2>
             </ScrollReveal>
 
-            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid gap-7 sm:grid-cols-2 lg:grid-cols-3">
               {VALUES.map((val, idx) => {
                 const Icon = val.Icon;
                 return (
-                  <ParallaxLayer key={val.title} offset={idx % 2 === 0 ? 10 : 20}>
+                  <ParallaxLayer key={val.title} offset={idx % 2 === 0 ? 34 : -24}>
                     <ScrollReveal delay={idx * 0.05} className="h-full">
                       <div className="h-full rounded-xl border border-border bg-background/95 p-6 space-y-3">
                         <div className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-surface text-success">

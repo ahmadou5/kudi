@@ -48,7 +48,7 @@ export function KudiLogoMark({
 }
 
 /**
- * Animated Kudi tri-arc orbital background pattern with scroll-linked parallax depth.
+ * Animated Kudi tri-arc orbital background pattern with pronounced scroll-linked parallax depth.
  * Strictly GPU-composited (transform + opacity) and automatically static under reduced motion.
  */
 export function KudiLogoPatternBackground({
@@ -66,17 +66,17 @@ export function KudiLogoPatternBackground({
     offset: ['start end', 'end start'],
   });
 
-  // Critically damped spring smoothing for fluid scroll-linked parallax
   const smoothProgress = useSpring(scrollYProgress, {
-    stiffness: 160,
-    damping: 30,
+    stiffness: 130,
+    damping: 26,
     mass: 0.4,
   });
 
-  const layerSlowY = useTransform(smoothProgress, [0, 1], [36, -36]);
-  const layerFastY = useTransform(smoothProgress, [0, 1], [-48, 48]);
-  const layerRotate = useTransform(smoothProgress, [0, 1], [-14, 18]);
-  const layerRotateReverse = useTransform(smoothProgress, [0, 1], [16, -16]);
+  const layerSlowY = useTransform(smoothProgress, [0, 1], [95, -95]);
+  const layerFastY = useTransform(smoothProgress, [0, 1], [-120, 120]);
+  const layerMidY = useTransform(smoothProgress, [0, 1], [65, -80]);
+  const layerRotate = useTransform(smoothProgress, [0, 1], [-32, 42]);
+  const layerRotateReverse = useTransform(smoothProgress, [0, 1], [38, -36]);
 
   if (variant === 'banner') {
     return (
@@ -85,21 +85,21 @@ export function KudiLogoPatternBackground({
         aria-hidden="true"
         className={`pointer-events-none absolute inset-0 overflow-hidden select-none ${className}`}
       >
-        <div className="absolute inset-0 kudi-dot-grid opacity-30" />
+        <div className="absolute inset-0 kudi-dot-grid opacity-35" />
         <motion.div
           style={reduced ? undefined : { y: layerSlowY, rotate: layerRotate }}
-          className="absolute -right-20 -top-24 opacity-[0.09] dark:opacity-[0.11] text-foreground"
+          className="absolute -right-16 -top-20 opacity-[0.18] dark:opacity-[0.22] text-foreground will-change-transform"
         >
           <div className="animate-kudi-orbit">
-            <KudiLogoMark className="h-[320px] w-[320px]" />
+            <KudiLogoMark className="h-[340px] w-[340px]" />
           </div>
         </motion.div>
         <motion.div
           style={reduced ? undefined : { y: layerFastY, rotate: layerRotateReverse }}
-          className="absolute -left-16 -bottom-24 opacity-[0.06] text-foreground"
+          className="absolute -left-16 -bottom-24 opacity-[0.11] dark:opacity-[0.14] text-foreground will-change-transform"
         >
           <div className="animate-kudi-orbit-slow">
-            <KudiLogoMark className="h-[220px] w-[220px]" monochrome />
+            <KudiLogoMark className="h-[240px] w-[240px]" />
           </div>
         </motion.div>
       </div>
@@ -113,27 +113,37 @@ export function KudiLogoPatternBackground({
         aria-hidden="true"
         className={`pointer-events-none absolute inset-0 overflow-hidden select-none ${className}`}
       >
+        <div
+          className="absolute inset-0 kudi-dot-grid opacity-25 dark:opacity-20"
+          style={{
+            maskImage: 'radial-gradient(ellipse 80% 70% at 50% 50%, black 15%, transparent 100%)',
+            WebkitMaskImage: 'radial-gradient(ellipse 80% 70% at 50% 50%, black 15%, transparent 100%)',
+          }}
+        />
         <motion.div
           style={reduced ? undefined : { y: layerSlowY, rotate: layerRotate }}
-          className="absolute -right-28 top-12 opacity-[0.05] dark:opacity-[0.07] text-foreground"
+          className="absolute -right-24 top-16 opacity-[0.13] dark:opacity-[0.17] text-foreground will-change-transform"
         >
-          <div className="animate-kudi-orbit-slow">
-            <KudiLogoMark className="h-[380px] w-[380px]" />
+          <div className="relative flex items-center justify-center">
+            <span className="absolute h-[480px] w-[480px] rounded-full border border-dashed border-border/70" />
+            <div className="animate-kudi-orbit-slow">
+              <KudiLogoMark className="h-[380px] w-[380px]" />
+            </div>
           </div>
         </motion.div>
         <motion.div
           style={reduced ? undefined : { y: layerFastY, rotate: layerRotateReverse }}
-          className="absolute -left-24 bottom-8 opacity-[0.04] text-foreground"
+          className="absolute -left-24 bottom-12 opacity-[0.11] dark:opacity-[0.15] text-foreground will-change-transform"
         >
           <div className="animate-kudi-orbit">
-            <KudiLogoMark className="h-[260px] w-[260px]" monochrome />
+            <KudiLogoMark className="h-[280px] w-[280px]" />
           </div>
         </motion.div>
       </div>
     );
   }
 
-  // Hero variant: subtle architectural dot-grid + 3 depth-layered Kudi orbital marks
+  // Hero variant: architectural dot-grid + 3 visible depth-layered Kudi orbital marks + dashed orbit rings
   return (
     <div
       ref={containerRef}
@@ -142,43 +152,46 @@ export function KudiLogoPatternBackground({
     >
       {/* Subtle architectural dot-grid faded at edges */}
       <div
-        className="absolute inset-0 kudi-dot-grid opacity-35 dark:opacity-25"
+        className="absolute inset-0 kudi-dot-grid opacity-45 dark:opacity-30"
         style={{
-          maskImage: 'radial-gradient(ellipse 75% 65% at 50% 40%, black 20%, transparent 100%)',
-          WebkitMaskImage: 'radial-gradient(ellipse 75% 65% at 50% 40%, black 20%, transparent 100%)',
+          maskImage: 'radial-gradient(ellipse 75% 65% at 50% 42%, black 25%, transparent 100%)',
+          WebkitMaskImage: 'radial-gradient(ellipse 75% 65% at 50% 42%, black 25%, transparent 100%)',
         }}
       />
 
-      {/* Primary orbital mark behind right hero column */}
+      {/* Primary orbital mark + dashed ring behind right hero phone */}
       <motion.div
         style={reduced ? undefined : { y: layerSlowY, rotate: layerRotate }}
-        className="absolute right-[-6%] top-[6%] opacity-[0.09] dark:opacity-[0.12] text-foreground"
+        className="absolute right-[-4%] lg:right-[2%] top-[4%] opacity-[0.18] dark:opacity-[0.22] text-foreground will-change-transform"
       >
-        <div className="animate-kudi-orbit">
-          <KudiLogoMark className="h-[420px] w-[420px] sm:h-[520px] sm:w-[520px]" />
+        <div className="relative flex items-center justify-center">
+          <span className="absolute h-[560px] w-[560px] rounded-full border border-dashed border-border/80" />
+          <span className="absolute h-[420px] w-[420px] rounded-full border border-border/50" />
+          <div className="animate-kudi-orbit">
+            <KudiLogoMark className="h-[420px] w-[420px] sm:h-[500px] sm:w-[500px]" />
+          </div>
         </div>
       </motion.div>
 
       {/* Secondary counter-rotating mark on bottom-left */}
       <motion.div
         style={reduced ? undefined : { y: layerFastY, rotate: layerRotateReverse }}
-        className="absolute -left-24 bottom-[-10%] opacity-[0.05] dark:opacity-[0.07] text-foreground"
+        className="absolute -left-20 bottom-[-6%] opacity-[0.12] dark:opacity-[0.16] text-foreground will-change-transform"
       >
         <div className="animate-kudi-orbit-slow">
-          <KudiLogoMark className="h-[300px] w-[300px]" />
+          <KudiLogoMark className="h-[310px] w-[310px]" />
         </div>
       </motion.div>
 
-      {/* Subtle fine accent ring near upper center */}
+      {/* Midground orbital accent near upper center */}
       <motion.div
-        style={reduced ? undefined : { y: layerFastY }}
-        className="hidden lg:block absolute left-[42%] top-[12%] opacity-[0.06] text-foreground"
+        style={reduced ? undefined : { y: layerMidY, rotate: layerRotate }}
+        className="hidden lg:block absolute left-[44%] top-[10%] opacity-[0.14] dark:opacity-[0.18] text-foreground will-change-transform"
       >
         <div className="animate-kudi-orbit">
-          <KudiLogoMark className="h-[110px] w-[110px]" monochrome />
+          <KudiLogoMark className="h-[116px] w-[116px]" />
         </div>
       </motion.div>
     </div>
   );
 }
-
