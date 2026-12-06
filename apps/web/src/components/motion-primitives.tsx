@@ -8,12 +8,71 @@ import {
   useReducedMotion,
   useScroll,
   useSpring,
+  useTransform,
 } from 'framer-motion';
 
 export const MOTION_EASE = [0.2, 0, 0, 1] as const;
 
+/** Apple-style critically damped spring (no overshoot) for UI transitions */
+export const SPRING_CRITICALLY_DAMPED = {
+  type: 'spring' as const,
+  bounce: 0,
+  duration: 0.38,
+};
+
+/** Subtle momentum spring for physical / gesture-driven interactions */
+export const SPRING_MOMENTUM = {
+  type: 'spring' as const,
+  bounce: 0.16,
+  duration: 0.42,
+};
+
 export function MotionProvider({ children }: { children: React.ReactNode }) {
   return <MotionConfig reducedMotion="user">{children}</MotionConfig>;
+}
+
+/**
+ * Scroll-linked parallax depth layer using spring-smoothed progress.
+ * Strictly animates compositor-only `transform` (y / scale) and disables under reduced motion.
+ */
+export function ParallaxLayer({
+  children,
+  offset = 32,
+  scaleRange,
+  className = '',
+}: {
+  children: React.ReactNode;
+  offset?: number;
+  scaleRange?: [number, number];
+  className?: string;
+}) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotion();
+
+  const { scrollYProgress } = useScroll({
+    target: ref,
+    offset: ['start end', 'end start'],
+  });
+
+  const smooth = useSpring(scrollYProgress, {
+    stiffness: 180,
+    damping: 32,
+    mass: 0.35,
+  });
+
+  const y = useTransform(smooth, [0, 1], [offset, -offset]);
+  const scale = useTransform(smooth, [0, 0.5, 1], scaleRange ? [scaleRange[0], 1, scaleRange[1]] : [1, 1, 1]);
+
+  return (
+    <div ref={ref} className={className}>
+      <motion.div
+        style={reduced ? undefined : scaleRange ? { y, scale } : { y }}
+        className="will-change-transform"
+      >
+        {children}
+      </motion.div>
+    </div>
+  );
 }
 
 /**

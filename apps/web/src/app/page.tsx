@@ -1,23 +1,30 @@
 'use client';
 
 import * as React from 'react';
-import { motion, useReducedMotion, useScroll, useTransform } from 'framer-motion';
+import Link from 'next/link';
+import {
+  AnimatePresence,
+  motion,
+  useReducedMotion,
+  useScroll,
+  useSpring,
+  useTransform,
+} from 'framer-motion';
 import {
   ArrowRight,
   ChevronDown,
   Globe,
   Layers,
-  Moon,
   Shield,
-  Sun,
   Zap,
 } from 'lucide-react';
 import {
   CountUpMetric,
   LiveDot,
   MOTION_EASE,
+  ParallaxLayer,
   PhoneFrame,
-  ScrollProgressBar,
+  SPRING_CRITICALLY_DAMPED,
   ScrollReveal,
 } from '@/components/motion-primitives';
 import {
@@ -27,6 +34,9 @@ import {
 } from '@/components/apk-download';
 import { ScrollWalkthrough } from '@/components/scroll-walkthrough';
 import { SpendCalculator } from '@/components/spend-calculator';
+import { KudiLogoPatternBackground } from '@/components/kudi-logo-pattern';
+import { SiteFooter, SiteHeader } from '@/components/site-chrome';
+import { useTheme } from '@/components/theme-provider';
 
 const BANKS = [
   'GTBank',
@@ -85,7 +95,7 @@ const FAQS = [
   },
   {
     q: 'How do I install the Kudi Android APK safely?',
-    a: 'Tap "Download Android APK" anywhere on this page to download kudi-android.apk. Open the downloaded file, allow "Install unknown apps" for your browser if prompted, and launch Kudi.',
+    a: 'Tap "Download Android APK" or visit our /download page to get kudi-android.apk. Open the downloaded file, allow "Install unknown apps" for your browser if prompted, and launch Kudi.',
   },
   {
     q: 'Which stablecoins and networks are supported?',
@@ -98,7 +108,7 @@ const FAQS = [
 ];
 
 export default function LandingPage() {
-  const [theme, setTheme] = React.useState<'dark' | 'light'>('dark');
+  const { theme } = useTheme();
   const [apkModalOpen, setApkModalOpen] = React.useState(false);
   const [openFaq, setOpenFaq] = React.useState<number | null>(0);
   const heroRef = React.useRef<HTMLElement>(null);
@@ -108,136 +118,41 @@ export default function LandingPage() {
     target: heroRef,
     offset: ['start start', 'end start'],
   });
-  const heroPhoneY = useTransform(heroScroll, [0, 1], [0, -28]);
 
-  // Sync theme with documentElement & Playwright harness event
-  React.useEffect(() => {
-    const sync = (next: 'dark' | 'light') => {
-      setTheme(next);
-      document.documentElement.setAttribute('data-theme', next);
-      if (next === 'dark') {
-        document.documentElement.classList.add('dark');
-        document.documentElement.classList.remove('light');
-      } else {
-        document.documentElement.classList.remove('dark');
-        document.documentElement.classList.add('light');
-      }
-    };
+  const smoothHero = useSpring(heroScroll, {
+    stiffness: 180,
+    damping: 32,
+    mass: 0.35,
+  });
 
-    try {
-      const saved = localStorage.getItem('kudi-web-theme');
-      if (saved === 'light' || saved === 'dark') sync(saved);
-    } catch {}
-
-    const onHarnessSync = (e: Event) => {
-      const detail = (e as CustomEvent).detail;
-      if (detail === 'dark' || detail === 'light') sync(detail);
-    };
-    window.addEventListener('kudi-theme-sync', onHarnessSync);
-    return () => window.removeEventListener('kudi-theme-sync', onHarnessSync);
-  }, []);
-
-  const toggleTheme = () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    document.documentElement.setAttribute('data-theme', next);
-    if (next === 'dark') {
-      document.documentElement.classList.add('dark');
-      document.documentElement.classList.remove('light');
-    } else {
-      document.documentElement.classList.remove('dark');
-      document.documentElement.classList.add('light');
-    }
-    try {
-      localStorage.setItem('kudi-web-theme', next);
-    } catch {}
-  };
+  const heroCopyY = useTransform(smoothHero, [0, 1], [0, 26]);
+  const heroPhoneY = useTransform(smoothHero, [0, 1], [0, -44]);
+  const heroPhoneScale = useTransform(smoothHero, [0, 1], [1, 0.96]);
+  const floatChipTopY = useTransform(smoothHero, [0, 1], [0, -72]);
+  const floatChipBottomY = useTransform(smoothHero, [0, 1], [0, -18]);
 
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
-      <ScrollProgressBar />
-
-      {/* ─── STICKY HEADER ─── */}
-      <header className="sticky top-0 z-40 border-b border-border bg-background">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-5 sm:px-8">
-          <a
-            href="#"
-            className="flex items-center gap-2.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60 rounded-lg"
-          >
-            <img
-              src="/logos/kudi-icon.png"
-              alt="Kudi"
-              className="h-8 w-8 rounded-lg border border-border object-cover"
-            />
-            <span className="text-base font-bold tracking-tight text-foreground">Kudi</span>
-            <span className="hidden sm:inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              NGN
-            </span>
-          </a>
-
-          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-6 text-xs">
-            <a
-              href="#how-it-works"
-              className="text-muted-foreground hover:text-foreground transition-colors"
-            >
-              How it works
-            </a>
-            <a
-              href="#calculator"
-              className="text-muted-foreground hover:text-foreground transition-colors"
-            >
-              Rates
-            </a>
-            <a
-              href="#security"
-              className="text-muted-foreground hover:text-foreground transition-colors"
-            >
-              Security
-            </a>
-            <a
-              href="#faq"
-              className="text-muted-foreground hover:text-foreground transition-colors"
-            >
-              FAQ
-            </a>
-          </nav>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              className="grid h-9 w-9 place-items-center rounded-full border border-border bg-surface text-muted-foreground hover:text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60 cursor-pointer"
-            >
-              {theme === 'dark' ? (
-                <Sun className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Moon className="h-4 w-4" aria-hidden="true" />
-              )}
-            </button>
-
-            <ApkDownloadButton
-              onOpen={() => setApkModalOpen(true)}
-              size="sm"
-              label="Get APK"
-            />
-          </div>
-        </div>
-      </header>
+      <SiteHeader onOpenApk={() => setApkModalOpen(true)} />
 
       <main className="flex-1">
-        {/* ─── SPLIT HERO ─── */}
-        <section ref={heroRef} className="py-14 sm:py-20 lg:py-24">
-          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+        {/* ─── SPLIT HERO WITH ANIMATED LOGO PATTERN & MULTI-LAYER PARALLAX ─── */}
+        <section ref={heroRef} className="relative overflow-hidden py-14 sm:py-20 lg:py-24">
+          <KudiLogoPatternBackground variant="hero" />
+
+          <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
             <div className="grid gap-12 lg:grid-cols-12 lg:items-center">
               {/* Left Copy + Primary APK CTA */}
-              <div className="lg:col-span-7 space-y-6">
+              <motion.div
+                style={reduced ? undefined : { y: heroCopyY }}
+                className="lg:col-span-7 space-y-6 will-change-transform"
+              >
                 <motion.div
                   initial={reduced ? { opacity: 1 } : { opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: reduced ? 0 : 0.32, ease: MOTION_EASE }}
                 >
-                  <span className="inline-flex items-center gap-2 rounded-full border border-border bg-surface px-3.5 py-1.5 text-[11px] font-bold text-foreground">
+                  <span className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/90 px-3.5 py-1.5 text-[11px] font-bold text-foreground">
                     <LiveDot />
                     <span>Live · 1 USDC = ₦1,585.50</span>
                   </span>
@@ -247,7 +162,7 @@ export default function LandingPage() {
                   initial={reduced ? { opacity: 1 } : { opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : 0.05, ease: MOTION_EASE }}
-                  className="text-3xl sm:text-5xl lg:text-[52px] font-bold tracking-tight leading-[1.1] text-foreground"
+                  className="text-3xl sm:text-5xl lg:text-[52px] font-bold tracking-[-0.025em] leading-[1.08] text-foreground"
                 >
                   Hold stablecoins. Spend Naira to any Nigerian bank.
                 </motion.h1>
@@ -273,13 +188,13 @@ export default function LandingPage() {
                     size="lg"
                     label="Download Android APK"
                   />
-                  <a
-                    href="#calculator"
-                    className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-border bg-surface px-6 text-xs font-bold text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
+                  <Link
+                    href="/download"
+                    className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-border bg-surface px-6 text-xs font-bold text-foreground hover:bg-muted active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
                   >
-                    <span>Calculate NGN Payout</span>
+                    <span>All Platforms</span>
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </a>
+                  </Link>
                 </motion.div>
 
                 <motion.div
@@ -294,21 +209,53 @@ export default function LandingPage() {
                   <span aria-hidden="true">·</span>
                   <span>Self-Custody Wallets</span>
                 </motion.div>
-              </div>
+              </motion.div>
 
-              {/* Right Hero Phone Mockup with Subtle Scroll Parallax */}
-              <div className="lg:col-span-5 flex justify-center lg:justify-end">
+              {/* Right Hero Phone Mockup with Multi-Depth Scroll Parallax */}
+              <div className="lg:col-span-5 relative flex justify-center lg:justify-end">
+                {/* Floating Settlement Depth Chip (faster parallax) */}
                 <motion.div
-                  style={reduced ? undefined : { y: heroPhoneY }}
+                  style={reduced ? undefined : { y: floatChipTopY }}
+                  initial={reduced ? { opacity: 1 } : { opacity: 0, x: -12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ duration: reduced ? 0 : 0.45, delay: reduced ? 0 : 0.22, ease: MOTION_EASE }}
+                  className="hidden sm:flex absolute -left-2 lg:-left-8 top-10 z-20 items-center gap-2.5 rounded-xl border border-border kudi-glass-chrome px-3.5 py-2.5 text-[11px] shadow-sm will-change-transform"
+                >
+                  <span className="h-2 w-2 rounded-full bg-success" aria-hidden="true" />
+                  <div>
+                    <p className="font-bold text-foreground">₦250,000 Sent</p>
+                    <p className="text-[10px] text-muted-foreground">GTBank · 4.2s NIP</p>
+                  </div>
+                </motion.div>
+
+                {/* Primary Phone */}
+                <motion.div
+                  style={reduced ? undefined : { y: heroPhoneY, scale: heroPhoneScale }}
                   initial={reduced ? { opacity: 1 } : { opacity: 0, y: 18 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: reduced ? 0 : 0.45, delay: reduced ? 0 : 0.1, ease: MOTION_EASE }}
+                  className="relative z-10 will-change-transform"
                 >
                   <PhoneFrame
                     src={`/screens/${theme}-home.png`}
                     alt="Kudi mobile app home screen showing USDC balance and confirmed NGN payouts"
                     caption="Kudi Android · Live Balance & Payouts"
                   />
+                </motion.div>
+
+                {/* Floating Rate Depth Chip (slower parallax) */}
+                <motion.div
+                  style={reduced ? undefined : { y: floatChipBottomY }}
+                  initial={reduced ? { opacity: 1 } : { opacity: 0, x: 12 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ duration: reduced ? 0 : 0.45, delay: reduced ? 0 : 0.28, ease: MOTION_EASE }}
+                  className="hidden sm:flex absolute right-0 lg:-right-4 bottom-16 z-20 items-center gap-2.5 rounded-xl border border-border kudi-glass-chrome px-3.5 py-2.5 text-[11px] shadow-sm will-change-transform"
+                >
+                  <span className="h-2 w-2 rounded-full bg-warning" aria-hidden="true" />
+                  <div>
+                    <p className="font-bold text-foreground">Solana · Monad</p>
+                    <p className="text-[10px] text-muted-foreground">Zero gas friction</p>
+                  </div>
                 </motion.div>
               </div>
             </div>
@@ -376,14 +323,16 @@ export default function LandingPage() {
         {/* ─── LIVE SPEND CALCULATOR ─── */}
         <SpendCalculator onDownloadClick={() => setApkModalOpen(true)} />
 
-        {/* ─── FLAT BENTO ARCHITECTURE & SECURITY ─── */}
-        <section id="security" className="border-t border-border py-20 lg:py-28">
-          <div className="mx-auto max-w-6xl px-5 sm:px-8">
+        {/* ─── PARALLAX BENTO ARCHITECTURE & SECURITY ─── */}
+        <section id="security" className="relative overflow-hidden border-t border-border py-20 lg:py-28">
+          <KudiLogoPatternBackground variant="section" />
+
+          <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
             <ScrollReveal className="max-w-2xl mb-12">
               <p className="text-[11px] uppercase tracking-widest text-success font-bold mb-3">
                 INFRASTRUCTURE &amp; TRUST
               </p>
-              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-foreground">
+              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-[-0.02em] text-foreground">
                 Engineered for reliability, built for everyday Naira spend.
               </h2>
             </ScrollReveal>
@@ -391,35 +340,38 @@ export default function LandingPage() {
             <div className="grid gap-5 md:grid-cols-2">
               {FEATURES.map((feat, idx) => {
                 const Icon = feat.Icon;
+                const parallaxOffset = idx % 2 === 0 ? 14 : 26;
                 return (
-                  <ScrollReveal key={feat.title} delay={idx * 0.05}>
-                    <div className="h-full rounded-xl border border-border bg-surface p-6 flex flex-col justify-between">
-                      <div>
-                        <div className="flex items-center justify-between gap-3 mb-4">
-                          <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">
-                            {feat.tag}
-                          </span>
-                          <div className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-background text-success">
-                            <Icon className="h-4 w-4" aria-hidden="true" />
+                  <ParallaxLayer key={feat.title} offset={parallaxOffset}>
+                    <ScrollReveal delay={idx * 0.05} className="h-full">
+                      <div className="h-full rounded-xl border border-border bg-surface/95 p-6 flex flex-col justify-between transition-colors hover:border-success/50">
+                        <div>
+                          <div className="flex items-center justify-between gap-3 mb-4">
+                            <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">
+                              {feat.tag}
+                            </span>
+                            <div className="grid h-8 w-8 place-items-center rounded-lg border border-border bg-background text-success">
+                              <Icon className="h-4 w-4" aria-hidden="true" />
+                            </div>
                           </div>
+                          <h3 className="text-lg font-bold text-foreground">{feat.title}</h3>
+                          <p className="mt-2.5 text-xs sm:text-[13px] text-muted-foreground leading-relaxed">
+                            {feat.description}
+                          </p>
                         </div>
-                        <h3 className="text-lg font-bold text-foreground">{feat.title}</h3>
-                        <p className="mt-2.5 text-xs sm:text-[13px] text-muted-foreground leading-relaxed">
-                          {feat.description}
-                        </p>
+                        <div className="mt-6 pt-4 border-t border-border flex items-center justify-between text-[11px]">
+                          <span className="text-muted-foreground uppercase tracking-wider">Spec</span>
+                          <span className="font-bold text-foreground">{feat.metric}</span>
+                        </div>
                       </div>
-                      <div className="mt-6 pt-4 border-t border-border flex items-center justify-between text-[11px]">
-                        <span className="text-muted-foreground uppercase tracking-wider">Spec</span>
-                        <span className="font-bold text-foreground">{feat.metric}</span>
-                      </div>
-                    </div>
-                  </ScrollReveal>
+                    </ScrollReveal>
+                  </ParallaxLayer>
                 );
               })}
             </div>
 
             {/* Supported Banks Strip */}
-            <ScrollReveal delay={0.1} className="mt-10 rounded-xl border border-border bg-surface p-6">
+            <ScrollReveal delay={0.1} className="mt-10 rounded-xl border border-border bg-surface/95 p-6">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                 <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">
                   Supported Nigerian Bank Rails
@@ -440,16 +392,25 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* ─── FAQ ─── */}
+        {/* ─── FAQ WITH SPRING ACCORDION ─── */}
         <section id="faq" className="border-t border-border py-20 lg:py-24">
           <div className="mx-auto max-w-3xl px-5 sm:px-8">
-            <ScrollReveal className="mb-10">
-              <p className="text-[11px] uppercase tracking-widest text-success font-bold mb-3">
-                FAQ
-              </p>
-              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-                Common questions
-              </h2>
+            <ScrollReveal className="mb-10 flex flex-wrap items-end justify-between gap-4">
+              <div>
+                <p className="text-[11px] uppercase tracking-widest text-success font-bold mb-3">
+                  FAQ
+                </p>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-foreground">
+                  Common questions
+                </h2>
+              </div>
+              <Link
+                href="/support"
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-success hover:underline"
+              >
+                <span>Visit Help Center</span>
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
             </ScrollReveal>
 
             <div className="rounded-xl border border-border bg-surface divide-y divide-border overflow-hidden">
@@ -473,11 +434,21 @@ export default function LandingPage() {
                         aria-hidden="true"
                       />
                     </button>
-                    {isOpen && (
-                      <div className="px-5 sm:px-6 pb-5 text-xs sm:text-[13px] text-muted-foreground leading-relaxed">
-                        {item.a}
-                      </div>
-                    )}
+                    <AnimatePresence initial={false}>
+                      {isOpen && (
+                        <motion.div
+                          initial={reduced ? { opacity: 1 } : { opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={reduced ? { opacity: 0 } : { opacity: 0, height: 0 }}
+                          transition={reduced ? { duration: 0 } : SPRING_CRITICALLY_DAMPED}
+                          className="overflow-hidden"
+                        >
+                          <div className="px-5 sm:px-6 pb-5 text-xs sm:text-[13px] text-muted-foreground leading-relaxed">
+                            {item.a}
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
                 );
               })}
@@ -485,17 +456,19 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* ─── FINAL APK DOWNLOAD BANNER ─── */}
+        {/* ─── FINAL APK DOWNLOAD BANNER WITH ANIMATED LOGO PATTERN ─── */}
         <section className="border-t border-border py-20">
           <div className="mx-auto max-w-6xl px-5 sm:px-8">
             <ScrollReveal>
-              <div className="rounded-xl border border-border bg-surface px-6 py-10 sm:px-10 sm:py-12 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
-                <div className="max-w-xl space-y-3">
+              <div className="relative overflow-hidden rounded-xl border border-border bg-surface px-6 py-10 sm:px-10 sm:py-12 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-8">
+                <KudiLogoPatternBackground variant="banner" />
+
+                <div className="relative z-10 max-w-xl space-y-3">
                   <span className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-success">
                     <LiveDot />
                     Android Direct Release · {APK_CONFIG.version}
                   </span>
-                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-foreground">
                     Ready to spend stablecoins like Naira?
                   </h2>
                   <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
@@ -505,12 +478,19 @@ export default function LandingPage() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3 shrink-0">
+                <div className="relative z-10 flex flex-wrap items-center gap-3 shrink-0">
                   <ApkDownloadButton
                     onOpen={() => setApkModalOpen(true)}
                     size="lg"
                     label="Download Android APK"
                   />
+                  <Link
+                    href="/download"
+                    className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-border bg-background px-5 text-xs font-bold text-foreground hover:bg-muted active:scale-[0.97] transition-all"
+                  >
+                    <span>Release Details</span>
+                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                  </Link>
                 </div>
               </div>
             </ScrollReveal>
@@ -518,40 +498,7 @@ export default function LandingPage() {
         </section>
       </main>
 
-      {/* ─── FOOTER ─── */}
-      <footer className="border-t border-border bg-surface">
-        <div className="mx-auto max-w-6xl px-5 sm:px-8 py-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2.5">
-            <img
-              src="/logos/kudi-icon.png"
-              alt="Kudi"
-              className="h-6 w-6 rounded-md border border-border object-cover"
-            />
-            <span className="font-bold text-foreground">Kudi</span>
-            <span>© {new Date().getFullYear()} · Multi-Chain NGN Spend</span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-5">
-            <a href="#how-it-works" className="hover:text-foreground transition-colors">
-              How it works
-            </a>
-            <a href="#calculator" className="hover:text-foreground transition-colors">
-              Rates
-            </a>
-            <a href="#faq" className="hover:text-foreground transition-colors">
-              FAQ
-            </a>
-            <a
-              href={process.env.NEXT_PUBLIC_ADMIN_URL || 'http://localhost:3001'}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="hover:text-foreground transition-colors"
-            >
-              Ops Console →
-            </a>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
 
       {/* ─── APK DOWNLOAD MODAL ─── */}
       <ApkDownloadModal open={apkModalOpen} onClose={() => setApkModalOpen(false)} />
