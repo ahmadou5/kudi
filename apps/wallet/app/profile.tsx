@@ -137,8 +137,8 @@ export default function ProfileScreen() {
               )}
               <Text
                 style={[
-                  Typography.caption,
-                  { color: kycVerified ? palette.success : palette.warning, fontWeight: '800' }
+                  Typography.title3,
+                  { color: kycVerified ? palette.success : palette.warning, fontSize: 10 }
                 ]}
               >
                 KYC {kycLabel}
@@ -168,19 +168,7 @@ export default function ProfileScreen() {
         {/* ── Settings + Referrals ── */}
         <EnterSection index={2}>
           <View style={styles.actionRow}>
-            <Pressable
-              onPress={() => router.push('/settings')}
-              accessibilityRole="button"
-              accessibility-label="Open settings"
-              style={({ pressed }) => [
-                styles.secondaryBtn,
-                { backgroundColor: insetBg, borderColor: palette.border },
-                pressed && { opacity: 0.7 }
-              ]}
-            >
-              <Settings size={17} color={palette.text} />
-              <Text style={[Typography.currencySub, { color: palette.text, fontSize: 14 }]}>Settings</Text>
-            </Pressable>
+
 
             <Pressable
               onPress={() => router.push('/referral')}

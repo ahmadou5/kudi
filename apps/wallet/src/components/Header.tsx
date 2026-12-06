@@ -31,6 +31,8 @@ export const Header: React.FC<HeaderProps> = ({ onOpenScanner, onOpenProfile }) 
     setThemeMode(isDark ? 'light' : 'dark');
   };
 
+
+
   const handleProfile = () => {
     if (onOpenProfile) {
       onOpenProfile();
@@ -77,9 +79,15 @@ export const Header: React.FC<HeaderProps> = ({ onOpenScanner, onOpenProfile }) 
       {/* Top Right Actions */}
       <View style={styles.rightActions}>
 
+        <TouchableOpacity
+          onPress={handleSettings}
+          style={[styles.iconBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
+          activeOpacity={0.7}
+        >
+          <Settings size={18} color={palette.text} />
+        </TouchableOpacity>
 
-
-        {/* Theme Toggle Button */}
+        {/* Theme Toggle Button 
         <TouchableOpacity
           onPress={toggleTheme}
           style={[styles.iconBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
@@ -90,7 +98,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenScanner, onOpenProfile }) 
           ) : (
             <Moon size={18} color={palette.text} />
           )}
-        </TouchableOpacity>
+        </TouchableOpacity>*/}
 
 
         <TouchableOpacity

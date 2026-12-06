@@ -80,7 +80,7 @@ export function useKudiWallet() {
 
         // Trigger top-of-screen local push banner when app is in foreground
         import('../lib/notifications').then(({ triggerLocalTestNotification }) => {
-          triggerLocalTestNotification('Deposit Received', bannerBody).catch(() => {});
+          triggerLocalTestNotification('Deposit Received', bannerBody).catch(() => { });
         });
 
         setTimeout(() => setDepositNotification(null), 6000);
@@ -140,15 +140,21 @@ export function useKudiWallet() {
     1585.50;
   const transactions = transactionsQuery.data || [];
 
-  const resolveAccount = async (accountNumber: string, bankCode: string): Promise<string> => {
+  const resolveAccount = async (accountNumber: string, bankCode: string): Promise<string | null> => {
     try {
       const res = await sdk.resolveAccount(accountNumber, bankCode);
-      if (res && res.success && res.data?.accountName) {
-        return res.data.accountName;
+      const rawName =
+        res?.data?.accountName ||
+        (res?.data as any)?.account_name ||
+        (res as any)?.accountName ||
+        '';
+      const cleaned = typeof rawName === 'string' ? rawName.trim() : '';
+      if (res && res.success && cleaned && !/^verified account$/i.test(cleaned)) {
+        return cleaned;
       }
-      return 'Verified Account';
+      return null;
     } catch {
-      return 'Demo Account (GTBank)';
+      return null;
     }
   };
 

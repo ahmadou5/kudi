@@ -6,7 +6,12 @@ export type TransactionDirection = 'deposit' | 'send' | 'payout';
 
 export interface MappedTransaction extends TransactionData {
   direction: TransactionDirection;
+  /** Canonical USDC value for consistent sorting/aggregation. */
   amountValue: number;
+  /** Transaction value in USDC. */
+  amountUSDC: number;
+  /** Transaction value in NGN (uses exact metadata.amountNGN when available). */
+  amountNGN: number;
   timestampMs: number;
 }
 
@@ -77,10 +82,14 @@ export function mapApiTransactions(
             : '';
 
     const rawAmount =
-      typeof tx.amount === 'number' ? tx.amount.toFixed(2) : String(tx.amount || '0.00');
-    const amountNum = parseFloat(rawAmount) || 0;
-    const amountNGN = amountNum * rateNGN;
-    const amountValue = isBankPayout ? amountNGN : amountNum;
+      typeof tx.amount === 'number' ? tx.amount.toFixed(6) : String(tx.amount || '0.00');
+    const amountUSDC = Math.abs(parseFloat(rawAmount) || 0);
+    const metaAmountNGN = Number(tx.metadata?.amountNGN);
+    const amountNGN =
+      Number.isFinite(metaAmountNGN) && metaAmountNGN > 0
+        ? metaAmountNGN
+        : amountUSDC * rateNGN;
+    const amountValue = amountUSDC;
 
     const timestampMs = tx.timestamp ? new Date(tx.timestamp).getTime() || 0 : 0;
 
@@ -112,7 +121,7 @@ export function mapApiTransactions(
             : `${tx.currency || 'NGN'} Transfer`),
       amount: isBankPayout
         ? `${isDeposit ? '+' : '-'}₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-        : `${isDeposit ? '+' : '-'}$${amountNum.toFixed(2)} ${tokenSymbol}`,
+        : `${isDeposit ? '+' : '-'}$${amountUSDC.toFixed(2)} ${tokenSymbol}`,
       secondaryAmount: isBankPayout
         ? `Via ${String(tx.metadata?.subtitle || tx.metadata?.title || 'Bank Transfer').split('(')[0].trim() || 'Bank Transfer'}`
         : `≈ ₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} NGN`,
@@ -127,6 +136,8 @@ export function mapApiTransactions(
       metadata: tx.metadata,
       direction,
       amountValue,
+      amountUSDC,
+      amountNGN,
       timestampMs
     };
   });

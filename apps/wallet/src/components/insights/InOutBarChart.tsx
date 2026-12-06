@@ -3,7 +3,7 @@ import { LayoutChangeEvent, Pressable, StyleSheet, Text, View, useWindowDimensio
 import Svg, { Path, Rect, Line } from 'react-native-svg';
 import { useAppPalette, hexToRgba } from '../../lib/theme';
 import { Typography } from '../../constants/typography';
-import { formatUsdCompact, StatsBucket } from '../../utils/activityStats';
+import { DisplayCurrency, formatCurrencyCompact, StatsBucket } from '../../utils/activityStats';
 
 const CHART_HEIGHT = 168;
 const PAD_TOP = 22; // room for the max-value label
@@ -29,11 +29,12 @@ function roundedTopPath(x: number, y: number, w: number, h: number, r: number): 
 
 interface InOutBarChartProps {
   data: StatsBucket[];
+  currency?: DisplayCurrency;
   /** Show x-axis labels under the bars (thinned for dense ranges). */
   showLabels?: boolean;
 }
 
-export function InOutBarChart({ data, showLabels = true }: InOutBarChartProps) {
+export function InOutBarChart({ data, currency = 'NGN', showLabels = true }: InOutBarChartProps) {
   const palette = useAppPalette();
   const { width: windowWidth } = useWindowDimensions();
   const [chartWidth, setChartWidth] = useState(windowWidth - 64); // rough fallback before measure
@@ -65,7 +66,7 @@ export function InOutBarChart({ data, showLabels = true }: InOutBarChartProps) {
       {/* Header: max label + legend */}
       <View style={styles.headerRow}>
         <Text style={[Typography.currencySub, { color: hexToRgba(palette.text, 0.4), fontSize: 11 }]}>
-          Peak {formatUsdCompact(maxValue)}
+          Peak {formatCurrencyCompact(maxValue, currency)}
         </Text>
         <View style={styles.legend}>
           <View style={styles.legendItem}>
@@ -86,9 +87,9 @@ export function InOutBarChart({ data, showLabels = true }: InOutBarChartProps) {
             {active.fullLabel}
           </Text>
           <Text style={[Typography.currencySub, { color: palette.bg, opacity: 0.75, fontSize: 10 }]}>
-            {active.deposits > 0 ? `In ${formatUsdCompact(active.deposits)}` : ''}
+            {active.deposits > 0 ? `In ${formatCurrencyCompact(active.deposits, currency)}` : ''}
             {active.deposits > 0 && active.withdrawals > 0 ? ' · ' : ''}
-            {active.withdrawals > 0 ? `Out ${formatUsdCompact(active.withdrawals)}` : ''}
+            {active.withdrawals > 0 ? `Out ${formatCurrencyCompact(active.withdrawals, currency)}` : ''}
             {!active.count ? 'No activity' : ''}
           </Text>
         </View>
