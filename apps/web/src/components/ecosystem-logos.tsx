@@ -58,17 +58,17 @@ export const SUPPORTED_TOKENS: TokenInfo[] = [
 /** Matches BANK_BRAND_META from apps/wallet/src/components/wallet/BankPickerModal.tsx */
 const BANK_BRAND_META: Record<string, { bg: string; fg: string; badge: string; shortName?: string; localLogo?: string }> = {
   '058': { bg: '#DD4F05', fg: '#FFFFFF', badge: 'GTB', shortName: 'GTBank', localLogo: '/logos/gtbank.png' },
-  '999992': { bg: '#1DCF9F', fg: '#0B132B', badge: 'OPay', shortName: 'OPay' },
-  '50515': { bg: '#0361F0', fg: '#FFFFFF', badge: 'MP', shortName: 'Moniepoint' },
-  '999991': { bg: '#6E34FF', fg: '#FFFFFF', badge: 'Palm', shortName: 'PalmPay' },
-  '044': { bg: '#FF6B00', fg: '#FFFFFF', badge: 'ACC', shortName: 'Access Bank' },
+  '999992': { bg: '#1DCF9F', fg: '#0B132B', badge: 'OPay', shortName: 'OPay', localLogo: '/logos/banks/opay.png' },
+  '50515': { bg: '#0361F0', fg: '#FFFFFF', badge: 'MP', shortName: 'Moniepoint', localLogo: '/logos/banks/moniepoint.png' },
+  '999991': { bg: '#6E34FF', fg: '#FFFFFF', badge: 'Palm', shortName: 'PalmPay', localLogo: '/logos/banks/palmpay.png' },
+  '044': { bg: '#FF6B00', fg: '#FFFFFF', badge: 'ACC', shortName: 'Access Bank', localLogo: '/logos/banks/access.png' },
   '057': { bg: '#E30613', fg: '#FFFFFF', badge: 'ZEN', shortName: 'Zenith Bank', localLogo: '/logos/zenith.png' },
-  '50211': { bg: '#40196D', fg: '#FFFFFF', badge: 'K.', shortName: 'Kuda' },
-  '033': { bg: '#D91E2A', fg: '#FFFFFF', badge: 'UBA', shortName: 'UBA' },
-  '011': { bg: '#003B65', fg: '#FFFFFF', badge: 'FBN', shortName: 'First Bank' },
-  '035': { bg: '#9A0065', fg: '#FFFFFF', badge: 'WEM', shortName: 'Wema Bank' },
-  '221': { bg: '#0033A1', fg: '#FFFFFF', badge: 'STB', shortName: 'Stanbic IBTC' },
-  '070': { bg: '#008751', fg: '#FFFFFF', badge: 'FID', shortName: 'Fidelity Bank' },
+  '50211': { bg: '#40196D', fg: '#FFFFFF', badge: 'K.', shortName: 'Kuda', localLogo: '/logos/banks/kuda.png' },
+  '033': { bg: '#D91E2A', fg: '#FFFFFF', badge: 'UBA', shortName: 'UBA', localLogo: '/logos/banks/uba.png' },
+  '011': { bg: '#003B65', fg: '#FFFFFF', badge: 'FBN', shortName: 'First Bank', localLogo: '/logos/banks/firstbank.png' },
+  '035': { bg: '#9A0065', fg: '#FFFFFF', badge: 'WEM', shortName: 'Wema Bank', localLogo: '/logos/banks/wema.png' },
+  '221': { bg: '#0033A1', fg: '#FFFFFF', badge: 'STB', shortName: 'Stanbic IBTC', localLogo: '/logos/banks/stanbic.png' },
+  '070': { bg: '#008751', fg: '#FFFFFF', badge: 'FID', shortName: 'Fidelity Bank', localLogo: '/logos/banks/fidelity.png' },
   '214': { bg: '#5C2D91', fg: '#FFFFFF', badge: 'FCMB', shortName: 'FCMB' },
   '232': { bg: '#D71920', fg: '#FFFFFF', badge: 'STR', shortName: 'Sterling Bank' },
   '050': { bg: '#005B82', fg: '#FFFFFF', badge: 'ECO', shortName: 'Ecobank' },
@@ -99,17 +99,17 @@ function makeShortBadge(name: string): string {
 
 export const TOP_NIGERIAN_BANKS: BankLogoInfo[] = [
   { code: '058', name: 'GTBank', short: 'GTB', logo: '/logos/gtbank.png', fallbackBg: '#DD4F05', fallbackFg: '#FFFFFF' },
-  { code: '999992', name: 'OPay', short: 'OPay', logo: 'https://nigerianbanks.xyz/logo/paycom.png', fallbackBg: '#1DCF9F', fallbackFg: '#0B132B' },
-  { code: '50515', name: 'Moniepoint', short: 'MP', logo: 'https://nigerianbanks.xyz/logo/moniepoint-mfb-ng.png', fallbackBg: '#0361F0', fallbackFg: '#FFFFFF' },
-  { code: '999991', name: 'PalmPay', short: 'Palm', logo: 'https://nigerianbanks.xyz/logo/palmpay.png', fallbackBg: '#6E34FF', fallbackFg: '#FFFFFF' },
-  { code: '044', name: 'Access Bank', short: 'ACC', logo: 'https://nigerianbanks.xyz/logo/access-bank.png', fallbackBg: '#FF6B00', fallbackFg: '#FFFFFF' },
+  { code: '999992', name: 'OPay', short: 'OPay', logo: '/logos/banks/opay.png', fallbackBg: '#1DCF9F', fallbackFg: '#0B132B' },
+  { code: '50515', name: 'Moniepoint', short: 'MP', logo: '/logos/banks/moniepoint.png', fallbackBg: '#0361F0', fallbackFg: '#FFFFFF' },
+  { code: '999991', name: 'PalmPay', short: 'Palm', logo: '/logos/banks/palmpay.png', fallbackBg: '#6E34FF', fallbackFg: '#FFFFFF' },
+  { code: '044', name: 'Access Bank', short: 'ACC', logo: '/logos/banks/access.png', fallbackBg: '#FF6B00', fallbackFg: '#FFFFFF' },
   { code: '057', name: 'Zenith Bank', short: 'ZEN', logo: '/logos/zenith.png', fallbackBg: '#E30613', fallbackFg: '#FFFFFF' },
-  { code: '50211', name: 'Kuda', short: 'K.', logo: 'https://nigerianbanks.xyz/logo/kuda-bank.png', fallbackBg: '#40196D', fallbackFg: '#FFFFFF' },
-  { code: '033', name: 'UBA', short: 'UBA', logo: 'https://nigerianbanks.xyz/logo/united-bank-for-africa.png', fallbackBg: '#D91E2A', fallbackFg: '#FFFFFF' },
-  { code: '011', name: 'First Bank', short: 'FBN', logo: 'https://nigerianbanks.xyz/logo/first-bank-of-nigeria.png', fallbackBg: '#003B65', fallbackFg: '#FFFFFF' },
-  { code: '035', name: 'Wema Bank', short: 'WEM', logo: 'https://nigerianbanks.xyz/logo/wema-bank.png', fallbackBg: '#9A0065', fallbackFg: '#FFFFFF' },
-  { code: '221', name: 'Stanbic IBTC', short: 'STB', logo: 'https://nigerianbanks.xyz/logo/stanbic-ibtc-bank.png', fallbackBg: '#0033A1', fallbackFg: '#FFFFFF' },
-  { code: '070', name: 'Fidelity Bank', short: 'FID', logo: 'https://nigerianbanks.xyz/logo/fidelity-bank.png', fallbackBg: '#008751', fallbackFg: '#FFFFFF' },
+  { code: '50211', name: 'Kuda', short: 'K.', logo: '/logos/banks/kuda.png', fallbackBg: '#40196D', fallbackFg: '#FFFFFF' },
+  { code: '033', name: 'UBA', short: 'UBA', logo: '/logos/banks/uba.png', fallbackBg: '#D91E2A', fallbackFg: '#FFFFFF' },
+  { code: '011', name: 'First Bank', short: 'FBN', logo: '/logos/banks/firstbank.png', fallbackBg: '#003B65', fallbackFg: '#FFFFFF' },
+  { code: '035', name: 'Wema Bank', short: 'WEM', logo: '/logos/banks/wema.png', fallbackBg: '#9A0065', fallbackFg: '#FFFFFF' },
+  { code: '221', name: 'Stanbic IBTC', short: 'STB', logo: '/logos/banks/stanbic.png', fallbackBg: '#0033A1', fallbackFg: '#FFFFFF' },
+  { code: '070', name: 'Fidelity Bank', short: 'FID', logo: '/logos/banks/fidelity.png', fallbackBg: '#008751', fallbackFg: '#FFFFFF' },
 ];
 
 // Session cache matching apps/wallet/src/hooks/useBanks.ts
@@ -256,30 +256,40 @@ export function TokenLogoAvatar({
 }
 
 export function BankLogoChip({ bank }: { bank: BankLogoInfo }) {
+  const isLocal = bank.logo.startsWith('/');
+  const [loaded, setLoaded] = React.useState(isLocal);
   const [failed, setFailed] = React.useState(!bank.logo);
 
   return (
     <span className="inline-flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground">
-      {failed ? (
-        <span
-          aria-hidden="true"
-          style={{ backgroundColor: bank.fallbackBg, color: bank.fallbackFg }}
-          className="grid h-5 w-5 shrink-0 place-items-center rounded-md text-[8px] font-bold tracking-tight"
-        >
-          {bank.short.slice(0, 3)}
-        </span>
-      ) : (
-        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-white p-0.5 overflow-hidden border border-border/50">
-          <img
-            src={bank.logo}
-            alt={bank.name}
-            onError={() => setFailed(true)}
-            className="h-full w-full object-contain"
-            loading="lazy"
-            decoding="async"
-          />
-        </span>
-      )}
+      <span className="relative grid h-5 w-5 shrink-0 place-items-center rounded-md overflow-hidden">
+        {(!loaded || failed) && (
+          <span
+            aria-hidden="true"
+            style={{ backgroundColor: bank.fallbackBg, color: bank.fallbackFg }}
+            className="absolute inset-0 grid place-items-center rounded-md text-[8px] font-bold tracking-tight"
+          >
+            {bank.short.slice(0, 3)}
+          </span>
+        )}
+        {!failed && bank.logo && (
+          <span
+            className={`absolute inset-0 grid place-items-center rounded-md bg-white p-0.5 border border-border/50 transition-opacity duration-200 ${
+              loaded ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            <img
+              src={bank.logo}
+              alt={bank.name}
+              onLoad={() => setLoaded(true)}
+              onError={() => setFailed(true)}
+              className="h-full w-full object-contain"
+              loading="lazy"
+              decoding="async"
+            />
+          </span>
+        )}
+      </span>
       <span className="truncate max-w-[160px]">{bank.name}</span>
     </span>
   );
