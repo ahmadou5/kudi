@@ -22,6 +22,7 @@ import {
   SegmentedDistributionBar,
 } from '@/components/ui/charts';
 import { DashboardSkeleton } from '@/components/ui/skeleton';
+import { ChainLogo } from '@/components/ui/ChainTokenLogo';
 import {
   PageReveal,
   StaggerItem,
@@ -525,18 +526,7 @@ export default function DashboardPage() {
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              {(dep.chain.toLowerCase().includes('monad') ||
-                                dep.chain.toLowerCase().includes('solana')) && (
-                                <img
-                                  src={
-                                    dep.chain.toLowerCase().includes('monad')
-                                      ? '/logos/monad.png'
-                                      : '/logos/solana.png'
-                                  }
-                                  alt={dep.chain}
-                                  className="h-4 w-4 rounded-full object-cover shrink-0"
-                                />
-                              )}
+                              <ChainLogo chainId={dep.chain} name={dep.chain} size={16} />
                               <span className="text-[12.5px] font-bold text-foreground truncate">
                                 {dep.chain}
                               </span>

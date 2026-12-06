@@ -1,6 +1,7 @@
 import type { MappedTransaction, TransactionDirection } from './transactionMapper';
 
 export type RangeId = '7d' | '30d' | '90d' | 'all';
+export type DisplayCurrency = 'NGN' | 'USDC';
 
 export const RANGES: { id: RangeId; label: string }[] = [
   { id: '7d', label: '7D' },
@@ -43,6 +44,9 @@ export interface ActivitySummary {
   totalIn: number;
   totalOut: number;
   net: number;
+  /** Exact totals in the opposite currency for accurate secondary captions. */
+  counterTotalIn: number;
+  counterTotalOut: number;
   count: number;
   avgPerTx: number;
 }
@@ -182,9 +186,16 @@ const CATEGORY_META: Record<TransactionDirection, { label: string; sub: string }
 };
 
 const CHAIN_META: Record<string, { label: string; sub: string }> = {
+  bank: { label: 'NGN Bank', sub: 'Fiat payout' },
   solana: { label: 'Solana', sub: 'USDC' },
+  stellar: { label: 'Stellar', sub: 'USDC' },
   monad: { label: 'Monad', sub: 'AUSD' },
-  other: { label: 'Other', sub: '—' }
+  base: { label: 'Base', sub: 'USDC' },
+  polygon: { label: 'Polygon', sub: 'USDC' },
+  arbitrum: { label: 'Arbitrum', sub: 'USDC' },
+  optimism: { label: 'Optimism', sub: 'USDC' },
+  bsc: { label: 'BNB Chain', sub: 'USDC' },
+  other: { label: 'Other', sub: 'On-chain' }
 };
 
 /**
@@ -195,6 +206,7 @@ const CHAIN_META: Record<string, { label: string; sub: string }> = {
 export function computeActivityStats(
   txs: MappedTransaction[],
   range: RangeId,
+  currency: DisplayCurrency = 'NGN',
   now: Date = new Date()
 ): ActivityStats {
   const cutoff =
@@ -202,7 +214,15 @@ export function computeActivityStats(
       ? 0
       : startOfDay(now).getTime() - (range === '7d' ? 6 : range === '30d' ? 29 : 89) * DAY_MS;
 
-  const inRange = txs.filter((t) => t.timestampMs >= cutoff && t.amountValue > 0);
+  const getPrimary = (t: MappedTransaction) => (currency === 'NGN' ? t.amountNGN : t.amountUSDC);
+  const getCounter = (t: MappedTransaction) => (currency === 'NGN' ? t.amountUSDC : t.amountNGN);
+
+  const inRange = txs.filter(
+    (t) =>
+      t.timestampMs >= cutoff &&
+      getPrimary(t) > 0 &&
+      String(t.status || '').toUpperCase() !== 'FAILED'
+  );
 
   let buckets = buildBuckets(range, now);
   if (range === 'all' && inRange.length > 0) {
@@ -213,15 +233,23 @@ export function computeActivityStats(
 
   let totalIn = 0;
   let totalOut = 0;
+  let counterTotalIn = 0;
+  let counterTotalOut = 0;
   const categoryAgg = new Map<TransactionDirection, { volume: number; count: number }>();
   const chainAgg = new Map<string, { volume: number; count: number }>();
   const dayAgg = new Map<string, TopDay>();
 
   for (const tx of inRange) {
     const isDeposit = tx.direction === 'deposit';
-    const volume = tx.amountValue;
-    if (isDeposit) totalIn += volume;
-    else totalOut += volume;
+    const volume = getPrimary(tx);
+    const counterVolume = getCounter(tx);
+    if (isDeposit) {
+      totalIn += volume;
+      counterTotalIn += counterVolume;
+    } else {
+      totalOut += volume;
+      counterTotalOut += counterVolume;
+    }
 
     // ── time bucket ──
     const d = new Date(tx.timestampMs);
@@ -250,7 +278,26 @@ export function computeActivityStats(
 
     // ── chain ──
     const rawChain = (tx.chain || '').toLowerCase();
-    const chainKey = rawChain.includes('monad') ? 'monad' : rawChain.includes('solana') ? 'solana' : 'other';
+    const chainKey =
+      tx.direction === 'payout'
+        ? 'bank'
+        : rawChain.includes('stellar') || rawChain === 'xlm'
+          ? 'stellar'
+          : rawChain.includes('monad')
+            ? 'monad'
+            : rawChain.includes('solana') || rawChain === 'sol'
+              ? 'solana'
+              : rawChain.includes('base')
+                ? 'base'
+                : rawChain.includes('polygon') || rawChain === 'matic' || rawChain === 'pol'
+                  ? 'polygon'
+                  : rawChain.includes('arbitrum') || rawChain === 'arb'
+                    ? 'arbitrum'
+                    : rawChain.includes('optimism') || rawChain === 'op'
+                      ? 'optimism'
+                      : rawChain.includes('bsc') || rawChain.includes('bnb')
+                        ? 'bsc'
+                        : 'other';
     const ch = chainAgg.get(chainKey) || { volume: 0, count: 0 };
     ch.volume += volume;
     ch.count += 1;
@@ -310,6 +357,8 @@ export function computeActivityStats(
       totalIn,
       totalOut,
       net: totalIn - totalOut,
+      counterTotalIn,
+      counterTotalOut,
       count: inRange.length,
       avgPerTx: inRange.length > 0 ? totalVolume / inRange.length : 0
     },
@@ -335,6 +384,27 @@ export function formatUsdCompact(value: number): string {
   if (abs >= 1_000_000) return `$${(abs / 1_000_000).toFixed(1)}M`;
   if (abs >= 10_000) return `$${(abs / 1_000).toFixed(1)}K`;
   return formatUsd(value);
+}
+
+export function formatNgn(value: number): string {
+  return `₦${Math.abs(value).toLocaleString('en-US', {
+    maximumFractionDigits: 0
+  })}`;
+}
+
+export function formatNgnCompact(value: number): string {
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) return `₦${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 100_000) return `₦${(abs / 1_000).toFixed(1)}K`;
+  return formatNgn(value);
+}
+
+export function formatCurrency(value: number, currency: DisplayCurrency): string {
+  return currency === 'NGN' ? formatNgn(value) : formatUsd(value);
+}
+
+export function formatCurrencyCompact(value: number, currency: DisplayCurrency): string {
+  return currency === 'NGN' ? formatNgnCompact(value) : formatUsdCompact(value);
 }
 
 export function formatNgnApprox(valueUsd: number, rateNGN: number): string {

@@ -30,6 +30,7 @@ import { TransactionResultModal } from '../../src/components/TransactionResultMo
 import { SendHeader } from '../../src/components/send/SendHeader';
 import { SummaryCard } from '../../src/components/send/SummaryCard';
 import { SendSheet } from '../../src/components/send/SendSheet';
+import { SwipeToSend } from '../../src/components/send/SwipeToSend';
 import { haptics } from '../../src/lib/haptics';
 import { useSendAuth } from '../../src/hooks/useSendAuth';
 import { EnterSection } from '../../src/lib/animations';
@@ -72,6 +73,7 @@ export default function SendNgnScreen() {
   const [accountNumber, setAccountNumber] = useState('');
   const [bankCode, setBankCode] = useState<string | null>(null);
   const [accountName, setAccountName] = useState<string | null>(null);
+  const [resolveError, setResolveError] = useState<string | null>(null);
   const [isResolving, setIsResolving] = useState(false);
   const [accountFocused, setAccountFocused] = useState(false);
   const [bankPickerOpen, setBankPickerOpen] = useState(false);
@@ -97,7 +99,7 @@ export default function SendNgnScreen() {
     reference?: string;
   }>({ visible: false, type: 'success', title: '', message: '' });
 
-  const selectedBank = useMemo(() => banks.find((b) => b.code === bankCode) || banks[0] || null, [bankCode, banks]);
+  const selectedBank = useMemo(() => (bankCode ? banks.find((b) => b.code === bankCode) || null : null), [bankCode, banks]);
   const cleanAccount = accountNumber.replace(/\D/g, '');
   const accountComplete = cleanAccount.length === 10;
 
@@ -132,6 +134,7 @@ export default function SendNgnScreen() {
     }
     prefilledKey.current = null;
     setAccountName(null);
+    setResolveError(null);
     if (!accountComplete || !bankCode) {
       setIsResolving(false);
       return;
@@ -142,7 +145,13 @@ export default function SendNgnScreen() {
       const name = await resolveAccount(cleanAccount, bankCode);
       if (cancelled) return;
       setIsResolving(false);
-      setAccountName(name || null);
+      if (name) {
+        setAccountName(name);
+        setResolveError(null);
+      } else {
+        setAccountName(null);
+        setResolveError('Could not verify account name. Check the account number and bank.');
+      }
     }, 400);
     return () => {
       cancelled = true;
@@ -178,36 +187,51 @@ export default function SendNgnScreen() {
     setStep('amount');
   };
 
+  const formatRawAmount = (raw: string) => {
+    const cleaned = raw.replace(/[^0-9.]/g, '');
+    if (!cleaned) return '';
+    const hasDot = cleaned.includes('.');
+    const [rawInt = '', ...rest] = cleaned.split('.');
+    const intPart = rawInt.replace(/^0+(?=\d)/, '').slice(0, 9);
+    const decPart = rest.join('').slice(0, 2);
+    const intFormatted = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    if (hasDot) return `${intFormatted || '0'}.${decPart}`;
+    return intFormatted;
+  };
+
   const handleAmountChange = (text: string) => {
-    const cleaned = text.replace(/[^0-9.]/g, '');
-    const [int, ...rest] = cleaned.split('.');
-    const dec = rest.join('').slice(0, 2);
-    const intFormatted = (int || '').replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    setAmountText(rest.length > 0 ? `${intFormatted || '0'}.${dec}` : intFormatted);
+    setAmountText(formatRawAmount(text));
   };
 
   const applyDigitToAmount = (text: string, d: string) => {
-    const cleaned = text.replace(/[^0-9.]/g, '');
-    const [int, ...rest] = cleaned.split('.');
-    const dec = rest.join('').slice(0, 2);
-    const intFormatted = (int || '').replace(/^0+(?=\d)/, '').replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-    const next = dec.length > 0 ? `${intFormatted || '0'}.${dec}` : intFormatted;
-    return next === '' ? '' : next;
+    const raw = text.replace(/,/g, '');
+    if (raw.includes('.')) {
+      const [, dec = ''] = raw.split('.');
+      if (dec.length >= 2) return text;
+    } else if (raw.length >= 9) {
+      return text;
+    }
+    return formatRawAmount(`${raw}${d}`);
   };
 
   const applyDotToAmount = (text: string) => {
-    const cleaned = text.replace(/[^0-9.]/g, '');
-    if (cleaned.includes('.')) return text;
-    return text ? `${text}.` : '0.';
+    const raw = text.replace(/,/g, '');
+    if (raw.includes('.')) return text;
+    return raw ? `${formatRawAmount(raw)}.` : '0.';
   };
 
   const handleKeypadDigit = (d: string) => setAmountText((prev) => applyDigitToAmount(prev, d));
   const handleKeypadDot = () => setAmountText((prev) => applyDotToAmount(prev));
-  const handleKeypadBackspace = () => setAmountText((prev) => prev.slice(0, -1));
+  const handleKeypadBackspace = () =>
+    setAmountText((prev) => {
+      const raw = prev.replace(/,/g, '');
+      if (!raw) return '';
+      return formatRawAmount(raw.slice(0, -1));
+    });
 
   const amountDisplayText = useMemo(
-    () => fmtNgn(numericAmount),
-    [numericAmount]
+    () => (amountText ? `₦${amountText}` : '₦0.00'),
+    [amountText]
   );
 
   const handleOpenReview = () => {
@@ -365,7 +389,7 @@ export default function SendNgnScreen() {
                   onChangeText={(t) => setAccountNumber(t.replace(/\D/g, '').slice(0, 10))}
                   onFocus={() => setAccountFocused(true)}
                   onBlur={() => setAccountFocused(false)}
-                  placeholder="Enter 10-digit account number"
+                  placeholder="Enter account number"
                   placeholderTextColor={placeholder}
                   keyboardType="number-pad"
                   maxLength={10}
@@ -431,6 +455,21 @@ export default function SendNgnScreen() {
                   >
                     <Text style={[Typography.body, { color: palette.success, fontWeight: '600' }]} numberOfLines={1}>
                       {accountName}
+                    </Text>
+                  </View>
+                ) : resolveError && accountComplete && selectedBank ? (
+                  <View
+                    style={[
+                      styles.nameBox,
+                      {
+                        backgroundColor: hexToRgba(palette.error, 0.12),
+                        borderColor: isDark ? hexToRgba(palette.error, 0.35) : hexToRgba(palette.error, 0.25),
+                      },
+                    ]}
+                  >
+                    <AlertTriangle size={16} color={palette.error} />
+                    <Text style={[Typography.footnote, { color: palette.error, fontWeight: '600', flex: 1 }]}>
+                      {resolveError}
                     </Text>
                   </View>
                 ) : null}
@@ -545,7 +584,16 @@ export default function SendNgnScreen() {
 
             <EnterSection index={1}>
               <View style={styles.amountWrap}>
-                <Text style={styles.amountDisplay}>{amountDisplayText}</Text>
+                <Text
+                  style={[
+                    styles.amountDisplay,
+                    { color: amountText ? palette.text : hexToRgba(palette.text, 0.32) },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  {amountDisplayText}
+                </Text>
               </View>
             </EnterSection>
 
@@ -679,21 +727,11 @@ export default function SendNgnScreen() {
           ) : null}
         </View>
 
-        <TouchableOpacity
-          onPress={handleConfirmTransfer}
-          disabled={submitting}
-          activeOpacity={0.85}
-          style={[
-            styles.primaryBtn,
-            { backgroundColor: submitting ? disabledBtn : primaryBtn, marginHorizontal: 0, opacity: submitting ? 0.85 : 1 },
-          ]}
-        >
-          {submitting ? (
-            <ActivityIndicator color={primaryBtnText} />
-          ) : (
-            <Text style={[Typography.title3, { color: primaryBtnText, fontWeight: '600' }]}>Confirm Transfer</Text>
-          )}
-        </TouchableOpacity>
+        <SwipeToSend
+          label="Swipe to send"
+          onComplete={handleConfirmTransfer}
+          loading={submitting}
+        />
       </SendSheet>
 
       <BankPickerModal

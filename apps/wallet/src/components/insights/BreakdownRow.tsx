@@ -13,9 +13,11 @@ interface BreakdownRowProps {
   /** Progress-bar fill color. */
   color: string;
   icon?: LucideIcon;
+  /** Custom leading visual (e.g. a ChainLogo or token logo) rendered instead of `icon`. */
+  leading?: React.ReactNode;
 }
 
-export function BreakdownRow({ label, subLabel, amountLabel, pct, color, icon: Icon }: BreakdownRowProps) {
+export function BreakdownRow({ label, subLabel, amountLabel, pct, color, icon: Icon, leading }: BreakdownRowProps) {
   const palette = useAppPalette();
   const clamped = Math.max(0, Math.min(100, pct));
 
@@ -23,10 +25,14 @@ export function BreakdownRow({ label, subLabel, amountLabel, pct, color, icon: I
     <View style={styles.row}>
       <View style={styles.topRow}>
         <View style={styles.leftGroup}>
-          {Icon && (
-            <View style={[styles.iconChip, { backgroundColor: hexToRgba(color, palette.scheme === 'dark' ? 0.16 : 0.12) }]}>
-              <Icon size={13} color={color} strokeWidth={2.2} />
-            </View>
+          {leading ? (
+            <View style={styles.leadingSlot}>{leading}</View>
+          ) : (
+            Icon && (
+              <View style={[styles.iconChip, { backgroundColor: hexToRgba(color, palette.scheme === 'dark' ? 0.16 : 0.12) }]}>
+                <Icon size={13} color={color} strokeWidth={2.2} />
+              </View>
+            )
           )}
           <View style={styles.labelStack}>
             <Text style={[Typography.currencySub, { color: palette.text, fontSize: 13 }]} numberOfLines={1}>
@@ -86,6 +92,12 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  leadingSlot: {
+    width: 28,
+    height: 28,
     alignItems: 'center',
     justifyContent: 'center'
   },

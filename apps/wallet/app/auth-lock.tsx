@@ -199,7 +199,7 @@ const styles = StyleSheet.create({
   content: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
   avatar: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center', marginBottom: 4, overflow: 'hidden' },
   heading: { ...Typography.title1, textAlign: 'center', letterSpacing: -0.5 },
-  subtitle: { ...Typography.subhead, textAlign: 'center' },
+  subtitle: { ...Typography.title3, textAlign: 'center', fontSize: 12 },
   dotsRow: { flexDirection: 'row', gap: 14, marginVertical: 8 },
   dot: { width: 18, height: 18, borderRadius: 9, borderWidth: 2 },
   error: { ...Typography.footnote, textAlign: 'center' },

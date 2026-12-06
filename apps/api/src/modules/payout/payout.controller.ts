@@ -22,13 +22,34 @@ export class PayoutController {
     private ledgerService: LedgerService,
     private rateService: RateService,
     private chainRegistryService?: ChainRegistryService
-  ) {}
+  ) { }
 
   public resolveAccount = async (request: FastifyRequest, reply: FastifyReply) => {
     const { accountNumber, bankCode } = request.body as { accountNumber: string; bankCode: string };
+    const cleanAccount = String(accountNumber || '').replace(/\D/g, '');
+    const cleanBankCode = String(bankCode || '').trim();
+    if (cleanAccount.length !== 10 || !cleanBankCode) {
+      return reply.status(400).send(errorResponse('INVALID_ACCOUNT_INPUT', 'A 10-digit account number and bank code are required', 400));
+    }
+
     const activeProvider = this.paymentRegistry.getActiveProvider();
-    const resolution = await activeProvider.resolveAccount(accountNumber, bankCode);
-    return successResponse(resolution);
+    try {
+      const resolution = await activeProvider.resolveAccount(cleanAccount, cleanBankCode);
+      if (resolution?.accountName && !/^verified account$/i.test(resolution.accountName.trim())) {
+        return successResponse(resolution);
+      }
+      throw new Error('Provider returned empty account name');
+    } catch (primaryErr: unknown) {
+      const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      console.warn(`[PayoutController] resolveAccount failed on ${activeProvider.id}: ${primaryMsg}`);
+      return reply.status(400).send(
+        errorResponse(
+          'ACCOUNT_RESOLUTION_FAILED',
+          'Could not verify this account number with the selected bank. Please double-check and try again.',
+          400
+        )
+      );
+    }
   };
 
   public listBanks = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -538,7 +559,7 @@ export class PayoutController {
           txHash,
         },
       });
-await prisma.transferMetadata.create({
+      await prisma.transferMetadata.create({
         data: {
           userId: userIdFromAuth,
           signingProvider: user?.privyUserId ? 'privy' : 'metaMask',
@@ -811,7 +832,7 @@ await prisma.transferMetadata.create({
 
     } catch (err: any) {
       console.error('[PayoutController] Cashout failed:', err);
-      
+
       // Record failed cashout
       await prisma.$executeRaw`
         INSERT INTO "Deposit" (id, "userId", "walletAddress", chain, "tokenSymbol", "amountUSDC", signature, "creditStatus", "cashOutType", "cashOutStatus", "cashOutTxHash", "createdAt", "updatedAt")

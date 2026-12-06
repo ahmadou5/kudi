@@ -67,41 +67,41 @@ const POPULAR_BANK_CODES = [
 const BANK_BRAND_META: Record<string, { bg: string; fg: string; badge: string }> = {
   '999992': { bg: '#1DCF9F', fg: '#0B132B', badge: 'OPay' },    // OPay
   '999991': { bg: '#6E34FF', fg: '#FFFFFF', badge: 'Palm' },    // PalmPay
-  '50515':  { bg: '#0361F0', fg: '#FFFFFF', badge: 'MP' },      // Moniepoint
-  '50211':  { bg: '#40196D', fg: '#FFFFFF', badge: 'K.' },      // Kuda
-  '058':    { bg: '#DD4F05', fg: '#FFFFFF', badge: 'GTB' },     // GTBank
-  '044':    { bg: '#FF6B00', fg: '#FFFFFF', badge: 'ACC' },     // Access
-  '063':    { bg: '#FF6B00', fg: '#FFFFFF', badge: 'ACC' },     // Access Diamond
-  '057':    { bg: '#E30613', fg: '#FFFFFF', badge: 'ZEN' },     // Zenith
-  '011':    { bg: '#003B65', fg: '#FFFFFF', badge: 'FBN' },     // First Bank
-  '033':    { bg: '#D91E2A', fg: '#FFFFFF', badge: 'UBA' },     // UBA
-  '070':    { bg: '#008751', fg: '#FFFFFF', badge: 'FID' },     // Fidelity
-  '221':    { bg: '#0033A1', fg: '#FFFFFF', badge: 'STB' },     // Stanbic IBTC
-  '035':    { bg: '#9A0065', fg: '#FFFFFF', badge: 'WEM' },     // Wema
-  '214':    { bg: '#5C2D91', fg: '#FFFFFF', badge: 'FCMB' },    // FCMB
-  '232':    { bg: '#D71920', fg: '#FFFFFF', badge: 'STR' },     // Sterling
-  '032':    { bg: '#009EE0', fg: '#FFFFFF', badge: 'UBN' },     // Union
-  '050':    { bg: '#005B82', fg: '#FFFFFF', badge: 'ECO' },     // Ecobank
-  '076':    { bg: '#6D2077', fg: '#FFFFFF', badge: 'POL' },     // Polaris
-  '082':    { bg: '#004A99', fg: '#FFFFFF', badge: 'KEY' },     // Keystone
-  '101':    { bg: '#FDB913', fg: '#0B132B', badge: 'PRV' },     // Providus
-  '023':    { bg: '#003B70', fg: '#FFFFFF', badge: 'CITI' },    // Citibank
-  '068':    { bg: '#0072AA', fg: '#FFFFFF', badge: 'SCB' },     // Standard Chartered
-  '215':    { bg: '#1B5E20', fg: '#FFFFFF', badge: 'UNI' },     // Unity Bank
-  '301':    { bg: '#006837', fg: '#FFFFFF', badge: 'JAIZ' },    // Jaiz Bank
-  '302':    { bg: '#C8102E', fg: '#FFFFFF', badge: 'TAJ' },     // TAJBank
-  '304':    { bg: '#00A9CE', fg: '#FFFFFF', badge: 'LOT' },     // Lotus Bank
-  '100':    { bg: '#00529B', fg: '#FFFFFF', badge: 'SUN' },     // SunTrust
-  '305':    { bg: '#008080', fg: '#FFFFFF', badge: 'OPT' },     // Optimus
-  '307':    { bg: '#E31837', fg: '#FFFFFF', badge: 'GLB' },     // Globus
-  '315':    { bg: '#B71C1C', fg: '#FFFFFF', badge: 'PTB' },     // PremiumTrust
-  '318':    { bg: '#1A237E', fg: '#FFFFFF', badge: 'TTB' },     // Titan Trust
+  '50515': { bg: '#0361F0', fg: '#FFFFFF', badge: 'MP' },      // Moniepoint
+  '50211': { bg: '#40196D', fg: '#FFFFFF', badge: 'K.' },      // Kuda
+  '058': { bg: '#DD4F05', fg: '#FFFFFF', badge: 'GTB' },     // GTBank
+  '044': { bg: '#FF6B00', fg: '#FFFFFF', badge: 'ACC' },     // Access
+  '063': { bg: '#FF6B00', fg: '#FFFFFF', badge: 'ACC' },     // Access Diamond
+  '057': { bg: '#E30613', fg: '#FFFFFF', badge: 'ZEN' },     // Zenith
+  '011': { bg: '#003B65', fg: '#FFFFFF', badge: 'FBN' },     // First Bank
+  '033': { bg: '#D91E2A', fg: '#FFFFFF', badge: 'UBA' },     // UBA
+  '070': { bg: '#008751', fg: '#FFFFFF', badge: 'FID' },     // Fidelity
+  '221': { bg: '#0033A1', fg: '#FFFFFF', badge: 'STB' },     // Stanbic IBTC
+  '035': { bg: '#9A0065', fg: '#FFFFFF', badge: 'WEM' },     // Wema
+  '214': { bg: '#5C2D91', fg: '#FFFFFF', badge: 'FCMB' },    // FCMB
+  '232': { bg: '#D71920', fg: '#FFFFFF', badge: 'STR' },     // Sterling
+  '032': { bg: '#009EE0', fg: '#FFFFFF', badge: 'UBN' },     // Union
+  '050': { bg: '#005B82', fg: '#FFFFFF', badge: 'ECO' },     // Ecobank
+  '076': { bg: '#6D2077', fg: '#FFFFFF', badge: 'POL' },     // Polaris
+  '082': { bg: '#004A99', fg: '#FFFFFF', badge: 'KEY' },     // Keystone
+  '101': { bg: '#FDB913', fg: '#0B132B', badge: 'PRV' },     // Providus
+  '023': { bg: '#003B70', fg: '#FFFFFF', badge: 'CITI' },    // Citibank
+  '068': { bg: '#0072AA', fg: '#FFFFFF', badge: 'SCB' },     // Standard Chartered
+  '215': { bg: '#1B5E20', fg: '#FFFFFF', badge: 'UNI' },     // Unity Bank
+  '301': { bg: '#006837', fg: '#FFFFFF', badge: 'JAIZ' },    // Jaiz Bank
+  '302': { bg: '#C8102E', fg: '#FFFFFF', badge: 'TAJ' },     // TAJBank
+  '304': { bg: '#00A9CE', fg: '#FFFFFF', badge: 'LOT' },     // Lotus Bank
+  '100': { bg: '#00529B', fg: '#FFFFFF', badge: 'SUN' },     // SunTrust
+  '305': { bg: '#008080', fg: '#FFFFFF', badge: 'OPT' },     // Optimus
+  '307': { bg: '#E31837', fg: '#FFFFFF', badge: 'GLB' },     // Globus
+  '315': { bg: '#B71C1C', fg: '#FFFFFF', badge: 'PTB' },     // PremiumTrust
+  '318': { bg: '#1A237E', fg: '#FFFFFF', badge: 'TTB' },     // Titan Trust
   '120001': { bg: '#006838', fg: '#FFFFFF', badge: '9PSB' },    // 9PSB
-  '50126':  { bg: '#3B28CC', fg: '#FFFFFF', badge: 'CBN' },     // Carbon
-  '50162':  { bg: '#00A859', fg: '#FFFFFF', badge: 'FM' },      // FairMoney
-  '50304':  { bg: '#0F766E', fg: '#FFFFFF', badge: 'VFD' },     // VFD MFB
-  '50767':  { bg: '#111827', fg: '#FFFFFF', badge: 'RVN' },     // Raven Bank
-  '50800':  { bg: '#2563EB', fg: '#FFFFFF', badge: 'BNK' },     // Bankly MFB
+  '50126': { bg: '#3B28CC', fg: '#FFFFFF', badge: 'CBN' },     // Carbon
+  '50162': { bg: '#00A859', fg: '#FFFFFF', badge: 'FM' },      // FairMoney
+  '50304': { bg: '#0F766E', fg: '#FFFFFF', badge: 'VFD' },     // VFD MFB
+  '50767': { bg: '#111827', fg: '#FFFFFF', badge: 'RVN' },     // Raven Bank
+  '50800': { bg: '#2563EB', fg: '#FFFFFF', badge: 'BNK' },     // Bankly MFB
   '090270': { bg: '#0284C7', fg: '#FFFFFF', badge: 'AB' },      // AB MFB
   '090366': { bg: '#1E3A8A', fg: '#FFFFFF', badge: 'PRX' },     // Parallex
   '090290': { bg: '#059669', fg: '#FFFFFF', badge: 'CWR' },     // Cowry Asset
@@ -405,6 +405,10 @@ function getBankLogoUrl(
   return cleanName ? `${LOGO_BASE}/${cleanName}.png` : null;
 }
 
+/** Module-level cache of remote logo URLs so remounts render instantly without flickering. */
+const LOADED_LOGO_URLS = new Set<string>();
+const FAILED_LOGO_URLS = new Set<string>();
+
 export function BankLogo({
   name,
   bankCode,
@@ -420,14 +424,21 @@ export function BankLogo({
 }) {
   const code = bankCode?.trim();
   const url = getBankLogoUrl(code, name, slug, logo);
-  const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(() => Boolean(url && LOADED_LOGO_URLS.has(url)));
+  const [failed, setFailed] = useState(() => Boolean(url && FAILED_LOGO_URLS.has(url)));
   const radius = Math.round(size * 0.3);
 
   useEffect(() => {
-    setLoaded(false);
-    setFailed(false);
+    if (!url) {
+      setLoaded(false);
+      setFailed(true);
+      return;
+    }
+    setLoaded(LOADED_LOGO_URLS.has(url));
+    setFailed(FAILED_LOGO_URLS.has(url));
   }, [url]);
+
+  const showFallbackVector = !url || failed;
 
   return (
     <View
@@ -439,12 +450,15 @@ export function BankLogo({
         position: 'relative',
         justifyContent: 'center',
         alignItems: 'center',
+        backgroundColor: showFallbackVector ? 'transparent' : 'rgba(148, 163, 184, 0.16)',
       }}
     >
-      {/* Always render crisp geometric vector logo underneath so offline / loading states never flash blank */}
-      <BankVectorMark name={name} bankCode={code} size={size} />
+      {/* Only show geometric vector fallback when there is no remote URL or the remote image failed */}
+      {showFallbackVector ? (
+        <BankVectorMark name={name} bankCode={code} size={size} />
+      ) : null}
 
-      {/* Overlay official nigerianbanks.xyz logo once loaded cleanly */}
+      {/* Official bank logo — cached URLs render immediately at opacity 1 with zero flicker */}
       {url && !failed && (
         <Image
           source={{ uri: url }}
@@ -459,8 +473,14 @@ export function BankLogo({
             opacity: loaded ? 1 : 0,
           }}
           resizeMode="contain"
-          onLoad={() => setLoaded(true)}
-          onError={() => setFailed(true)}
+          onLoad={() => {
+            LOADED_LOGO_URLS.add(url);
+            setLoaded(true);
+          }}
+          onError={() => {
+            FAILED_LOGO_URLS.add(url);
+            setFailed(true);
+          }}
         />
       )}
     </View>

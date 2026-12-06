@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Image, ImageSourcePropType, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -8,10 +8,8 @@ import {
   CalendarDays,
   CircleDot,
   Landmark,
-  Rocket,
   TrendingDown,
-  TrendingUp,
-  Wallet
+  TrendingUp
 } from 'lucide-react-native';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
@@ -21,31 +19,60 @@ import { useKudiWallet } from '../../src/hooks/useKudiWallet';
 import { mapApiTransactions } from '../../src/utils/transactionMapper';
 import {
   computeActivityStats,
-  formatNgnApprox,
-  formatUsd,
-  formatUsdCompact,
+  DisplayCurrency,
+  formatCurrency,
+  formatCurrencyCompact,
   RANGES,
   RangeId
 } from '../../src/utils/activityStats';
 import { StatCard } from '../../src/components/insights/StatCard';
 import { BreakdownRow } from '../../src/components/insights/BreakdownRow';
 import { InOutBarChart } from '../../src/components/insights/InOutBarChart';
+import { ChainLogo } from '../../src/components/ui/ChainLogo';
 import { AnimatedSkeleton } from '../../src/components/ui/AnimatedSkeleton';
 import { ActivityEmptyState } from '../../src/components/ActivityEmptyState';
 import { EnterSection } from '../../src/lib/animations';
 import { haptics } from '../../src/lib/haptics';
 
 const CATEGORY_ICONS = {
-  deposit: Wallet,
-  send: Rocket,
+  deposit: ArrowDownLeft,
+  send: ArrowUpRight,
   payout: Landmark
 } as const;
 
-const CHAIN_ICONS: Record<string, typeof CircleDot> = {
-  solana: CircleDot,
-  monad: Rocket,
-  other: CircleDot
+const NGN_COIN_LOGO = require('../../assets/logos/ngnc-coin.png');
+
+const CHAIN_COLORS: Record<string, string> = {
+  bank: '#02824F',
+  solana: '#9945FF',
+  stellar: '#14B6E7',
+  monad: '#836EF9',
+  base: '#0052FF',
+  polygon: '#8247E5',
+  arbitrum: '#28A0F0',
+  optimism: '#FF0420',
+  bsc: '#F0B90B'
 };
+
+const CURRENCIES: {
+  id: DisplayCurrency;
+  label: string;
+  activeLogo: ImageSourcePropType;
+  inactiveLogo: ImageSourcePropType;
+}[] = [
+  {
+    id: 'NGN',
+    label: 'Nigerian Naira (NGN)',
+    activeLogo: require('../../assets/logos/ngnc-coin.png'),
+    inactiveLogo: require('../../assets/logos/ngnc-mono.png')
+  },
+  {
+    id: 'USDC',
+    label: 'USD Coin (USDC)',
+    activeLogo: require('../../assets/logos/usdc.png'),
+    inactiveLogo: require('../../assets/logos/usdc-mono.png')
+  }
+];
 
 function SectionCard({ title, children }: { title?: string; children: React.ReactNode }) {
   const palette = useAppPalette();
@@ -95,6 +122,7 @@ export default function InsightsTab() {
   const palette = useAppPalette();
   const insets = useSafeAreaInsets();
   const [range, setRange] = useState<RangeId>('30d');
+  const [currency, setCurrency] = useState<DisplayCurrency>('NGN');
   const { data: apiTxs, isLoading, refetch, isRefetching } = useTransactions(200);
   const { userId, rateNGN } = useKudiWallet();
 
@@ -103,13 +131,24 @@ export default function InsightsTab() {
     [apiTxs, userId, rateNGN]
   );
 
-  const stats = useMemo(() => computeActivityStats(mapped, range), [mapped, range]);
+  const stats = useMemo(
+    () => computeActivityStats(mapped, range, currency),
+    [mapped, range, currency]
+  );
 
   const selectRange = (id: RangeId) => {
     if (id === range) return;
     haptics.tap();
     setRange(id);
   };
+
+  const selectCurrency = (next: DisplayCurrency) => {
+    if (next === currency) return;
+    haptics.tap();
+    setCurrency(next);
+  };
+
+  const counterCurrency: DisplayCurrency = currency === 'NGN' ? 'USDC' : 'NGN';
 
   const net = stats.summary.net;
   const netColor = net > 0 ? palette.success : net < 0 ? palette.error : palette.text;
@@ -131,10 +170,41 @@ export default function InsightsTab() {
       }
     >
       <EnterSection index={0}>
-        <Text style={[Typography.title1, { color: palette.text }]}>Insights</Text>
-        <Text style={[Typography.currencySub, { color: hexToRgba(palette.text, 0.5), marginTop: 2, fontSize: 10 }]}>
-          Your money flow, over time
-        </Text>
+        <View style={styles.headerRow}>
+          <View style={{ flex: 1 }}>
+            <Text style={[Typography.title1, { color: palette.text }]}>Insights</Text>
+            <Text style={[Typography.currencySub, { color: hexToRgba(palette.text, 0.5), marginTop: 2, fontSize: 10 }]}>
+              Your money flow, over time
+            </Text>
+          </View>
+          <View style={[styles.currencySwitch, { backgroundColor: palette.card, borderColor: palette.border }]}>
+            {CURRENCIES.map((c) => {
+              const active = currency === c.id;
+              return (
+                <Pressable
+                  key={c.id}
+                  onPress={() => selectCurrency(c.id)}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`Display currency: ${c.label}`}
+                  style={({ pressed }) => [
+                    styles.currencyOption,
+                    active && {
+                      backgroundColor: hexToRgba(palette.text, palette.scheme === 'dark' ? 0.14 : 0.08)
+                    },
+                    pressed && { opacity: 0.75 }
+                  ]}
+                >
+                  <Image
+                    source={active ? c.activeLogo : c.inactiveLogo}
+                    style={[styles.currencyLogo, !active && { opacity: 0.45 }]}
+                    resizeMode="contain"
+                  />
+                </Pressable>
+              );
+            })}
+          </View>
+        </View>
       </EnterSection>
 
       {/* Range chips */}
@@ -193,21 +263,21 @@ export default function InsightsTab() {
             <View style={styles.statsRow}>
               <StatCard
                 label="In"
-                value={formatUsdCompact(stats.summary.totalIn)}
-                caption={formatNgnApprox(stats.summary.totalIn, rateNGN)}
+                value={formatCurrencyCompact(stats.summary.totalIn, currency)}
+                caption={`≈ ${formatCurrencyCompact(stats.summary.counterTotalIn, counterCurrency)}`}
                 color={palette.success}
                 icon={ArrowDownLeft}
               />
               <StatCard
                 label="Out"
-                value={formatUsdCompact(stats.summary.totalOut)}
-                caption={formatNgnApprox(stats.summary.totalOut, rateNGN)}
+                value={formatCurrencyCompact(stats.summary.totalOut, currency)}
+                caption={`≈ ${formatCurrencyCompact(stats.summary.counterTotalOut, counterCurrency)}`}
                 color={palette.error}
                 icon={ArrowUpRight}
               />
               <StatCard
                 label="Net"
-                value={`${net < 0 ? '-' : net > 0 ? '+' : ''}${formatUsdCompact(net)}`}
+                value={`${net < 0 ? '-' : net > 0 ? '+' : ''}${formatCurrencyCompact(net, currency)}`}
                 caption={`${stats.summary.count} tx${stats.summary.count === 1 ? '' : 's'}`}
                 color={netColor}
                 icon={NetIcon}
@@ -224,7 +294,7 @@ export default function InsightsTab() {
                   ? `No transactions in the last ${rangeLabel}`
                   : `Deposits vs withdrawals · last ${rangeLabel}`}
               </Text>
-              <InOutBarChart data={stats.buckets} />
+              <InOutBarChart data={stats.buckets} currency={currency} />
             </SectionCard>
           </EnterSection>
 
@@ -238,7 +308,7 @@ export default function InsightsTab() {
                       key={row.key}
                       label={row.label}
                       subLabel={`${row.count} tx${row.count === 1 ? '' : 's'} · ${row.subLabel}`}
-                      amountLabel={formatUsd(row.volume)}
+                      amountLabel={formatCurrency(row.volume, currency)}
                       pct={row.pct}
                       color={
                         row.key === 'deposit'
@@ -247,7 +317,7 @@ export default function InsightsTab() {
                             ? palette.primary
                             : palette.error
                       }
-                      icon={CATEGORY_ICONS[row.key as keyof typeof CATEGORY_ICONS] || Wallet}
+                      icon={CATEGORY_ICONS[row.key as keyof typeof CATEGORY_ICONS] || ArrowDownLeft}
                     />
                   ))}
                 </View>
@@ -265,10 +335,21 @@ export default function InsightsTab() {
                       key={row.key}
                       label={row.label}
                       subLabel={`${row.count} tx${row.count === 1 ? '' : 's'}${row.subLabel ? ` · ${row.subLabel}` : ''}`}
-                      amountLabel={formatUsd(row.volume)}
+                      amountLabel={formatCurrency(row.volume, currency)}
                       pct={row.pct}
-                      color={row.key === 'monad' ? palette.primary : palette.accent}
-                      icon={CHAIN_ICONS[row.key] || CircleDot}
+                      color={CHAIN_COLORS[row.key] || palette.accent}
+                      leading={
+                        row.key === 'bank' ? (
+                          <Image
+                            source={NGN_COIN_LOGO}
+                            style={{ width: 26, height: 26, borderRadius: 13 }}
+                            resizeMode="contain"
+                          />
+                        ) : row.key !== 'other' ? (
+                          <ChainLogo chain={row.key} size={26} />
+                        ) : undefined
+                      }
+                      icon={row.key === 'other' ? CircleDot : undefined}
                     />
                   ))}
                 </View>
@@ -298,12 +379,12 @@ export default function InsightsTab() {
                         </Text>
                         <Text style={[Typography.currencySub, { color: hexToRgba(palette.text, 0.45), fontSize: 11 }]}>
                           {day.count} tx{day.count === 1 ? '' : 's'}
-                          {day.deposits > 0 ? ` · +${formatUsdCompact(day.deposits)}` : ''}
-                          {day.withdrawals > 0 ? ` · -${formatUsdCompact(day.withdrawals)}` : ''}
+                          {day.deposits > 0 ? ` · +${formatCurrencyCompact(day.deposits, currency)}` : ''}
+                          {day.withdrawals > 0 ? ` · -${formatCurrencyCompact(day.withdrawals, currency)}` : ''}
                         </Text>
                       </View>
                       <Text style={[Typography.currencySub, { color: palette.text, fontSize: 13 }]}>
-                        {formatUsdCompact(day.volume)}
+                        {formatCurrencyCompact(day.volume, currency)}
                       </Text>
                     </View>
                   ))}
@@ -323,7 +404,7 @@ export default function InsightsTab() {
               <Text style={[Typography.currencySub, { color: hexToRgba(palette.text, 0.55), flex: 1, fontSize: 12 }]}>
                 {stats.emptyInRange
                   ? 'No settled activity in this window.'
-                  : `Avg ${formatUsd(stats.summary.avgPerTx)} per tx · Net ${net >= 0 ? '+' : '-'}${formatUsd(net)} over ${rangeLabel}`}
+                  : `Avg ${formatCurrency(stats.summary.avgPerTx, currency)} per tx · Net ${net >= 0 ? '+' : '-'}${formatCurrency(net, currency)} over ${rangeLabel}`}
               </Text>
             </View>
           </EnterSection>
@@ -335,6 +416,32 @@ export default function InsightsTab() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
+  headerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12
+  },
+  currencySwitch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 3,
+    gap: 4
+  },
+  currencyOption: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center'
+  },
+  currencyLogo: {
+    width: 22,
+    height: 22,
+    borderRadius: 11
+  },
   rangeWrap: { marginTop: 14 },
   rangeRow: {
     flexDirection: 'row',
