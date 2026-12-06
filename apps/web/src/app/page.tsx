@@ -23,7 +23,6 @@ import {
   LiveDot,
   MOTION_EASE,
   ParallaxLayer,
-  ParallaxSection,
   PhoneFrame,
   SPRING_CRITICALLY_DAMPED,
   ScrollReveal,
@@ -147,9 +146,8 @@ export default function LandingPage() {
       <SiteHeader onOpenApk={() => setApkModalOpen(true)} />
 
       <main className="flex-1">
-        {/* ─── STAGE 1: SPLIT HERO WITH ANIMATED LOGO PATTERN & MULTI-LAYER PARALLAX ─── */}
-        <ParallaxSection zIndex={10} surface="canvas" fullStage recedeOnExit>
-          <section ref={heroRef} className="relative py-16 sm:py-24 lg:py-28">
+        {/* ─── SPLIT HERO WITH ANIMATED LOGO PATTERN & MULTI-LAYER PARALLAX ─── */}
+        <section ref={heroRef} className="relative py-20 sm:py-28 lg:py-36">
           <KudiLogoPatternBackground variant="hero" />
 
           <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
@@ -223,19 +221,10 @@ export default function LandingPage() {
                   className="space-y-3 pt-2"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    {stats.activeChains.map((chain) => (
-                      <span
-                        key={chain.id}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-2.5 py-1 text-[11px] font-bold text-foreground"
-                      >
-                        <ChainLogoAvatar chain={chain} size="xs" />
-                        <span>{chain.name}</span>
-                      </span>
-                    ))}
                     {SUPPORTED_TOKENS.map((token) => (
                       <span
                         key={token.symbol}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-2.5 py-1 text-[11px] text-muted-foreground"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/90 px-3 py-1 text-[11px] font-bold text-foreground"
                       >
                         <TokenLogoAvatar token={token} size="xs" />
                         <span>{token.symbol}</span>
@@ -312,11 +301,9 @@ export default function LandingPage() {
             </div>
           </div>
         </section>
-        </ParallaxSection>
 
-        {/* ─── STAGE 2: LIVE METRICS STRIP + STICKY-PHONE SCROLL WALKTHROUGH ─── */}
-        <ParallaxSection zIndex={20} surface="surface" elevated recedeOnExit={false}>
-        <section className="border-b border-border/80">
+        {/* ─── LIVE METRICS STRIP ─── */}
+        <section className="border-t border-border bg-surface">
           <div className="mx-auto max-w-6xl px-5 sm:px-8">
             <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border">
               <div className="py-6 sm:py-8 pr-4">
@@ -375,20 +362,16 @@ export default function LandingPage() {
 
         {/* ─── STICKY-PHONE SCROLL WALKTHROUGH ─── */}
         <ScrollWalkthrough theme={theme} />
-        </ParallaxSection>
 
-        {/* ─── STAGE 3: LIVE SPEND CALCULATOR ─── */}
-        <ParallaxSection zIndex={30} surface="canvas" elevated fullStage recedeOnExit>
-          <SpendCalculator
-            rateNGN={stats.rateNGN}
-            spreadPercentage={stats.spreadPercentage}
-            onDownloadClick={() => setApkModalOpen(true)}
-          />
-        </ParallaxSection>
+        {/* ─── LIVE SPEND CALCULATOR ─── */}
+        <SpendCalculator
+          rateNGN={stats.rateNGN}
+          spreadPercentage={stats.spreadPercentage}
+          onDownloadClick={() => setApkModalOpen(true)}
+        />
 
-        {/* ─── STAGE 4: PARALLAX BENTO ARCHITECTURE & SECURITY ─── */}
-        <ParallaxSection zIndex={40} surface="surface" elevated fullStage recedeOnExit>
-        <section id="security" className="relative py-24 lg:py-32">
+        {/* ─── PARALLAX BENTO ARCHITECTURE & SECURITY ─── */}
+        <section id="security" className="relative border-t border-border py-28 lg:py-40">
           <KudiLogoPatternBackground variant="section" />
 
           <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
@@ -472,11 +455,9 @@ export default function LandingPage() {
             </ScrollReveal>
           </div>
         </section>
-        </ParallaxSection>
 
-        {/* ─── STAGE 5: FAQ & FINAL APK DOWNLOAD BANNER ─── */}
-        <ParallaxSection zIndex={50} surface="canvas" elevated recedeOnExit={false}>
-        <section id="faq" className="py-24 lg:py-32">
+        {/* ─── FAQ WITH SPRING ACCORDION ─── */}
+        <section id="faq" className="border-t border-border py-24 lg:py-32">
           <div className="mx-auto max-w-3xl px-5 sm:px-8">
             <ScrollReveal className="mb-10 flex flex-wrap items-end justify-between gap-4">
               <div>
@@ -579,7 +560,6 @@ export default function LandingPage() {
             </ScrollReveal>
           </div>
         </section>
-        </ParallaxSection>
       </main>
 
       <SiteFooter />

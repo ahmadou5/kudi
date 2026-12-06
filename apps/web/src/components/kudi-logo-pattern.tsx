@@ -192,6 +192,32 @@ export function KudiLogoPatternBackground({
           <KudiLogoMark className="h-[116px] w-[116px]" />
         </div>
       </motion.div>
+
+      {/* Parallax Chain Logo Pattern: Solana, Monad & Stellar */}
+      <motion.div
+        style={reduced ? undefined : { y: layerFastY, rotate: layerRotate }}
+        className="hidden sm:flex absolute left-[5%] top-[14%] h-16 w-16 items-center justify-center rounded-2xl border border-border/60 bg-surface/60 p-3 opacity-[0.18] dark:opacity-[0.22] will-change-transform"
+      >
+        <img src="/logos/solana.png" alt="" className="h-full w-full object-contain" />
+      </motion.div>
+
+      <motion.div
+        style={reduced ? undefined : { y: layerMidY, rotate: layerRotateReverse }}
+        className="hidden md:flex absolute left-[46%] bottom-[14%] h-20 w-20 items-center justify-center rounded-2xl border border-border/60 bg-surface/60 p-3.5 opacity-[0.16] dark:opacity-[0.2] will-change-transform"
+      >
+        <img src="/logos/monad.png" alt="" className="h-full w-full object-contain" />
+      </motion.div>
+
+      <motion.div
+        style={reduced ? undefined : { y: layerSlowY, rotate: layerRotate }}
+        className="hidden sm:flex absolute right-[6%] bottom-[10%] h-16 w-16 items-center justify-center rounded-2xl border border-border/60 bg-surface/60 p-3 opacity-[0.16] dark:opacity-[0.22] will-change-transform"
+      >
+        <img
+          src="/logos/stellar.svg"
+          alt=""
+          className="h-full w-full object-contain dark:invert"
+        />
+      </motion.div>
     </div>
   );
 }

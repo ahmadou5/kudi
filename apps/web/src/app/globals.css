@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 @layer base {
+
   :root,
   [data-theme='dark'],
   .dark {
@@ -13,9 +14,12 @@
     --muted: 210 10% 11%;
     --muted-foreground: 210 8% 58%;
     --border: 210 10% 16%;
-    --success: 151 69% 48%;     /* #26CF7E */
-    --warning: 38 92% 50%;      /* #F59E0B */
-    --destructive: 0 78% 65%;   /* #EB5E5E */
+    --success: 151 69% 48%;
+    /* #26CF7E gggg */
+    --warning: 38 92% 50%;
+    /* #F59E0B */
+    --destructive: 0 78% 65%;
+    /* #EB5E5E */
     --primary-bg: 0 0% 100%;
     --primary-fg: 200 10% 6%;
     --chrome-bg: rgba(13, 15, 16, 0.72);
@@ -75,10 +79,13 @@
 }
 
 @keyframes live-dot-pulse {
-  0%, 100% {
+
+  0%,
+  100% {
     opacity: 1;
     transform: scale(1);
   }
+
   50% {
     opacity: 0.45;
     transform: scale(0.86);
@@ -89,6 +96,7 @@
   from {
     transform: rotate(0deg);
   }
+
   to {
     transform: rotate(360deg);
   }
@@ -98,6 +106,7 @@
   from {
     transform: rotate(360deg);
   }
+
   to {
     transform: rotate(0deg);
   }
@@ -121,6 +130,7 @@
   html {
     scroll-behavior: auto;
   }
+
   .animate-live-dot,
   .animate-kudi-orbit,
   .animate-kudi-orbit-slow {

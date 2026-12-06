@@ -192,8 +192,8 @@ export function DownloadView() {
 
               <div className="lg:col-span-5 relative flex justify-center lg:justify-end min-h-[560px] sm:min-h-[620px] items-center">
                 {/* Left background phone (Rates) — slower parallax, subtle tilt */}
-                <div className="hidden sm:block absolute -left-8 lg:-left-14 top-14 z-0 opacity-85 scale-[0.82] origin-center pointer-events-none">
-                  <ParallaxLayer offset={24} rotateRange={[-6, -4]}>
+                <div className="hidden sm:block absolute -left-14 lg:-left-20 top-14 z-0 opacity-85 scale-[0.8] origin-center pointer-events-none">
+                  <ParallaxLayer offset={24} rotateRange={[-7, -5]}>
                     <PhoneFrame
                       src={`/screens/${theme}-rates.png`}
                       alt="Kudi live P2P exchange rates screen"
@@ -202,8 +202,8 @@ export function DownloadView() {
                 </div>
 
                 {/* Right background phone (Bank Picker) — faster parallax, opposite tilt */}
-                <div className="hidden sm:block absolute -right-6 lg:-right-10 bottom-6 z-0 opacity-85 scale-[0.82] origin-center pointer-events-none">
-                  <ParallaxLayer offset={82} rotateRange={[4, 7]}>
+                <div className="hidden sm:block absolute -right-12 lg:-right-16 bottom-6 z-0 opacity-85 scale-[0.8] origin-center pointer-events-none">
+                  <ParallaxLayer offset={82} rotateRange={[5, 8]}>
                     <PhoneFrame
                       src={`/screens/${theme}-bank-picker.png`}
                       alt="Kudi 284-bank Nigerian NUBAN picker screen"
