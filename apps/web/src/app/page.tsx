@@ -23,6 +23,7 @@ import {
   LiveDot,
   MOTION_EASE,
   ParallaxLayer,
+  ParallaxSection,
   PhoneFrame,
   SPRING_CRITICALLY_DAMPED,
   ScrollReveal,
@@ -35,6 +36,7 @@ import {
 import { ScrollWalkthrough } from '@/components/scroll-walkthrough';
 import { SpendCalculator } from '@/components/spend-calculator';
 import { KudiLogoPatternBackground } from '@/components/kudi-logo-pattern';
+import { CardLogoPattern, type CardPatternVariant } from '@/components/card-logo-pattern';
 import { SiteFooter, SiteHeader } from '@/components/site-chrome';
 import { useTheme } from '@/components/theme-provider';
 import {
@@ -47,13 +49,21 @@ import {
 } from '@/components/ecosystem-logos';
 import { usePublicStats } from '@/hooks/use-public-stats';
 
-const FEATURES = [
+const FEATURES: Array<{
+  tag: string;
+  title: string;
+  description: string;
+  metric: string;
+  pattern: CardPatternVariant;
+  Icon: React.ElementType;
+}> = [
   {
     tag: 'CUSTODY',
     title: 'Multi-Chain Self-Custody',
     description:
       'Deposit Solana USDC, Monad AUSD/USDC, or Stellar USDC into your dedicated embedded wallet. Gas sponsorship and sweeping happen automatically so you never hunt for native tokens.',
     metric: 'Solana · Monad · Stellar',
+    pattern: 'chains',
     Icon: Layers,
   },
   {
@@ -62,6 +72,7 @@ const FEATURES = [
     description:
       'Every Naira transfer routes across our primary and standby rails (Bachs VA → Squad GTCO) with automatic reversal safety if a bank endpoint times out.',
     metric: '99.5% uptime',
+    pattern: 'rails',
     Icon: Zap,
   },
   {
@@ -70,6 +81,7 @@ const FEATURES = [
     description:
       'Live orderbook polling across Binance and Bybit P2P depth locks your rate before you confirm — with full rate-snapshot receipts on every payout.',
     metric: '60s refresh',
+    pattern: 'fx',
     Icon: Globe,
   },
   {
@@ -78,6 +90,7 @@ const FEATURES = [
     description:
       'Verify once in under 60 seconds via Dojah or Sumsub to unlock Tier 2 daily payout limits up to ₦10,000,000 with cryptographic audit trails.',
     metric: 'Up to ₦10M/day',
+    pattern: 'compliance',
     Icon: Shield,
   },
 ];
@@ -134,8 +147,9 @@ export default function LandingPage() {
       <SiteHeader onOpenApk={() => setApkModalOpen(true)} />
 
       <main className="flex-1">
-        {/* ─── SPLIT HERO WITH ANIMATED LOGO PATTERN & MULTI-LAYER PARALLAX ─── */}
-        <section ref={heroRef} className="relative py-20 sm:py-28 lg:py-36">
+        {/* ─── STAGE 1: SPLIT HERO WITH ANIMATED LOGO PATTERN & MULTI-LAYER PARALLAX ─── */}
+        <ParallaxSection zIndex={10} surface="canvas" fullStage recedeOnExit>
+          <section ref={heroRef} className="relative py-16 sm:py-24 lg:py-28">
           <KudiLogoPatternBackground variant="hero" />
 
           <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
@@ -298,9 +312,11 @@ export default function LandingPage() {
             </div>
           </div>
         </section>
+        </ParallaxSection>
 
-        {/* ─── LIVE METRICS STRIP ─── */}
-        <section className="border-t border-border bg-surface">
+        {/* ─── STAGE 2: LIVE METRICS STRIP + STICKY-PHONE SCROLL WALKTHROUGH ─── */}
+        <ParallaxSection zIndex={20} surface="surface" elevated recedeOnExit={false}>
+        <section className="border-b border-border/80">
           <div className="mx-auto max-w-6xl px-5 sm:px-8">
             <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-border">
               <div className="py-6 sm:py-8 pr-4">
@@ -359,16 +375,20 @@ export default function LandingPage() {
 
         {/* ─── STICKY-PHONE SCROLL WALKTHROUGH ─── */}
         <ScrollWalkthrough theme={theme} />
+        </ParallaxSection>
 
-        {/* ─── LIVE SPEND CALCULATOR ─── */}
-        <SpendCalculator
-          rateNGN={stats.rateNGN}
-          spreadPercentage={stats.spreadPercentage}
-          onDownloadClick={() => setApkModalOpen(true)}
-        />
+        {/* ─── STAGE 3: LIVE SPEND CALCULATOR ─── */}
+        <ParallaxSection zIndex={30} surface="canvas" elevated fullStage recedeOnExit>
+          <SpendCalculator
+            rateNGN={stats.rateNGN}
+            spreadPercentage={stats.spreadPercentage}
+            onDownloadClick={() => setApkModalOpen(true)}
+          />
+        </ParallaxSection>
 
-        {/* ─── PARALLAX BENTO ARCHITECTURE & SECURITY ─── */}
-        <section id="security" className="relative border-t border-border py-28 lg:py-40">
+        {/* ─── STAGE 4: PARALLAX BENTO ARCHITECTURE & SECURITY ─── */}
+        <ParallaxSection zIndex={40} surface="surface" elevated fullStage recedeOnExit>
+        <section id="security" className="relative py-24 lg:py-32">
           <KudiLogoPatternBackground variant="section" />
 
           <div className="relative z-10 mx-auto max-w-6xl px-5 sm:px-8">
@@ -388,8 +408,9 @@ export default function LandingPage() {
                 return (
                   <ParallaxLayer key={feat.title} offset={parallaxOffset}>
                     <ScrollReveal delay={idx * 0.05} className="h-full">
-                      <div className="h-full rounded-xl border border-border bg-surface/95 p-6 flex flex-col justify-between transition-colors hover:border-success/50">
-                        <div>
+                      <div className="group relative overflow-hidden h-full rounded-xl border border-border bg-surface/95 p-6 flex flex-col justify-between transition-colors hover:border-success/50">
+                        <CardLogoPattern variant={feat.pattern} />
+                        <div className="relative z-10">
                           <div className="flex items-center justify-between gap-3 mb-4">
                             <span className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold">
                               {feat.tag}
@@ -399,11 +420,11 @@ export default function LandingPage() {
                             </div>
                           </div>
                           <h3 className="text-lg font-bold text-foreground">{feat.title}</h3>
-                          <p className="mt-2.5 text-xs sm:text-[13px] text-muted-foreground leading-relaxed">
+                          <p className="mt-2.5 text-xs sm:text-[13px] text-muted-foreground leading-relaxed max-w-[92%]">
                             {feat.description}
                           </p>
                         </div>
-                        <div className="mt-6 pt-4 border-t border-border flex items-center justify-between text-[11px]">
+                        <div className="relative z-10 mt-6 pt-4 border-t border-border/80 flex items-center justify-between text-[11px]">
                           <span className="text-muted-foreground uppercase tracking-wider">Spec</span>
                           <span className="font-bold text-foreground">{feat.metric}</span>
                         </div>
@@ -451,9 +472,11 @@ export default function LandingPage() {
             </ScrollReveal>
           </div>
         </section>
+        </ParallaxSection>
 
-        {/* ─── FAQ WITH SPRING ACCORDION ─── */}
-        <section id="faq" className="border-t border-border py-24 lg:py-32">
+        {/* ─── STAGE 5: FAQ & FINAL APK DOWNLOAD BANNER ─── */}
+        <ParallaxSection zIndex={50} surface="canvas" elevated recedeOnExit={false}>
+        <section id="faq" className="py-24 lg:py-32">
           <div className="mx-auto max-w-3xl px-5 sm:px-8">
             <ScrollReveal className="mb-10 flex flex-wrap items-end justify-between gap-4">
               <div>
@@ -556,6 +579,7 @@ export default function LandingPage() {
             </ScrollReveal>
           </div>
         </section>
+        </ParallaxSection>
       </main>
 
       <SiteFooter />

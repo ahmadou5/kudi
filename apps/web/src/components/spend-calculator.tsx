@@ -3,6 +3,7 @@
 import * as React from 'react';
 import { ArrowDown, ArrowRight } from 'lucide-react';
 import { LiveDot, ScrollReveal } from './motion-primitives';
+import { CardLogoPattern } from './card-logo-pattern';
 
 const QUICK_AMOUNTS = [25, 100, 500, 1000] as const;
 
@@ -65,9 +66,10 @@ export function SpendCalculator({
 
           {/* Right Flat Calculator Card */}
           <ScrollReveal delay={0.08} className="lg:col-span-7">
-            <div className="rounded-xl border border-border bg-surface overflow-hidden">
+            <div className="group relative rounded-xl border border-border bg-surface overflow-hidden">
+              <CardLogoPattern variant="fx" className="opacity-[0.1] dark:opacity-[0.14]" />
               {/* Card Header */}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 sm:px-6 py-4">
+              <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 sm:px-6 py-4">
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-foreground">
                     Instant Conversion
@@ -80,7 +82,7 @@ export function SpendCalculator({
               </div>
 
               {/* Card Body */}
-              <div className="p-5 sm:p-6 space-y-5">
+              <div className="relative z-10 p-5 sm:p-6 space-y-5">
                 {/* Input Block */}
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">

@@ -13,6 +13,7 @@ import {
 import { ArrowDownLeft, Building2, CheckCircle2, TrendingUp } from 'lucide-react';
 import { MOTION_EASE, PhoneFrame } from './motion-primitives';
 import { KudiLogoPatternBackground } from './kudi-logo-pattern';
+import { CardLogoPattern, type CardPatternVariant } from './card-logo-pattern';
 import {
   ChainLogoStack,
   SUPPORTED_TOKENS,
@@ -27,6 +28,7 @@ interface WalkthroughStep {
   metric: string;
   screenKey: 'deposit-sheet' | 'rates' | 'bank-picker' | 'home';
   screenCaption: string;
+  pattern: CardPatternVariant;
   Icon: React.ElementType;
 }
 
@@ -40,6 +42,7 @@ const STEPS: WalkthroughStep[] = [
     metric: 'Solana · Monad · Stellar',
     screenKey: 'deposit-sheet',
     screenCaption: 'Instant Deposit QR Sheet',
+    pattern: 'chains',
     Icon: ArrowDownLeft,
   },
   {
@@ -51,6 +54,7 @@ const STEPS: WalkthroughStep[] = [
     metric: 'Blended P2P · 60s refresh',
     screenKey: 'rates',
     screenCaption: 'Live Exchange Rates Screen',
+    pattern: 'fx',
     Icon: TrendingUp,
   },
   {
@@ -62,6 +66,7 @@ const STEPS: WalkthroughStep[] = [
     metric: '284 NIP banks & MFBs',
     screenKey: 'bank-picker',
     screenCaption: '284-Bank NUBAN Picker',
+    pattern: 'banks',
     Icon: Building2,
   },
   {
@@ -73,6 +78,7 @@ const STEPS: WalkthroughStep[] = [
     metric: '< 10s median payout',
     screenKey: 'home',
     screenCaption: 'Confirmed Payout Feed',
+    pattern: 'rails',
     Icon: CheckCircle2,
   },
 ];
@@ -138,12 +144,14 @@ export function ScrollWalkthrough({ theme }: { theme: 'dark' | 'light' }) {
                   onClick={() => setActiveIndex(idx)}
                   aria-current={isActive ? 'step' : undefined}
                   whileTap={reduced ? undefined : { scale: 0.99 }}
-                  className={`w-full text-left rounded-2xl border p-6 sm:p-8 transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60 cursor-pointer ${
+                  className={`group relative overflow-hidden w-full text-left rounded-2xl border p-6 sm:p-8 transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60 cursor-pointer ${
                     isActive
                       ? 'border-success bg-surface shadow-sm opacity-100'
                       : 'border-border bg-surface/60 opacity-70 hover:opacity-100 hover:bg-surface'
                   }`}
                 >
+                  <CardLogoPattern variant={step.pattern} />
+                  <div className="relative z-10">
                   <div className="flex items-center justify-between gap-3 mb-4">
                     <div className="flex items-center gap-2.5">
                       <span
@@ -187,6 +195,7 @@ export function ScrollWalkthrough({ theme }: { theme: 'dark' | 'light' }) {
                       )}
                       <span>{step.metric}</span>
                     </span>
+                  </div>
                   </div>
                 </motion.button>
               );
