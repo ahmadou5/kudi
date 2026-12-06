@@ -137,13 +137,31 @@ async function main() {
       await page.waitForTimeout(150);
       for (const theme of THEMES) {
         await applyTheme(page, theme);
-        // Scroll through page once so all whileInView animations settle and images decode
+        // Scroll through page once so all whileInView animations settle and lazy bank logos trigger
         const maxH = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
         for (const pct of [0.25, 0.5, 0.75, 1, 0]) {
           await page.evaluate((y) => window.scrollTo(0, y), Math.round(maxH * pct));
-          await page.waitForTimeout(160);
+          await page.waitForTimeout(220);
         }
-        await page.waitForTimeout(300);
+        // Wait for all images (including live nigerianbanks.xyz bank logos) to finish loading
+        await page.evaluate(async () => {
+          const imgs = Array.from(document.querySelectorAll('img'));
+          await Promise.race([
+            Promise.all(
+              imgs.map((img) =>
+                img.complete
+                  ? Promise.resolve()
+                  : new Promise((res) => {
+                      img.addEventListener('load', res, { once: true });
+                      img.addEventListener('error', res, { once: true });
+                    })
+              )
+            ),
+            new Promise((res) => setTimeout(res, 8000)),
+          ]);
+        });
+        await page.waitForLoadState('networkidle').catch(() => {});
+        await page.waitForTimeout(800);
         const metrics = await checkMetrics(page);
         const filename = `${route.slug}-${vp.name}-${theme}.png`;
         await page.screenshot({ path: path.join(outDir, filename), fullPage: true });

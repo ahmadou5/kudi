@@ -445,6 +445,9 @@ importers:
       autoprefixer:
         specifier: ^10.4.17
         version: 10.5.4(postcss@8.5.28)
+      playwright:
+        specifier: 1.65.2
+        version: 1.65.2
       postcss:
         specifier: ^8.4.35
         version: 8.5.28
