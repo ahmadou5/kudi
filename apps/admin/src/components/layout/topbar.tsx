@@ -13,10 +13,12 @@ const ROUTE_LABELS: Record<string, { section: string; label: string }> = {
   '/deposits': { section: 'Overview', label: 'On-Chain Deposits' },
   '/users': { section: 'Overview', label: 'Users & Wallets' },
   '/kyc': { section: 'Overview', label: 'KYC Compliance' },
+  '/support': { section: 'Overview', label: 'Support Desk' },
   '/wallet': { section: 'Treasury', label: 'Payout Rails' },
   '/rates': { section: 'Treasury', label: 'FX Rate Engine' },
   '/chains': { section: 'Treasury', label: 'Chains & Custody' },
   '/notifications': { section: 'System', label: 'Broadcasts' },
+  '/careers': { section: 'System', label: 'Careers & Talent' },
   '/settings': { section: 'System', label: 'Settings & Audit' },
 };
 

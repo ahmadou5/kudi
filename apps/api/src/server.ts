@@ -66,6 +66,12 @@ import { depositsRoutes } from './modules/deposits/deposits.routes';
 import { ReferralController } from './modules/referral/referral.controller';
 import { referralRoutes } from './modules/referral/referral.routes';
 
+import { CareersController } from './modules/careers/careers.controller';
+import { careersRoutes } from './modules/careers/careers.routes';
+
+import { SupportController } from './modules/support/support.controller';
+import { supportRoutes } from './modules/support/support.routes';
+
 import { Server as SocketIOServer, Socket } from 'socket.io';
 
 // Initialize Sentry error monitoring & performance profiling
@@ -199,6 +205,8 @@ const billsController = new BillsController(ledgerService, rateService);
 const webhooksController = new WebhooksController(ledgerService, rateService, io);
 const depositsController = new DepositsController(depositService, sweepService);
 const referralController = new ReferralController();
+const careersController = new CareersController();
+const supportController = new SupportController(io);
 
 async function main() {
   // R6: fail closed on missing/invalid chain config before anything else boots.
@@ -267,6 +275,8 @@ async function main() {
   await webhooksRoutes(server, webhooksController);
   await depositsRoutes(server, depositsController);
   await referralRoutes(server, referralController);
+  await careersRoutes(server, careersController);
+  await supportRoutes(server, supportController);
 
   server.get('/', async (_request, reply) => {
     return reply.send({

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { sdk } from '../lib/sdk';
+import { useRecipientsStore } from './recipients.store';
 
 interface User {
   id: string;
@@ -152,6 +153,8 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           hasPin: !!storedPin
         });
 
+        void useRecipientsStore.getState().hydrate(user.id);
+
         // Refresh server-side PIN status once per launch (cached user may predate hasPin)
         if (user.hasPin === undefined) {
           void sdk
@@ -221,6 +224,8 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           hasPin: !!localPin
         });
 
+        void useRecipientsStore.getState().hydrate(user.id);
+
         return { success: true };
       } else {
         const errorMsg = response?.error?.message || response?.message || 'Invalid verification code';
@@ -265,6 +270,8 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
           hasPin: !!localPin
         });
 
+        void useRecipientsStore.getState().hydrate(user.id);
+
         return { success: true };
       } else {
         const errorMsg = response?.error?.message || response?.message || 'Privy authentication failed';
@@ -290,6 +297,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     await deleteSecureItem('kudi_wallets');
     sdk.setAuthToken(null);
     sdk.setRefreshToken(null);
+    useRecipientsStore.getState().clear();
     set({
       user: null,
       wallets: [],
@@ -305,14 +313,28 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
 
   deleteAccount: async () => {
     const currentUser = get().user;
-    if (currentUser?.id) {
-      try {
-        await sdk.deleteAccount(currentUser.id);
-      } catch (err: any) {
-        console.warn('Backend deleteAccount request warning:', err?.message || err);
-      }
-      await deleteSecureItem(pinStorageKey(currentUser.id));
+    if (!currentUser?.id) {
+      return { success: false, error: 'No active user session found.' };
     }
+
+    try {
+      const res: any = await sdk.deleteAccount(currentUser.id);
+      if (!res || res.success === false) {
+        const msg =
+          res?.error?.message ||
+          res?.message ||
+          'Could not delete your account. Please try again.';
+        return { success: false, error: msg };
+      }
+    } catch (err: any) {
+      return {
+        success: false,
+        error: err?.message || 'Could not reach the server to delete your account.'
+      };
+    }
+
+    await deleteSecureItem(pinStorageKey(currentUser.id));
+    await useRecipientsStore.getState().purgeUser(currentUser.id);
     await get().logout();
     return { success: true };
   },

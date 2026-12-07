@@ -431,34 +431,60 @@ export default function TransactionDetailsScreen() {
                 </EnterSection>
             </View >
 
-            {/* Action Button: View on Block Explorer — pinned to the bottom */}
-            {
-                !!explorerUrl && (
-                    <EnterSection index={3}>
-                        <View style={[styles.explorerWrap, { paddingBottom: 16 }]}>
-                            <AnimatedPressable
-                                onPress={handleOpenExplorer}
-                                onPressIn={() => {
-                                    if (reducedMotion) return;
-                                    explorerScale.value = withSpring(0.97, { damping: 20, stiffness: 400 });
-                                }}
-                                onPressOut={() => {
-                                    if (reducedMotion) return;
-                                    explorerScale.value = withSpring(1, { damping: 20, stiffness: 400 });
-                                }}
-                                style={[styles.explorerBtn, { backgroundColor: palette.text }, explorerBtnStyle]}
-                                accessibilityRole="button"
-                                accessibilityLabel={explorerLabel}
-                            >
-                                <ExternalLink size={18} color={palette.bg} />
-                                <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                                    {explorerLabel}
-                                </Text>
-                            </AnimatedPressable>
-                        </View>
-                    </EnterSection>
-                )
-            }
+            {/* Action Buttons: Block Explorer + Report an Issue */}
+            <EnterSection index={3}>
+                <View style={[styles.explorerWrap, { paddingBottom: 16, gap: 10 }]}>
+                    {!!explorerUrl && (
+                        <AnimatedPressable
+                            onPress={handleOpenExplorer}
+                            onPressIn={() => {
+                                if (reducedMotion) return;
+                                explorerScale.value = withSpring(0.97, { damping: 20, stiffness: 400 });
+                            }}
+                            onPressOut={() => {
+                                if (reducedMotion) return;
+                                explorerScale.value = withSpring(1, { damping: 20, stiffness: 400 });
+                            }}
+                            style={[styles.explorerBtn, { backgroundColor: palette.text }, explorerBtnStyle]}
+                            accessibilityRole="button"
+                            accessibilityLabel={explorerLabel}
+                        >
+                            <ExternalLink size={18} color={palette.bg} />
+                            <Text style={[Typography.bodyBold, { color: palette.bg }]}>
+                                {explorerLabel}
+                            </Text>
+                        </AnimatedPressable>
+                    )}
+
+                    <TouchableOpacity
+                        onPress={() => {
+                            haptics.tap();
+                            router.push({
+                                pathname: '/settings/support',
+                                params: {
+                                    txRef: String(params.txHash || params.id || ''),
+                                    category: isPayout ? 'PAYOUT' : isDeposit ? 'DEPOSIT' : 'TRANSACTION_ISSUE',
+                                },
+                            });
+                        }}
+                        activeOpacity={0.75}
+                        style={[
+                            styles.explorerBtn,
+                            {
+                                backgroundColor: palette.card,
+                                borderWidth: 1,
+                                borderColor: palette.border,
+                            },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel="Report an issue with this transaction"
+                    >
+                        <Text style={[Typography.bodyBold, { color: palette.text }]}>
+                            Need help with this transaction?
+                        </Text>
+                    </TouchableOpacity>
+                </View>
+            </EnterSection>
         </View >
     );
 }

@@ -1,5 +1,5 @@
-import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { safeGoBack } from '../src/lib/lastRoute';
 import {
@@ -29,6 +29,7 @@ export default function ProfileScreen() {
   const user = useAuthStore((s: AuthState) => s.user);
   const deleteAccount = useAuthStore((s: AuthState) => s.deleteAccount);
   const modal = useAppModal();
+  const [deleting, setDeleting] = useState(false);
 
   const userEmail = user?.email || '';
   const fullName = user?.fullName || '';
@@ -48,16 +49,29 @@ export default function ProfileScreen() {
   const insetBg = mixColors(palette.bg, palette.text, 0.04);
 
   const handleDeleteAccount = () => {
+    if (deleting) return;
     modal.show({
       title: 'Delete Account Permanently',
       description:
-        'Are you sure you want to delete your Kudi account? All your profile data, local settings, and wallet keys will be permanently erased. This action CANNOT be undone.',
+        'Are you sure you want to delete your Kudi account? All your profile data, saved beneficiaries, local settings, and wallet records will be permanently erased. This action CANNOT be undone.',
       type: 'error',
       primaryText: 'Delete Account',
       onPrimaryPress: async () => {
         modal.hide();
-        await deleteAccount();
-        router.replace('/(auth)/welcome');
+        setDeleting(true);
+        const res = await deleteAccount();
+        setDeleting(false);
+        if (res.success) {
+          router.replace('/(auth)/welcome');
+        } else {
+          modal.show({
+            title: 'Could Not Delete Account',
+            description: res.error || 'Please try again later.',
+            type: 'warning',
+            primaryText: 'OK',
+            onPrimaryPress: modal.hide,
+          });
+        }
       },
       secondaryText: 'Cancel',
       onSecondaryPress: modal.hide,
@@ -197,6 +211,7 @@ export default function ProfileScreen() {
           <EnterSection index={3}>
             <Pressable
               onPress={handleDeleteAccount}
+              disabled={deleting}
               accessibilityRole="button"
               accessibilityLabel="Delete account"
               style={({ pressed }) => [
@@ -205,11 +220,17 @@ export default function ProfileScreen() {
                   backgroundColor: hexToRgba(palette.error, 0.08),
                   borderColor: hexToRgba(palette.error, 0.28)
                 },
-                pressed && { opacity: 0.7 }
+                (pressed || deleting) && { opacity: 0.65 }
               ]}
             >
-              <Trash2 size={18} color={palette.error} />
-              <Text style={[styles.deleteText, { color: palette.error }]}>Delete Account</Text>
+              {deleting ? (
+                <ActivityIndicator size="small" color={palette.error} />
+              ) : (
+                <Trash2 size={18} color={palette.error} />
+              )}
+              <Text style={[styles.deleteText, { color: palette.error }]}>
+                {deleting ? 'Deleting Account…' : 'Delete Account'}
+              </Text>
             </Pressable>
           </EnterSection>
         </View>
