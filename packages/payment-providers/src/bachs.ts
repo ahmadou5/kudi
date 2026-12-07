@@ -5,6 +5,7 @@ import {
   TransferRequest,
   TransferResponse
 } from '@kudi/types';
+import { BANK_CODE_ALTERNATES, isPlaceholderAccountName } from './bankCodes';
 
 const BACHS_BASE_URL_SANDBOX = 'https://sandbox-api.bachs.io';
 const BACHS_BASE_URL_LIVE = 'https://api.bachs.io';
@@ -105,28 +106,52 @@ export class BachsProvider implements PaymentProvider {
   }
 
   async resolveAccount(accountNumber: string, bankCode: string): Promise<BankAccountResolution> {
-    const data = await this.request<{ resolved?: boolean; account_name?: string | null; account_number?: string | null; message?: string | null }>(
-      '/v1/misc/bank-accounts/resolve',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          account_number: accountNumber,
-          bank_code: bankCode,
-          country: 'NG'
-        })
-      }
-    );
+    const cleanAccount = String(accountNumber || '').replace(/\D/g, '');
+    const cleanCode = String(bankCode || '').trim();
+    const candidates = [cleanCode, ...(BANK_CODE_ALTERNATES[cleanCode] || [])];
 
-    if (!data?.resolved || !data.account_name) {
-      throw new Error(`Bachs account resolution failed: ${data?.message || 'account not found'}`);
+    let lastError: Error | null = null;
+    for (const candidateCode of candidates) {
+      try {
+        const data = await this.request<{
+          resolved?: boolean;
+          account_name?: string | null;
+          account_number?: string | null;
+          message?: string | null;
+          data?: {
+            account_name?: string | null;
+            account_number?: string | null;
+          } | null;
+        }>(
+          '/v1/misc/bank-accounts/resolve',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              account_number: cleanAccount,
+              bank_code: candidateCode,
+              country: 'NG'
+            })
+          }
+        );
+
+        const rawName = data?.account_name ?? data?.data?.account_name ?? '';
+        const accountName = typeof rawName === 'string' ? rawName.trim() : '';
+        if (data?.resolved === false || isPlaceholderAccountName(accountName)) {
+          throw new Error(`Bachs account resolution failed: ${data?.message || 'account not found'}`);
+        }
+
+        return {
+          accountNumber: data?.account_number || data?.data?.account_number || cleanAccount,
+          bankCode: candidateCode,
+          accountName,
+          provider: this.id
+        };
+      } catch (err: unknown) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+      }
     }
 
-    return {
-      accountNumber: data.account_number || accountNumber,
-      bankCode,
-      accountName: data.account_name,
-      provider: this.id
-    };
+    throw lastError || new Error('Bachs account resolution failed: account not found');
   }
 
   /**
@@ -234,14 +259,19 @@ export class BachsProvider implements PaymentProvider {
 
   async listSupportedBanks(): Promise<Array<{ code: string; name: string }>> {
     try {
-      const data = await this.request<{ items?: Array<Record<string, unknown>> } | Array<Record<string, unknown>>>(
+      const data = await this.request<
+        | { banks?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>>; data?: Array<Record<string, unknown>> }
+        | Array<Record<string, unknown>>
+      >(
         '/v1/reference/banks'
       );
-      const raw: Array<Record<string, unknown>> = Array.isArray(data) ? data : (data?.items ?? []);
+      const raw: Array<Record<string, unknown>> = Array.isArray(data)
+        ? data
+        : (data?.banks ?? data?.items ?? data?.data ?? []);
       const banks = raw
         .map((b) => ({
-          code: String(b?.code || ''),
-          name: String(b?.name || b?.official_name || '')
+          code: String(b?.code || '').trim(),
+          name: String(b?.name || b?.official_name || '').trim()
         }))
         .filter((b) => b.code && b.name);
       if (banks.length > 0) return banks;

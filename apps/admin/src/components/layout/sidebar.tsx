@@ -18,8 +18,10 @@ import {
   Moon,
   LogOut,
   AlertTriangle,
+  Briefcase,
   CheckCircle2,
   ChevronsUpDown,
+  LifeBuoy,
   ShieldCheck,
 } from 'lucide-react';
 import { cn } from '@/lib/cn';
@@ -57,7 +59,12 @@ export function Sidebar() {
     email: 'admin@kudi.app',
     initials: 'OA',
   });
-  const [counts, setCounts] = useState<{ kyc: number; alerts: number }>({ kyc: 0, alerts: 0 });
+  const [counts, setCounts] = useState<{
+    kyc: number;
+    alerts: number;
+    support: number;
+    careers: number;
+  }>({ kyc: 0, alerts: 0, support: 0, careers: 0 });
   const [alertsList, setAlertsList] = useState<OperatorAlert[]>([]);
 
   const profileRef = useRef<HTMLDivElement>(null);
@@ -102,16 +109,36 @@ export function Sidebar() {
   }, []);
 
   useEffect(() => {
-    Promise.all([loadKycQueue(), loadOperatorAlerts()])
-      .then(([kyc, alerts]) => {
-        const openAlerts = alerts.filter((a) => a.status !== 'RESOLVED');
-        setAlertsList(openAlerts);
-        setCounts({
-          kyc: kyc.filter((k) => k.status === 'PENDING').length,
-          alerts: openAlerts.length,
-        });
-      })
-      .catch(() => { });
+    let active = true;
+    const refresh = () => {
+      Promise.all([loadKycQueue(), loadOperatorAlerts()])
+        .then(([kyc, alerts]) => {
+          if (!active) return;
+          const safeKyc = Array.isArray(kyc) ? kyc : [];
+          const safeAlerts = Array.isArray(alerts) ? alerts : [];
+          const openAlerts = safeAlerts.filter((a) => a.status !== 'RESOLVED');
+          const supportAlerts = openAlerts.filter((a) => a.type === 'SUPPORT_TICKET');
+          const careerAlerts = openAlerts.filter((a) => a.type === 'CAREER_APPLICATION');
+          const depositAlerts = openAlerts.filter(
+            (a) => a.type !== 'SUPPORT_TICKET' && a.type !== 'CAREER_APPLICATION'
+          );
+          setAlertsList(openAlerts);
+          setCounts({
+            kyc: safeKyc.filter((k) => k.status === 'PENDING').length,
+            alerts: depositAlerts.length,
+            support: supportAlerts.length,
+            careers: careerAlerts.length,
+          });
+        })
+        .catch(() => {});
+    };
+
+    refresh();
+    const interval = setInterval(refresh, 20000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
   }, [pathname]);
 
   useEffect(() => {
@@ -153,7 +180,7 @@ export function Sidebar() {
     router.refresh();
   }
 
-  const totalNotifs = counts.alerts + counts.kyc;
+  const totalNotifs = counts.alerts + counts.kyc + counts.support + counts.careers;
 
   const renderSidebarInner = (isCompact: boolean) => (
     <div className="flex h-full flex-col justify-between select-none">
@@ -226,7 +253,12 @@ export function Sidebar() {
               </button>
 
               {notifOpen && (
-                <div className="fixed lg:absolute left-14 lg:left-0 top-12 lg:top-9 z-50 w-72 rounded-xl border border-border bg-popover p-3 shadow-popover animate-slide-up">
+                <div
+                  className={cn(
+                    'fixed top-12 z-[60] w-80 rounded-xl border border-border bg-popover p-3 shadow-popover animate-slide-up',
+                    isCompact ? 'left-16' : 'left-4 lg:left-60'
+                  )}
+                >
                   <div className="flex items-center justify-between pb-2 border-b border-border">
                     <span className="font-mono text-xs font-bold text-foreground">Ops Inbox</span>
                     <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
@@ -246,19 +278,35 @@ export function Sidebar() {
                         <span className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">Open →</span>
                       </Link>
                     )}
-                    {alertsList.slice(0, 3).map((a) => (
-                      <Link
-                        key={a.id}
-                        href="/deposits"
-                        className="block rounded-lg bg-muted/60 px-2.5 py-2 text-xs hover:bg-secondary transition-colors"
-                      >
-                        <div className="flex items-center gap-1.5 font-medium text-foreground">
-                          <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                          <span className="truncate">{a.title}</span>
-                        </div>
-                        <p className="text-[11px] text-muted-foreground truncate mt-0.5">{a.body}</p>
-                      </Link>
-                    ))}
+                    {alertsList.slice(0, 8).map((a) => {
+                      const isCareer = a.type === 'CAREER_APPLICATION';
+                      const isSupport = a.type === 'SUPPORT_TICKET';
+                      const href = isCareer
+                        ? '/careers'
+                        : isSupport
+                        ? `/support${a.reference ? `?ticket=${encodeURIComponent(a.reference)}` : ''}`
+                        : '/deposits';
+                      return (
+                        <Link
+                          key={a.id}
+                          href={href}
+                          onClick={() => setNotifOpen(false)}
+                          className="block rounded-lg bg-muted/60 px-2.5 py-2 text-xs hover:bg-secondary transition-colors"
+                        >
+                          <div className="flex items-center gap-1.5 font-medium text-foreground">
+                            {isCareer ? (
+                              <Briefcase className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            ) : isSupport ? (
+                              <LifeBuoy className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                            ) : (
+                              <AlertTriangle className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                            )}
+                            <span className="truncate">{a.title}</span>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground truncate mt-0.5">{a.body}</p>
+                        </Link>
+                      );
+                    })}
                     {totalNotifs === 0 && (
                       <div className="py-4 text-center text-xs text-muted-foreground flex flex-col items-center gap-1.5">
                         <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />

@@ -50,6 +50,7 @@ model User {
   referralCode     ReferralCode?
   referralInvites  Referral[]        @relation("ReferralInvites")
   referredBy       Referral?         @relation("ReferralJoined")
+  supportTickets   SupportTicket[]
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
 }
@@ -426,5 +427,78 @@ model TransferMetadata {
 
   @@unique([userId, walletId, asset, toAddress, amount, status])
   @@index([createdAt])
+}
+
+model CareerPosition {
+  id             String              @id @default(uuid())
+  title          String
+  department     String              @default("Engineering")
+  location       String              @default("Remote (Nigeria / Global)")
+  employmentType String              @default("Full-time")
+  compensation   String?
+  description    String
+  requirements   String?
+  status         String              @default("OPEN")
+  createdBy      String?
+  applications   CareerApplication[]
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@index([status, createdAt])
+}
+
+model CareerApplication {
+  id           String          @id @default(uuid())
+  positionId   String?
+  position     CareerPosition? @relation(fields: [positionId], references: [id], onDelete: SetNull)
+  fullName     String
+  email        String
+  roleFocus    String?
+  portfolioUrl String?
+  message      String?
+  status       String          @default("NEW")
+  adminNotes   String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([status, createdAt])
+  @@index([positionId, createdAt])
+  @@index([email])
+}
+
+model SupportTicket {
+  id             String           @id @default(uuid())
+  ticketNumber   String           @unique
+  userId         String?
+  user           User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  fullName       String
+  email          String
+  category       String           @default("TRANSACTION_ISSUE")
+  subject        String
+  transactionRef String?
+  status         String           @default("OPEN")
+  priority       String           @default("NORMAL")
+  source         String           @default("APP")
+  lastMessageAt  DateTime         @default(now())
+  messages       SupportMessage[]
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([status, lastMessageAt])
+  @@index([userId, createdAt])
+  @@index([transactionRef])
+}
+
+model SupportMessage {
+  id         String        @id @default(uuid())
+  ticketId   String
+  ticket     SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  senderType String        // USER | ADMIN | SYSTEM
+  senderId   String?
+  senderName String
+  body       String
+  createdAt  DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
 }
 

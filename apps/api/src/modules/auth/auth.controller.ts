@@ -368,11 +368,27 @@ export class AuthController {
   public deleteAccount = async (request: FastifyRequest, reply: FastifyReply) => {
     const { userId } = request.params as { userId: string };
     if (!userId) {
-      return reply.status(400).send(errorResponse('INVALID_USER_ID', 'User ID is required'));
+      return reply.status(400).send(errorResponse('INVALID_USER_ID', 'User ID is required', 400));
     }
 
-    await this.ledgerService.deleteUser(userId);
-    return successResponse({ deletedUserId: userId }, 'Account deleted successfully');
+    const balanceUSDC = await this.ledgerService.getBalanceAsync(userId);
+    if (balanceUSDC > 0.01) {
+      return reply.status(400).send(
+        errorResponse(
+          'NON_ZERO_BALANCE',
+          `You still have $${balanceUSDC.toFixed(2)} USDC in your wallet. Please withdraw your funds before deleting your account.`,
+          400
+        )
+      );
+    }
+
+    try {
+      await this.ledgerService.deleteUser(userId);
+      return successResponse({ deletedUserId: userId }, 'Account deleted successfully');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete account';
+      return reply.status(500).send(errorResponse('DELETE_ACCOUNT_FAILED', msg, 500));
+    }
   };
 
   public registerPushToken = async (request: FastifyRequest, reply: FastifyReply) => {

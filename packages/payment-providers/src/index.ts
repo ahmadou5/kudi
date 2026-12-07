@@ -1,9 +1,11 @@
-import { PaymentProvider, PaymentProviderId } from '@kudi/types';
+import { PaymentProvider, PaymentProviderId, BankAccountResolution } from '@kudi/types';
 import { SquadProvider } from './squad';
 import { BachsProvider } from './bachs';
+import { isPlaceholderAccountName } from './bankCodes';
 
 export * from './squad';
 export * from './bachs';
+export * from './bankCodes';
 
 export interface PaymentProviderRegistryConfig {
   squadSecretKey?: string;
@@ -63,6 +65,35 @@ export class PaymentProviderRegistry {
 
   public getFailoverOrder(): PaymentProviderId[] {
     return this.failoverOrder;
+  }
+
+  public async resolveAccountWithFailover(accountNumber: string, bankCode: string): Promise<BankAccountResolution> {
+    const errors: string[] = [];
+    const providersToTry = [
+      this.activeProviderId,
+      ...this.failoverOrder.filter((id) => id !== this.activeProviderId)
+    ];
+
+    for (const providerId of providersToTry) {
+      const provider = this.providers.get(providerId);
+      if (!provider) continue;
+
+      try {
+        const resolution = await provider.resolveAccount(accountNumber, bankCode);
+        if (resolution?.accountName && !isPlaceholderAccountName(resolution.accountName)) {
+          return {
+            ...resolution,
+            accountName: resolution.accountName.trim()
+          };
+        }
+        errors.push(`${provider.name}: returned invalid or empty account name`);
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(`${provider.name}: ${msg}`);
+      }
+    }
+
+    throw new Error(`All payout providers failed to resolve account: ${errors.join(' | ')}`);
   }
 
   public async initiateTransferWithFailover(request: import('@kudi/types').TransferRequest): Promise<import('@kudi/types').TransferResponse> {

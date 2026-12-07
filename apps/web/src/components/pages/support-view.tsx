@@ -7,8 +7,10 @@ import {
   AlertTriangle,
   ArrowRight,
   Building2,
+  CheckCircle2,
   ChevronDown,
   Coins,
+  Loader2,
   Mail,
   Search,
   ShieldCheck,
@@ -144,6 +146,62 @@ export function SupportView() {
   const [selectedTopic, setSelectedTopic] = React.useState<TopicId>('all');
   const [query, setQuery] = React.useState('');
   const [openArticle, setOpenArticle] = React.useState<string | null>(ARTICLES[0].id);
+
+  // Support ticket form state
+  const [fullName, setFullName] = React.useState('');
+  const [email, setEmail] = React.useState('');
+  const [category, setCategory] = React.useState('TRANSACTION_ISSUE');
+  const [transactionRef, setTransactionRef] = React.useState('');
+  const [subject, setSubject] = React.useState('');
+  const [message, setMessage] = React.useState('');
+  const [submitting, setSubmitting] = React.useState(false);
+  const [ticketNumber, setTicketNumber] = React.useState<string | null>(null);
+  const [formError, setFormError] = React.useState('');
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (fullName.trim().length < 2 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setFormError('Please enter your name and a valid email address.');
+      return;
+    }
+    if (subject.trim().length < 3 || message.trim().length < 5) {
+      setFormError('Please enter a subject and describe your issue.');
+      return;
+    }
+
+    setFormError('');
+    setSubmitting(true);
+    try {
+      const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'https://api.usekudi.fun').replace(/\/+$/, '');
+      const res = await fetch(`${apiBase}/api/v1/support/public/tickets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: fullName.trim(),
+          email: email.trim(),
+          category,
+          transactionRef: transactionRef.trim() || undefined,
+          subject: subject.trim(),
+          message: message.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success === false) {
+        setFormError(json?.error?.message || json?.message || 'Could not submit request.');
+        return;
+      }
+      setTicketNumber(json?.data?.ticket?.ticketNumber || 'RECEIVED');
+      setFullName('');
+      setEmail('');
+      setTransactionRef('');
+      setSubject('');
+      setMessage('');
+    } catch {
+      setFormError('Network error — please try again or email support@kudi.app.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -379,35 +437,160 @@ export function SupportView() {
               </div>
             )}
 
-            {/* ─── STILL NEED HELP? ─── */}
+            {/* ─── LOG A SUPPORT REQUEST ─── */}
             <ScrollReveal className="mt-12">
-              <div className="relative overflow-hidden rounded-xl border border-border bg-surface p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-6">
-                <KudiLogoPatternBackground variant="banner" />
-                <div className="relative z-10 space-y-2">
-                  <h2 className="text-lg sm:text-xl font-bold text-foreground">
-                    Still need help?
-                  </h2>
-                  <p className="text-xs text-muted-foreground max-w-md leading-relaxed">
-                    Include your transaction reference ID (never your PIN or recovery phrase) and
-                    our operations team will respond promptly.
-                  </p>
-                </div>
-                <div className="relative z-10 flex flex-wrap items-center gap-3 shrink-0">
+              <div
+                id="contact-support"
+                className="relative overflow-hidden rounded-xl border border-border bg-surface p-6 sm:p-8 space-y-6"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] uppercase tracking-widest text-success font-bold">
+                      DIRECT SUPPORT
+                    </p>
+                    <h2 className="text-lg sm:text-xl font-bold text-foreground">
+                      Log a support request
+                    </h2>
+                    <p className="text-xs text-muted-foreground max-w-md leading-relaxed">
+                      Include your transaction reference (never your PIN or recovery phrase) and our
+                      ops team will respond directly.
+                    </p>
+                  </div>
                   <a
                     href="mailto:support@kudi.app?subject=Kudi%20Support%20Request"
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 active:scale-[0.97] transition-all"
+                    className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-background px-4 text-xs font-bold text-foreground hover:bg-muted transition-colors shrink-0"
                   >
                     <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>support@kudi.app</span>
                   </a>
-                  <Link
-                    href="/download"
-                    className="inline-flex h-11 items-center justify-center gap-1.5 rounded-full border border-border bg-background px-4 text-xs font-bold text-foreground hover:bg-muted transition-colors"
-                  >
-                    <span>Get Latest APK</span>
-                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                  </Link>
                 </div>
+
+                {ticketNumber ? (
+                  <div className="rounded-xl border border-success/40 bg-success/10 p-5 flex items-start gap-3">
+                    <CheckCircle2 className="h-5 w-5 text-success shrink-0 mt-0.5" aria-hidden="true" />
+                    <div className="space-y-1.5">
+                      <p className="text-sm font-bold text-foreground">
+                        Support ticket #{ticketNumber} logged
+                      </p>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        Our operations team has been notified. If you use the Kudi app with this
+                        email, you’ll also receive replies directly in-app under Settings → Support.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setTicketNumber(null)}
+                        className="text-xs font-bold text-success hover:underline cursor-pointer"
+                      >
+                        Log another request
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSubmitTicket} className="space-y-4" noValidate>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <label className="block space-y-1.5">
+                        <span className="text-[11px] font-bold text-foreground">Full Name *</span>
+                        <input
+                          type="text"
+                          required
+                          value={fullName}
+                          onChange={(e) => setFullName(e.target.value)}
+                          placeholder="Adaeze Okafor"
+                          className="w-full h-11 rounded-lg border border-border bg-background px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-success/60"
+                        />
+                      </label>
+                      <label className="block space-y-1.5">
+                        <span className="text-[11px] font-bold text-foreground">Email Address *</span>
+                        <input
+                          type="email"
+                          required
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="you@domain.com"
+                          className="w-full h-11 rounded-lg border border-border bg-background px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-success/60"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <label className="block space-y-1.5">
+                        <span className="text-[11px] font-bold text-foreground">Category</span>
+                        <select
+                          value={category}
+                          onChange={(e) => setCategory(e.target.value)}
+                          className="w-full h-11 rounded-lg border border-border bg-background px-3.5 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-success/60"
+                        >
+                          <option value="TRANSACTION_ISSUE">Transaction Issue</option>
+                          <option value="PAYOUT">Naira Payout</option>
+                          <option value="DEPOSIT">Crypto Deposit</option>
+                          <option value="KYC">KYC & Limits</option>
+                          <option value="ACCOUNT">Account</option>
+                          <option value="OTHER">Other</option>
+                        </select>
+                      </label>
+                      <label className="block space-y-1.5">
+                        <span className="text-[11px] font-bold text-foreground">
+                          Transaction Reference (optional)
+                        </span>
+                        <input
+                          type="text"
+                          value={transactionRef}
+                          onChange={(e) => setTransactionRef(e.target.value)}
+                          placeholder="e.g. KUD-PAY-92841..."
+                          className="w-full h-11 rounded-lg border border-border bg-background px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-success/60"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="block space-y-1.5">
+                      <span className="text-[11px] font-bold text-foreground">Subject *</span>
+                      <input
+                        type="text"
+                        required
+                        value={subject}
+                        onChange={(e) => setSubject(e.target.value)}
+                        placeholder="Payout delayed to GTBank"
+                        className="w-full h-11 rounded-lg border border-border bg-background px-3.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-success/60"
+                      />
+                    </label>
+
+                    <label className="block space-y-1.5">
+                      <span className="text-[11px] font-bold text-foreground">Describe the issue *</span>
+                      <textarea
+                        rows={3}
+                        required
+                        value={message}
+                        onChange={(e) => setMessage(e.target.value)}
+                        placeholder="Share what happened and any helpful details…"
+                        className="w-full rounded-lg border border-border bg-background p-3.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-success/60 resize-y"
+                      />
+                    </label>
+
+                    {formError && (
+                      <p role="alert" className="text-xs font-bold text-destructive">
+                        {formError}
+                      </p>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-6 text-xs font-bold hover:opacity-90 active:scale-[0.97] disabled:opacity-60 transition-all cursor-pointer"
+                      >
+                        {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                        <span>{submitting ? 'Submitting…' : 'Submit Support Request'}</span>
+                      </button>
+                      <Link
+                        href="/download"
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        <span>Get Latest APK</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    </div>
+                  </form>
+                )}
               </div>
             </ScrollReveal>
           </div>

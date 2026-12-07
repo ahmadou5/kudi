@@ -274,7 +274,71 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
   alterColumnToTextIfNeeded('LedgerEntryDuplicateArchive', 'metadata'),
   `CREATE UNIQUE INDEX IF NOT EXISTS "LedgerEntryDuplicateArchive_ledgerEntryId_key" ON "LedgerEntryDuplicateArchive" ("ledgerEntryId")`,
   `CREATE INDEX IF NOT EXISTS "LedgerEntryDuplicateArchive_reference_idx" ON "LedgerEntryDuplicateArchive" (type, "referenceId")`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS "LedgerEntry_type_referenceId_key" ON "LedgerEntry" (type, "referenceId")`
+  `CREATE UNIQUE INDEX IF NOT EXISTS "LedgerEntry_type_referenceId_key" ON "LedgerEntry" (type, "referenceId")`,
+
+  // 4. Careers: Open Positions & Talent Network Applications
+  `CREATE TABLE IF NOT EXISTS "CareerPosition" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    title TEXT NOT NULL,
+    department TEXT NOT NULL DEFAULT 'Engineering',
+    location TEXT NOT NULL DEFAULT 'Remote (Nigeria / Global)',
+    "employmentType" TEXT NOT NULL DEFAULT 'Full-time',
+    compensation TEXT,
+    description TEXT NOT NULL,
+    requirements TEXT,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    "createdBy" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "CareerPosition_status_createdAt_idx" ON "CareerPosition" (status, "createdAt")`,
+  `CREATE TABLE IF NOT EXISTS "CareerApplication" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    "positionId" TEXT REFERENCES "CareerPosition"(id) ON DELETE SET NULL,
+    "fullName" TEXT NOT NULL,
+    email TEXT NOT NULL,
+    "roleFocus" TEXT,
+    "portfolioUrl" TEXT,
+    message TEXT,
+    status TEXT NOT NULL DEFAULT 'NEW',
+    "adminNotes" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "CareerApplication_status_createdAt_idx" ON "CareerApplication" (status, "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "CareerApplication_positionId_createdAt_idx" ON "CareerApplication" ("positionId", "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "CareerApplication_email_idx" ON "CareerApplication" (email)`,
+
+  // 5. Support Desk: Tickets & Direct Messages
+  `CREATE TABLE IF NOT EXISTS "SupportTicket" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    "ticketNumber" TEXT NOT NULL UNIQUE,
+    "userId" TEXT REFERENCES "User"(id) ON DELETE SET NULL,
+    "fullName" TEXT NOT NULL,
+    email TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'TRANSACTION_ISSUE',
+    subject TEXT NOT NULL,
+    "transactionRef" TEXT,
+    status TEXT NOT NULL DEFAULT 'OPEN',
+    priority TEXT NOT NULL DEFAULT 'NORMAL',
+    source TEXT NOT NULL DEFAULT 'APP',
+    "lastMessageAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "SupportTicket_status_lastMessageAt_idx" ON "SupportTicket" (status, "lastMessageAt")`,
+  `CREATE INDEX IF NOT EXISTS "SupportTicket_userId_createdAt_idx" ON "SupportTicket" ("userId", "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "SupportTicket_transactionRef_idx" ON "SupportTicket" ("transactionRef")`,
+  `CREATE TABLE IF NOT EXISTS "SupportMessage" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    "ticketId" TEXT NOT NULL REFERENCES "SupportTicket"(id) ON DELETE CASCADE,
+    "senderType" TEXT NOT NULL,
+    "senderId" TEXT,
+    "senderName" TEXT NOT NULL,
+    body TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "SupportMessage_ticketId_createdAt_idx" ON "SupportMessage" ("ticketId", "createdAt")`
 ];
 
 export async function ensureRuntimeSchema(

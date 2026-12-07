@@ -1,5 +1,5 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { PaymentProviderRegistry } from '@kudi/payment-providers';
+import { PaymentProviderRegistry, isPlaceholderAccountName } from '@kudi/payment-providers';
 import { ReceiptGenerator } from '@kudi/receipts';
 import { KYCTier, WithdrawalStatus } from '@kudi/types';
 import { validateCryptoAddress } from '@kudi/chains-core';
@@ -32,16 +32,18 @@ export class PayoutController {
       return reply.status(400).send(errorResponse('INVALID_ACCOUNT_INPUT', 'A 10-digit account number and bank code are required', 400));
     }
 
-    const activeProvider = this.paymentRegistry.getActiveProvider();
     try {
-      const resolution = await activeProvider.resolveAccount(cleanAccount, cleanBankCode);
-      if (resolution?.accountName && !/^verified account$/i.test(resolution.accountName.trim())) {
-        return successResponse(resolution);
+      const resolution = await this.paymentRegistry.resolveAccountWithFailover(cleanAccount, cleanBankCode);
+      if (resolution?.accountName && !isPlaceholderAccountName(resolution.accountName)) {
+        return successResponse({
+          ...resolution,
+          accountName: resolution.accountName.trim()
+        });
       }
-      throw new Error('Provider returned empty account name');
-    } catch (primaryErr: unknown) {
-      const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-      console.warn(`[PayoutController] resolveAccount failed on ${activeProvider.id}: ${primaryMsg}`);
+      throw new Error('Provider returned invalid or empty account name');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[PayoutController] resolveAccount failed across providers: ${msg}`);
       return reply.status(400).send(
         errorResponse(
           'ACCOUNT_RESOLUTION_FAILED',

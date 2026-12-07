@@ -582,6 +582,11 @@ export class LedgerService {
         prisma.notification.deleteMany({ where: { userId } }),
         prisma.virtualAccount.deleteMany({ where: { userId } }),
         prisma.spendLimitEntry.deleteMany({ where: { userId } }),
+        prisma.spendLimitWindow.deleteMany({ where: { userId } }),
+        prisma.transfer.deleteMany({ where: { userId } }),
+        prisma.transferMetadata.deleteMany({ where: { userId } }),
+        prisma.referral.deleteMany({ where: { OR: [{ referrerId: userId }, { inviteeId: userId }] } }),
+        prisma.referralCode.deleteMany({ where: { userId } }),
         prisma.user.delete({ where: { id: userId } })
       ]);
       console.log(`[LedgerService] 🗑️ User ${userId} and all related records completely purged.`);
@@ -598,6 +603,11 @@ export class LedgerService {
         await prisma.$executeRaw`DELETE FROM "Notification" WHERE "userId" = ${userId}`;
         await prisma.$executeRaw`DELETE FROM "VirtualAccount" WHERE "userId" = ${userId}`;
         await prisma.$executeRaw`DELETE FROM "SpendLimitEntry" WHERE "userId" = ${userId}`;
+        await prisma.$executeRaw`DELETE FROM "SpendLimitWindow" WHERE "userId" = ${userId}`;
+        await prisma.$executeRaw`DELETE FROM "Transfer" WHERE "userId" = ${userId}`;
+        await prisma.$executeRaw`DELETE FROM "TransferMetadata" WHERE "userId" = ${userId}`;
+        await prisma.$executeRaw`DELETE FROM "Referral" WHERE "referrerId" = ${userId} OR "inviteeId" = ${userId}`;
+        await prisma.$executeRaw`DELETE FROM "ReferralCode" WHERE "userId" = ${userId}`;
         await prisma.$executeRaw`DELETE FROM "User" WHERE id = ${userId}`;
         console.log(`[LedgerService] 🗑️ User ${userId} completely purged via raw SQL.`);
         return true;

@@ -5,6 +5,7 @@ import {
   TransferRequest,
   TransferResponse
 } from '@kudi/types';
+import { isPlaceholderAccountName, toSquadBankCode } from './bankCodes';
 
 export class SquadProvider implements PaymentProvider {
   public readonly id = PaymentProviderId.SQUAD;
@@ -24,32 +25,53 @@ export class SquadProvider implements PaymentProvider {
   }
 
   async resolveAccount(accountNumber: string, bankCode: string): Promise<BankAccountResolution> {
-    const response = await fetch(`${this.baseUrl}/payout/account/lookup`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${this.secretKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        account_number: accountNumber,
-        bank_code: bankCode
-      })
-    });
+    const cleanAccount = String(accountNumber || '').replace(/\D/g, '');
+    const cleanCode = String(bankCode || '').trim();
+    const mappedCode = toSquadBankCode(cleanCode);
+    const candidates = mappedCode !== cleanCode ? [mappedCode, cleanCode] : [cleanCode];
 
-    const data = await response.json();
-    if (!response.ok || data.status !== 200) {
-      throw new Error(`Squad Account Resolution Failed: ${data.message || response.statusText}`);
+    let lastError: Error | null = null;
+    for (const candidateCode of candidates) {
+      try {
+        const response = await fetch(`${this.baseUrl}/payout/account/lookup`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.secretKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            account_number: cleanAccount,
+            bank_code: candidateCode
+          })
+        });
+
+        const data = await response.json();
+        if (!response.ok || (data.status && data.status !== 200)) {
+          throw new Error(`Squad Account Resolution Failed: ${data.message || response.statusText}`);
+        }
+
+        const rawName = data?.data?.account_name ?? data?.account_name ?? '';
+        const accountName = typeof rawName === 'string' ? rawName.trim() : '';
+        if (isPlaceholderAccountName(accountName)) {
+          throw new Error('Squad Account Resolution Failed: provider returned no valid account name');
+        }
+
+        return {
+          accountNumber: data?.data?.account_number || cleanAccount,
+          bankCode: candidateCode,
+          accountName,
+          provider: this.id
+        };
+      } catch (err: unknown) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+      }
     }
 
-    return {
-      accountNumber: data.data.account_number || accountNumber,
-      bankCode,
-      accountName: data.data.account_name || 'Squad Verified Account',
-      provider: this.id
-    };
+    throw lastError || new Error('Squad Account Resolution Failed');
   }
 
   async initiateTransfer(request: TransferRequest): Promise<TransferResponse> {
+    const squadBankCode = toSquadBankCode(request.bankCode);
     const response = await fetch(`${this.baseUrl}/payout/transfer`, {
       method: 'POST',
       headers: {
@@ -58,7 +80,7 @@ export class SquadProvider implements PaymentProvider {
       },
       body: JSON.stringify({
         amount: Math.round(request.amountNGN * 100),
-        bank_code: request.bankCode,
+        bank_code: squadBankCode,
         account_number: request.accountNumber,
         account_name: request.accountName,
         transaction_reference: request.reference,

@@ -60,13 +60,32 @@ export function useBanks() {
         ]);
         if (cancelled) return;
 
+        const normalizeName = (s: string) =>
+          s
+            .toLowerCase()
+            .replace(/\b(plc|ltd|limited|nigeria|bank|microfinance|mfb|digital|services)\b/g, '')
+            .replace(/[^a-z0-9]/g, '');
+
         const dirByCode = new Map(directory.map((b) => [b.code, b]));
+        const dirByName = new Map(
+          directory
+            .map((b) => [normalizeName(b.name), b] as const)
+            .filter(([key]) => key.length >= 3)
+        );
         const raw: Array<{ code: string; name: string }> = apiRes?.data?.banks ?? [];
 
         if (raw.length > 0) {
+          const matchedDirCodes = new Set<string>();
           const merged: BankItem[] = raw.map((apiBank) => {
-            const match = dirByCode.get(apiBank.code);
-            if (match) return match;
+            const match = dirByCode.get(apiBank.code) || dirByName.get(normalizeName(apiBank.name));
+            if (match) {
+              matchedDirCodes.add(match.code);
+              return {
+                ...match,
+                // Always keep the active provider's bank code so resolution & payouts match it
+                code: apiBank.code,
+              };
+            }
             const slug = (BANK_SLUGS_MAP as Record<string, string>)[apiBank.code] ?? null;
             return {
               code: apiBank.code,
@@ -79,7 +98,9 @@ export function useBanks() {
 
           const mergedCodes = new Set(merged.map((b) => b.code));
           directory.forEach((b) => {
-            if (!mergedCodes.has(b.code)) merged.push(b);
+            if (!mergedCodes.has(b.code) && !matchedDirCodes.has(b.code)) {
+              merged.push(b);
+            }
           });
 
           setBanks(merged);

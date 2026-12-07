@@ -149,7 +149,12 @@ export function useKudiWallet() {
         (res as any)?.accountName ||
         '';
       const cleaned = typeof rawName === 'string' ? rawName.trim() : '';
-      if (res && res.success && cleaned && !/^verified account$/i.test(cleaned)) {
+      const isPlaceholder =
+        !cleaned ||
+        /\bverified\s+(account|recipient|user)\b/i.test(cleaned) ||
+        /^demo\s+account\b/i.test(cleaned) ||
+        /^test\s+account\b/i.test(cleaned);
+      if (res && res.success && !isPlaceholder) {
         return cleaned;
       }
       return null;
@@ -165,7 +170,11 @@ export function useKudiWallet() {
     accountName: string,
     pin: string,
     narration?: string
-  ): Promise<{ success: boolean; reference?: string; message?: string }> => {
+  ): Promise<{ success: boolean; status?: string; reference?: string; message?: string; code?: string }> => {
+    const cleanName = String(accountName || '').trim();
+    if (!cleanName || /\bverified\s+(account|recipient|user)\b/i.test(cleanName)) {
+      return { success: false, message: 'Please verify the recipient account name before sending.' };
+    }
     try {
       const res = await sdk.spendToBank({
         userId,
@@ -173,7 +182,7 @@ export function useKudiWallet() {
         amountUSDC,
         bankCode,
         accountNumber,
-        accountName: accountName || 'Verified Recipient',
+        accountName: cleanName,
         narration: narration || 'Kudi Spend Payout'
       });
 
@@ -183,12 +192,12 @@ export function useKudiWallet() {
         setSpendSuccess(`Successfully sent ${amountNGNStr}! Reference: ${data.reference || 'KUDI_SPEND'}`);
         queryClient.invalidateQueries({ queryKey: ['balance'] });
         queryClient.invalidateQueries({ queryKey: ['transactions'] });
-        setActiveTab('history');
-        return { success: true, reference: data.reference };
+        return { success: true, status: data.status, reference: data.reference };
       } else {
+        const errorCode = res?.error?.code;
         const errorMsg = res?.error?.message || res?.message || 'Transaction failed';
         setSpendSuccess(`Spend Error: ${errorMsg}`);
-        return { success: false, message: errorMsg };
+        return { success: false, code: errorCode, message: errorMsg };
       }
     } catch (e: any) {
       const errorMsg = e?.message || 'Transaction could not be completed';

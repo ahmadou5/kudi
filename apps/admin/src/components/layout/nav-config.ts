@@ -8,11 +8,13 @@ import {
   Activity,
   Network,
   Megaphone,
+  Briefcase,
+  LifeBuoy,
   Settings2,
   type LucideIcon,
 } from 'lucide-react';
 
-export type NavBadgeKey = 'alerts' | 'kyc';
+export type NavBadgeKey = 'alerts' | 'kyc' | 'support' | 'careers';
 
 export type NavItem = {
   href: string;
@@ -68,6 +70,15 @@ export const NAV_ITEMS: NavItem[] = [
     badgeKey: 'kyc',
   },
   {
+    href: '/support',
+    label: 'Support Desk',
+    description: 'Customer transaction issues & direct support replies',
+    group: 'PROJECT',
+    Icon: LifeBuoy,
+    exact: false,
+    badgeKey: 'support',
+  },
+  {
     href: '/wallet',
     label: 'Payout Rails',
     description: 'Bachs & Squad float pools and failover router',
@@ -98,6 +109,15 @@ export const NAV_ITEMS: NavItem[] = [
     group: 'SYSTEM',
     Icon: Megaphone,
     exact: false,
+  },
+  {
+    href: '/careers',
+    label: 'Careers',
+    description: 'Open positions & talent network applications',
+    group: 'SYSTEM',
+    Icon: Briefcase,
+    exact: false,
+    badgeKey: 'careers',
   },
   {
     href: '/settings',
