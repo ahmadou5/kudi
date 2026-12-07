@@ -899,10 +899,10 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
           setActiveBottomSheet(null);
           setNetworkDropdownOpen(false);
         }}
-        snapPoints={['77%']}
+        scrollable
       >
         {activeBottomSheet && (
-          <View style={{ flex: 1 }}>
+          <View>
             <View style={styles.sheetHeader}>
               {/* Selector pill — static badge in single-chain crypto mode, tappable dropdown otherwise */}
               {activeBottomSheet.type === 'crypto' && isSingleCryptoChain ? (

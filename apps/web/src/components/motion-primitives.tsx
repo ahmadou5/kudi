@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import {
+  AnimatePresence,
   MotionConfig,
   motion,
   useInView,
@@ -215,105 +216,176 @@ export function CountUpMetric({
 
 /**
  * Flagship hardware phone mockup wrapping real Kudi app screenshots:
- * anodized titanium frame, side hardware buttons, integrated Dynamic Island status bar,
- * exact screenshot fit, bottom home indicator, and realistic elevation shadow.
+ * chamfered brushed-titanium rim, anodized chassis, sleek side buttons,
+ * proportional Dynamic Island with optical lens glint, exact 390:844 fit,
+ * overlaid home indicator, and realistic multi-layer elevation shadow.
  */
 export function PhoneFrame({
   src,
   alt,
   caption,
+  compact = false,
+  transitionKey,
+  direction = 1,
   className = '',
 }: {
   src: string;
   alt: string;
   caption?: string;
+  compact?: boolean;
+  transitionKey?: string;
+  direction?: number;
   className?: string;
 }) {
+  const reduced = useReducedMotion();
   const isLightScreen = src.includes('light-');
+  const widthCls = compact ? 'w-[244px] sm:w-[264px]' : 'w-[288px] sm:w-[310px]';
+  const outerRadius = compact ? 'rounded-[42px]' : 'rounded-[48px]';
+  const innerRadius = compact ? 'rounded-[36px]' : 'rounded-[41px]';
+  const screenRadius = compact ? 'rounded-[34px]' : 'rounded-[39px]';
+  const bezelPad = compact ? 'p-[6px]' : 'p-[7px]';
+  const screenKey = transitionKey ?? src;
 
   return (
     <div className={`inline-flex flex-col items-center ${className}`}>
-      <div className="relative">
-        {/* Left hardware buttons (mute + volume up/down) */}
+      <div className="relative group/phone">
+        {/* Soft ambient grounding glow behind device so titanium edges read crisply */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-4 rounded-[56px] bg-radial from-success/[0.10] via-transparent to-transparent blur-2xl opacity-75 dark:opacity-100"
+        />
+
+        {/* Left hardware buttons (action + volume up/down) */}
         <span
           aria-hidden="true"
-          className="absolute -left-[3px] top-[88px] h-7 w-[3px] rounded-l-sm bg-zinc-600/80 dark:bg-zinc-500/70"
+          className={`absolute -left-[2.5px] ${
+            compact ? 'top-[78px] h-5' : 'top-[90px] h-6'
+          } w-[2.5px] rounded-l-full bg-gradient-to-b from-zinc-400 via-zinc-500 to-zinc-700`}
         />
         <span
           aria-hidden="true"
-          className="absolute -left-[3px] top-[132px] h-12 w-[3px] rounded-l-sm bg-zinc-600/80 dark:bg-zinc-500/70"
+          className={`absolute -left-[2.5px] ${
+            compact ? 'top-[114px] h-10' : 'top-[132px] h-11'
+          } w-[2.5px] rounded-l-full bg-gradient-to-b from-zinc-400 via-zinc-500 to-zinc-700`}
         />
         <span
           aria-hidden="true"
-          className="absolute -left-[3px] top-[190px] h-12 w-[3px] rounded-l-sm bg-zinc-600/80 dark:bg-zinc-500/70"
+          className={`absolute -left-[2.5px] ${
+            compact ? 'top-[164px] h-10' : 'top-[188px] h-11'
+          } w-[2.5px] rounded-l-full bg-gradient-to-b from-zinc-400 via-zinc-500 to-zinc-700`}
         />
         {/* Right hardware button (power) */}
         <span
           aria-hidden="true"
-          className="absolute -right-[3px] top-[148px] h-16 w-[3px] rounded-r-sm bg-zinc-600/80 dark:bg-zinc-500/70"
+          className={`absolute -right-[2.5px] ${
+            compact ? 'top-[130px] h-14' : 'top-[150px] h-16'
+          } w-[2.5px] rounded-r-full bg-gradient-to-b from-zinc-400 via-zinc-500 to-zinc-700`}
         />
 
-        {/* Outer Titanium Chassis */}
-        <div className="relative w-[284px] sm:w-[308px] rounded-[46px] p-[9px] bg-gradient-to-b from-zinc-700 via-zinc-900 to-zinc-800 shadow-[0_28px_70px_-18px_rgba(0,0,0,0.55),0_0_0_1px_rgba(255,255,255,0.12)_inset]">
-          {/* Inner Screen Bezel */}
+        {/* Brushed Titanium Outer Rim (1.5px metallic specular border) */}
+        <div
+          className={`relative ${widthCls} ${outerRadius} p-[1.5px] bg-gradient-to-b from-zinc-400/75 via-zinc-600/45 to-zinc-400/60 shadow-[0_32px_70px_-18px_rgba(0,0,0,0.68),0_12px_28px_-10px_rgba(0,0,0,0.45)]`}
+        >
+          {/* Anodized Titanium Inner Chassis */}
           <div
-            className={`relative overflow-hidden rounded-[38px] ring-1 ring-black/80 ${
-              isLightScreen ? 'bg-[#F8FAFC] text-zinc-900' : 'bg-[#0D0F10] text-zinc-100'
-            }`}
+            className={`relative ${innerRadius} ${bezelPad} bg-gradient-to-b from-[#1d1f23] via-[#0e1012] to-[#17191d] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]`}
           >
-            {/* Realistic Top Status Bar + Dynamic Island */}
+            {/* OLED Display Container */}
             <div
-              aria-hidden="true"
-              className="relative z-10 flex items-center justify-between px-6 pt-3 pb-2 text-[10px] font-bold select-none"
+              className={`relative overflow-hidden ${screenRadius} ring-1 ring-black ${
+                isLightScreen ? 'bg-[#F8FAFC] text-zinc-900' : 'bg-[#0D0F10] text-zinc-100'
+              }`}
             >
-              <span className="tabular-nums tracking-tight">9:41</span>
-              <div className="h-[22px] w-[78px] rounded-full bg-black ring-1 ring-white/10 flex items-center justify-end pr-2">
-                <span className="h-2 w-2 rounded-full bg-zinc-800 ring-1 ring-zinc-700" />
-              </div>
-              <div className="flex items-center gap-1.5">
-                {/* Signal bars */}
-                <span className="inline-flex items-end gap-[1.5px] h-2.5">
-                  <span className="w-[2px] h-1 rounded-full bg-current opacity-85" />
-                  <span className="w-[2px] h-1.5 rounded-full bg-current opacity-85" />
-                  <span className="w-[2px] h-2 rounded-full bg-current opacity-85" />
-                  <span className="w-[2px] h-2.5 rounded-full bg-current" />
-                </span>
-                {/* Battery */}
-                <span className="inline-flex items-center">
-                  <span className="h-[10px] w-[18px] rounded-[3px] border border-current/80 p-[1.5px] flex items-center">
-                    <span className="h-full w-[82%] rounded-[1px] bg-current" />
-                  </span>
-                </span>
-              </div>
-            </div>
+              {/* Proportional Top Status Bar + Dynamic Island */}
+              <div
+                aria-hidden="true"
+                className={`relative z-20 flex items-center justify-between ${
+                  compact ? 'px-5 pt-2.5 pb-1.5 text-[9.5px]' : 'px-6 pt-3 pb-1.5 text-[10.5px]'
+                } font-semibold select-none`}
+              >
+                <span className="tabular-nums tracking-tight">9:41</span>
 
-            {/* App Screenshot */}
-            <div className="relative w-full aspect-[9/19.2] overflow-hidden">
-              <img
-                src={src}
-                alt={alt}
-                className="h-full w-full object-cover object-top select-none"
-                loading="eager"
-                decoding="async"
+                {/* Dynamic Island with optical camera lens glint */}
+                <div
+                  className={`${
+                    compact ? 'h-[17px] w-[62px]' : 'h-[20px] w-[74px]'
+                  } rounded-full bg-black ring-1 ring-white/[0.08] flex items-center justify-end pr-1.5 shadow-inner`}
+                >
+                  <span
+                    className={`${
+                      compact ? 'h-[7px] w-[7px]' : 'h-[8px] w-[8px]'
+                    } rounded-full bg-gradient-to-br from-indigo-950 via-slate-900 to-sky-900/70 ring-1 ring-white/[0.12]`}
+                  />
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  {/* Signal bars */}
+                  <span className="inline-flex items-end gap-[1.5px] h-2">
+                    <span className="w-[1.5px] h-[3px] rounded-full bg-current opacity-85" />
+                    <span className="w-[1.5px] h-[4.5px] rounded-full bg-current opacity-85" />
+                    <span className="w-[1.5px] h-[6.5px] rounded-full bg-current opacity-85" />
+                    <span className="w-[1.5px] h-2 rounded-full bg-current" />
+                  </span>
+                  {/* Battery */}
+                  <span className="inline-flex items-center gap-[1px]">
+                    <span className="h-[9px] w-[16px] rounded-[2.5px] border border-current/80 p-[1.5px] flex items-center">
+                      <span className="h-full w-[82%] rounded-[1px] bg-current" />
+                    </span>
+                    <span className="h-[3.5px] w-[1.5px] rounded-r-full bg-current/70" />
+                  </span>
+                </div>
+              </div>
+
+              {/* Exact 390:844 App Screenshot — hardware stays stationary while screen transitions */}
+              <div className="relative w-full aspect-[390/844] overflow-hidden">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  <motion.img
+                    key={screenKey}
+                    src={src}
+                    alt={alt}
+                    initial={
+                      reduced
+                        ? { opacity: 1 }
+                        : { opacity: 0, y: direction * 14, scale: 0.985 }
+                    }
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={
+                      reduced
+                        ? { opacity: 0 }
+                        : { opacity: 0, y: direction * -10, scale: 0.99 }
+                    }
+                    transition={reduced ? { duration: 0 } : SPRING_CRITICALLY_DAMPED}
+                    className="absolute inset-0 h-full w-full object-cover object-top select-none"
+                    loading="eager"
+                    decoding="async"
+                  />
+                </AnimatePresence>
+
+                {/* Bottom safe-area scrim + Home Indicator */}
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center pt-5 pb-1.5 bg-gradient-to-t ${
+                    isLightScreen
+                      ? 'from-[#F8FAFC] via-[#F8FAFC]/75 to-transparent'
+                      : 'from-[#0D0F10] via-[#0D0F10]/75 to-transparent'
+                  }`}
+                >
+                  <span className="h-[3.5px] w-24 rounded-full bg-current opacity-30" />
+                </div>
+              </div>
+
+              {/* Subtle diagonal OLED glass sheen */}
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-0 z-30 ${screenRadius} bg-gradient-to-tr from-transparent via-white/[0.015] to-white/[0.055]`}
               />
             </div>
-
-            {/* Bottom Home Indicator */}
-            <div aria-hidden="true" className="flex justify-center pt-1.5 pb-2.5">
-              <span className="h-1 w-28 rounded-full bg-current opacity-25" />
-            </div>
-
-            {/* Subtle top glass reflection */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 rounded-[38px] bg-gradient-to-tr from-transparent via-white/[0.02] to-white/[0.06]"
-            />
           </div>
         </div>
       </div>
 
       {caption && (
-        <span className="mt-4 text-[11px] uppercase tracking-wider text-muted-foreground">
+        <span className="mt-4 text-[11px] font-medium uppercase tracking-widest text-muted-foreground">
           {caption}
         </span>
       )}

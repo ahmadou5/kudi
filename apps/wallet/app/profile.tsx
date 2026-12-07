@@ -71,7 +71,7 @@ export default function ProfileScreen() {
         <Pressable
           onPress={() => safeGoBack(router)}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,
@@ -84,9 +84,14 @@ export default function ProfileScreen() {
         <Text style={[Typography.title1, { color: palette.text }]}>Profile</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {/* ── Profile card ── */}
-        <EnterSection index={0}>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.topGroup}>
+          {/* ── Profile card ── */}
+          <EnterSection index={0}>
           <View style={[styles.profileCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
 
             <CardBackgroundPattern
@@ -153,7 +158,7 @@ export default function ProfileScreen() {
           <Pressable
             onPress={() => router.push('/settings/edit-profile')}
             accessibilityRole="button"
-            accessibility-label="Edit profile"
+            accessibilityLabel="Edit profile"
             style={({ pressed }) => [
               styles.primaryBtn,
               { backgroundColor: palette.text },
@@ -173,7 +178,7 @@ export default function ProfileScreen() {
             <Pressable
               onPress={() => router.push('/referral')}
               accessibilityRole="button"
-              accessibility-label="Open referrals"
+              accessibilityLabel="Open referrals"
               style={({ pressed }) => [
                 styles.secondaryBtn,
                 { backgroundColor: insetBg, borderColor: palette.border },
@@ -185,26 +190,29 @@ export default function ProfileScreen() {
             </Pressable>
           </View>
         </EnterSection>
+        </View>
 
-        {/* ── Delete account ── */}
-        <EnterSection index={3}>
-          <Pressable
-            onPress={handleDeleteAccount}
-            accessibilityRole="button"
-            accessibility-label="Delete account"
-            style={({ pressed }) => [
-              styles.deleteBtn,
-              {
-                backgroundColor: hexToRgba(palette.error, 0.08),
-                borderColor: hexToRgba(palette.error, 0.28)
-              },
-              pressed && { opacity: 0.7 }
-            ]}
-          >
-            <Trash2 size={18} color={palette.error} />
-            <Text style={[styles.deleteText, { color: palette.error }]}>Delete Account</Text>
-          </Pressable>
-        </EnterSection>
+        {/* ── Delete account pinned cleanly to bottom ── */}
+        <View style={styles.bottomFooter}>
+          <EnterSection index={3}>
+            <Pressable
+              onPress={handleDeleteAccount}
+              accessibilityRole="button"
+              accessibilityLabel="Delete account"
+              style={({ pressed }) => [
+                styles.deleteBtn,
+                {
+                  backgroundColor: hexToRgba(palette.error, 0.08),
+                  borderColor: hexToRgba(palette.error, 0.28)
+                },
+                pressed && { opacity: 0.7 }
+              ]}
+            >
+              <Trash2 size={18} color={palette.error} />
+              <Text style={[styles.deleteText, { color: palette.error }]}>Delete Account</Text>
+            </Pressable>
+          </EnterSection>
+        </View>
 
         <AppModal config={modal.config} onClose={modal.hide} />
       </ScrollView>
@@ -230,10 +238,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   content: {
+    flexGrow: 1,
     paddingHorizontal: Spacing.md,
     paddingTop: 12,
-    paddingBottom: 40,
+    paddingBottom: 28,
+    justifyContent: 'space-between'
+  },
+  topGroup: {
     gap: 14
+  },
+  bottomFooter: {
+    marginTop: 'auto',
+    paddingTop: 28
   },
   profileCard: {
     alignItems: 'center',
@@ -288,7 +304,6 @@ const styles = StyleSheet.create({
     gap: 8
   },
   deleteBtn: {
-    marginTop: 28,
     height: 54,
     borderRadius: 20,
     borderWidth: 1,

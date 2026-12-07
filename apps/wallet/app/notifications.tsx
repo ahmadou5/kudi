@@ -725,7 +725,7 @@ export default function NotificationsFeedScreen() {
                               style={[Typography.title3, { color: palette.textSecondary }]}
                               numberOfLines={1}
                             >
-                              {item.body + 'HEyye'}
+                              {item.body}
                             </Text>
                           )}
                         </View>
@@ -1216,13 +1216,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 10,
-    marginTop: 22
+    marginTop: 22,
+    width: '100%'
   },
   primaryBtn: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     height: 44,
+    paddingHorizontal: 20,
     borderRadius: 14,
     borderWidth: 1
   },
@@ -1231,6 +1233,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     height: 44,
+    paddingHorizontal: 20,
     borderRadius: 14,
     borderWidth: 1
   },
