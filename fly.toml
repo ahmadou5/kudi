@@ -11,6 +11,7 @@ primary_region = 'lhr'
   NODE_ENV = 'production'
   PORT = '4000'
   ENABLE_REDIS = 'true'
+  API_BASE_URL = 'https://api.usekudi.fun'
 
 [processes]
   api = 'node apps/api/dist/server.js'

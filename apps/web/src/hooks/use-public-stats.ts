@@ -71,7 +71,7 @@ export function usePublicStats() {
   const [stats, setStats] = React.useState<LivePublicStats>(DEFAULT_STATS);
 
   React.useEffect(() => {
-    const rawBase = process.env.NEXT_PUBLIC_API_URL || '';
+    const rawBase = process.env.NEXT_PUBLIC_API_URL || 'https://api.usekudi.fun';
     const apiBase = rawBase.replace(/\/+$/, '');
     if (!apiBase) return;
 

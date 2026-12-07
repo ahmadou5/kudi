@@ -1,5 +1,9 @@
 export function getApiBaseUrl() {
-  return (process.env.KUDI_API_URL || 'http://localhost:4000').replace(/\/+$/, '');
+  return (
+    process.env.KUDI_API_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    'https://api.usekudi.fun'
+  ).replace(/\/+$/, '');
 }
 
 export function getApiReachabilityMessage(error: unknown) {
