@@ -13,7 +13,6 @@ primary_region = 'iad'
   ENABLE_REDIS = 'true'
   NODE_ENV = 'production'
   PORT = '4000'
-  ENABLE_REDIS = 'true'
   API_BASE_URL = 'https://api.usekudi.fun'
 
 [processes]
