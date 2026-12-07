@@ -3,6 +3,7 @@ import { Space_Mono } from 'next/font/google';
 import './globals.css';
 import { ADMIN_APP_TITLE } from '@/lib/session';
 import { MotionProvider } from '@/components/motion/primitives';
+import { Analytics } from '@vercel/analytics/next';
 
 const spaceMono = Space_Mono({
   subsets: ['latin'],
@@ -26,6 +27,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`dark ${spaceMono.variable}`} suppressHydrationWarning>
       <body className="bg-background text-foreground antialiased font-mono">
         <MotionProvider>{children}</MotionProvider>
+        <Analytics />
       </body>
     </html>
   );

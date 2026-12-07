@@ -3,6 +3,7 @@ import { Space_Mono } from 'next/font/google';
 import './globals.css';
 import { MotionProvider } from '@/components/motion-primitives';
 import { ThemeProvider } from '@/components/theme-provider';
+import { Analytics } from '@vercel/analytics/next';
 
 const spaceMono = Space_Mono({
   subsets: ['latin'],
@@ -52,6 +53,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ThemeProvider>
           <MotionProvider>{children}</MotionProvider>
         </ThemeProvider>
+        <Analytics />
       </body>
     </html>
   );

@@ -1,6 +1,6 @@
 import { KudiSDK } from '@kudi/sdk';
 
-const PRODUCTION_API_URL = 'https://kudiapi-production-3eb6bd8f.up.railway.app';
+const PRODUCTION_API_URL = 'https://api.usekudi.fun';
 
 function getApiBaseUrl(): string {
   const envUrl = process.env.EXPO_PUBLIC_API_URL?.trim();

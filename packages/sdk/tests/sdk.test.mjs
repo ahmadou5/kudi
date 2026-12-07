@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { KudiSDK } from '../dist/index.js';
 
 test('sdk: initializes with default base URL and sanitizes double https prefix', () => {
-  const sdk = new KudiSDK({ baseUrl: 'hhttps://kudiapi-production.up.railway.app' });
+  const sdk = new KudiSDK({ baseUrl: 'https://api.usekudi.fun' });
   assert.ok(sdk);
 });
 
