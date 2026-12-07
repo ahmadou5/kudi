@@ -219,7 +219,6 @@ export function ProfileOnboardingModal() {
       <GorhomBottomSheet
         visible
         onClose={() => { }}
-        snapPoints={['90%']}
         dismissible={false}
         scrollable
         contentContainerStyle={[styles.scrollForm, { paddingBottom: Math.max(insets.bottom + 16, 24) }]}

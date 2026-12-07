@@ -37,11 +37,11 @@ export function SpendCalculator({
               LIVE SPEND CALCULATOR
             </p>
             <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-foreground">
-              Know the exact Naira payout before you send.
+              Exact Naira payout before you send.
             </h2>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Rates refresh every 60 seconds from blended Binance &amp; Bybit P2P orderbooks. No
-              surprise spread at settlement — what you preview is what lands in the bank account.
+              Live Binance &amp; Bybit P2P rates refreshed every 60s. What you preview is what
+              lands.
             </p>
 
             <div className="border-t border-border pt-5 grid grid-cols-2 gap-4 text-xs">

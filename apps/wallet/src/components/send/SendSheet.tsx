@@ -61,6 +61,7 @@ const styles = StyleSheet.create({
   sheet: {
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
+    maxHeight: '88%',
     paddingHorizontal: 20,
     paddingTop: 12,
   },

@@ -60,34 +60,34 @@ const FEATURES: Array<{
     tag: 'CUSTODY',
     title: 'Multi-Chain Self-Custody',
     description:
-      'Deposit Solana USDC, Monad AUSD/USDC, or Stellar USDC into your dedicated embedded wallet. Gas sponsorship and sweeping happen automatically so you never hunt for native tokens.',
+      'Deposit Solana USDC, Monad AUSD, or Stellar USDC. Gas is sponsored automatically.',
     metric: 'Solana · Monad · Stellar',
     pattern: 'chains',
     Icon: Layers,
   },
   {
     tag: 'PAYOUT RAILS',
-    title: 'Multi-Rail Failover Engine',
+    title: 'Multi-Rail Failover',
     description:
-      'Every Naira transfer routes across our primary and standby rails (Bachs VA → Squad GTCO) with automatic reversal safety if a bank endpoint times out.',
+      'Routes across Bachs VA and Squad GTCO with automatic reversal safety.',
     metric: '99.5% uptime',
     pattern: 'rails',
     Icon: Zap,
   },
   {
     tag: 'FX ORACLE',
-    title: 'Transparent Blended P2P Rates',
+    title: 'Live P2P FX Oracle',
     description:
-      'Live orderbook polling across Binance and Bybit P2P depth locks your rate before you confirm — with full rate-snapshot receipts on every payout.',
+      'Blended Binance & Bybit depth locked upfront on every receipt.',
     metric: '60s refresh',
     pattern: 'fx',
     Icon: Globe,
   },
   {
     tag: 'COMPLIANCE',
-    title: 'Tiered BVN / NIN Verification',
+    title: 'Fast BVN / NIN KYC',
     description:
-      'Verify once in under 60 seconds via Dojah or Sumsub to unlock Tier 2 daily payout limits up to ₦10,000,000 with cryptographic audit trails.',
+      'Verify in under 60s via Dojah or Sumsub to unlock ₦10M daily limits.',
     metric: 'Up to ₦10M/day',
     pattern: 'compliance',
     Icon: Shield,
@@ -96,20 +96,20 @@ const FEATURES: Array<{
 
 const FAQS = [
   {
-    q: 'How fast do Naira payouts arrive in my bank account?',
-    a: 'Most payouts settle via NIBSS Instant Payment (NIP) in under 10 seconds. If the primary rail experiences latency, Kudi automatically fails over to the standby rail.',
+    q: 'How fast do Naira payouts arrive?',
+    a: 'Most payouts settle via NIP in under 10 seconds with automatic rail failover.',
   },
   {
-    q: 'How do I install the Kudi Android APK safely?',
-    a: 'Tap "Download Android APK" or visit our /download page to get kudi-android.apk. Open the downloaded file, allow "Install unknown apps" for your browser if prompted, and launch Kudi.',
+    q: 'How do I install the Android APK?',
+    a: 'Tap Download APK, open kudi-android.apk, allow browser installs if prompted, and launch Kudi.',
   },
   {
-    q: 'Which stablecoins and networks are supported?',
-    a: 'Kudi supports USDC on Solana (SPL), AUSD/USDC on Monad EVM, and USDC on Stellar. Additional networks can be enabled dynamically without requiring an app update.',
+    q: 'Which networks and stablecoins are supported?',
+    a: 'USDC on Solana and Stellar, plus AUSD/USDC on Monad EVM.',
   },
   {
-    q: 'Are there hidden fees or P2P chat delays?',
-    a: 'Never. There are no P2P merchants to wait on and no chats or screenshots. You see the exact Naira amount and live rate before tapping Spend.',
+    q: 'Are there P2P merchants or hidden fees?',
+    a: 'No merchants, no chats, no waiting. Your exact Naira payout is locked before you confirm.',
   },
 ];
 
@@ -188,10 +188,10 @@ export default function LandingPage() {
                   initial={reduced ? { opacity: 1 } : { opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : 0.1, ease: MOTION_EASE }}
-                  className="max-w-xl text-sm sm:text-base text-muted-foreground leading-relaxed"
+                  className="max-w-lg text-sm sm:text-base text-muted-foreground leading-relaxed"
                 >
-                  Deposit USDC or AUSD across Solana, Monad, and Stellar, keep your balance in
-                  dollars, and pay any of 284 Nigerian banks in seconds at live P2P rates.
+                  Hold USDC or AUSD on Solana, Monad, and Stellar. Pay any of 284 Nigerian banks
+                  in seconds at live P2P rates.
                 </motion.p>
 
                 <motion.div
@@ -380,7 +380,7 @@ export default function LandingPage() {
                 INFRASTRUCTURE &amp; TRUST
               </p>
               <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-[-0.02em] text-foreground">
-                Engineered for reliability, built for everyday Naira spend.
+                Built for everyday Naira spend.
               </h2>
             </ScrollReveal>
 
@@ -536,9 +536,8 @@ export default function LandingPage() {
                     Ready to spend stablecoins like Naira?
                   </h2>
                   <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                    Download the signed Kudi Android APK ({APK_CONFIG.size},{' '}
-                    {APK_CONFIG.minAndroid}) and make your first instant bank transfer in under two
-                    minutes.
+                    Signed Android APK ({APK_CONFIG.size}, {APK_CONFIG.minAndroid}). Send your
+                    first instant bank payout in minutes.
                   </p>
                 </div>
 
