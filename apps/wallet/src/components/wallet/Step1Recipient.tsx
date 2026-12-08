@@ -21,6 +21,7 @@ import {
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useAppPalette, hexToRgba, readableInk } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 import { Typography } from '../../constants/typography';
 import { Spacing } from '../../constants/spacing';
 import { BankLogo, BankItem } from './BankPickerModal';
@@ -125,7 +126,10 @@ export const Step1Recipient: React.FC<Step1RecipientProps> = ({
           <>
             <Text style={[styles.inputLabel, { color: palette.text }]}>Recipient Bank</Text>
             <TouchableOpacity
-              onPress={onOpenBankPicker}
+              onPress={() => {
+                haptics.tap();
+                onOpenBankPicker();
+              }}
               style={[styles.selectRow, { backgroundColor: palette.bg, borderColor: palette.border }]}
             >
               <BankLogo name={selectedBank.name} bankCode={selectedBank.code} size={36} />
@@ -167,7 +171,10 @@ export const Step1Recipient: React.FC<Step1RecipientProps> = ({
                 </View>
 
                 <Pressable
-                  onPress={onToggleBankConfirmed}
+                  onPress={() => {
+                    haptics.tap();
+                    onToggleBankConfirmed();
+                  }}
                   style={[
                     styles.confirmRow,
                     {
@@ -194,7 +201,10 @@ export const Step1Recipient: React.FC<Step1RecipientProps> = ({
 
                 {!isSaved && (
                   <TouchableOpacity
-                    onPress={onSaveBeneficiary}
+                    onPress={() => {
+                      haptics.tap();
+                      onSaveBeneficiary();
+                    }}
                     style={[styles.saveCardRow, { borderColor: palette.primary, backgroundColor: hexToRgba(palette.primary, 0.05) }]}
                   >
                     <CreditCard size={16} color={palette.primary} />
@@ -237,7 +247,10 @@ export const Step1Recipient: React.FC<Step1RecipientProps> = ({
                 </View>
                 {!isSaved && (
                   <TouchableOpacity
-                    onPress={onSaveBeneficiary}
+                    onPress={() => {
+                      haptics.tap();
+                      onSaveBeneficiary();
+                    }}
                     style={[styles.saveCardRow, { borderColor: palette.primary, backgroundColor: hexToRgba(palette.primary, 0.05) }]}
                   >
                     <UserPlus size={16} color={palette.primary} />
@@ -263,6 +276,7 @@ export const Step1Recipient: React.FC<Step1RecipientProps> = ({
             />
             <TouchableOpacity
               onPress={async () => {
+                haptics.tap();
                 const text = await Clipboard.getStringAsync();
                 if (text) onChangeOnchainAddress(text.trim());
               }}
@@ -275,7 +289,10 @@ export const Step1Recipient: React.FC<Step1RecipientProps> = ({
 
       {/* Continue Action */}
       <TouchableOpacity
-        onPress={onContinue}
+        onPress={() => {
+          haptics.tap();
+          onContinue();
+        }}
         disabled={!isRecipientReady}
         style={[
           styles.primaryButton,

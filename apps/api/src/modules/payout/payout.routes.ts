@@ -10,6 +10,8 @@ export async function payoutRoutes(server: FastifyInstance, controller: PayoutCo
   server.get('/api/payout/banks', { preHandler: requireAuth }, controller.listBanks);
   server.post(apiRoutes.payout.spend, { preHandler: requireAuth }, controller.spendToBank);
   server.post('/api/payout/spend', { preHandler: requireAuth }, controller.spendToBank);
+  server.post('/api/v1/payout/global', { preHandler: requireAuth }, controller.spendGlobalBank);
+  server.post('/api/payout/global', { preHandler: requireAuth }, controller.spendGlobalBank);
   server.post(apiRoutes.payout.spendUser, { preHandler: requireAuth }, controller.spendToUser);
   server.post('/api/payout/spend-user', { preHandler: requireAuth }, controller.spendToUser);
   server.post(apiRoutes.payout.spendOnChain, { preHandler: requireAuth }, controller.spendOnChain);

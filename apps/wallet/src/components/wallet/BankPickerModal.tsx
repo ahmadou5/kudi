@@ -777,7 +777,10 @@ export function BankPickerModal({
           {/* Top Navigation Header */}
           <View style={styles.header}>
             <Pressable
-              onPress={onClose}
+              onPress={() => {
+                haptics.tap();
+                onClose();
+              }}
               accessibilityRole="button"
               accessibilityLabel="Close bank picker"
               hitSlop={12}
@@ -822,7 +825,10 @@ export function BankPickerModal({
               />
               {search.length > 0 && (
                 <Pressable
-                  onPress={() => setSearch('')}
+                  onPress={() => {
+                    haptics.tap();
+                    setSearch('');
+                  }}
                   hitSlop={10}
                   style={[styles.clearSearchBtn, { backgroundColor: subtleSurface }]}
                 >
@@ -888,7 +894,10 @@ export function BankPickerModal({
                   </Text>
                   {isSearching && (
                     <Pressable
-                      onPress={() => setSearch('')}
+                      onPress={() => {
+                        haptics.tap();
+                        setSearch('');
+                      }}
                       style={({ pressed }) => [
                         styles.resetSearchBtn,
                         { backgroundColor: palette.text },

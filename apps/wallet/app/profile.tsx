@@ -22,6 +22,7 @@ import { AppModal, useAppModal } from '../src/components/ui/AppModal';
 import { Avatar, userAvatarSeed } from '../src/components/Avatar';
 import { EnterSection } from '../src/lib/animations';
 import { CardBackgroundPattern } from '../src/components/ui/CardBackgroundPattern';
+import { haptics } from '../src/lib/haptics';
 
 export default function ProfileScreen() {
   const palette = useAppPalette();
@@ -50,6 +51,7 @@ export default function ProfileScreen() {
 
   const handleDeleteAccount = () => {
     if (deleting) return;
+    haptics.tap();
     modal.show({
       title: 'Delete Account Permanently',
       description:
@@ -83,7 +85,10 @@ export default function ProfileScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => safeGoBack(router)}
+          onPress={() => {
+            haptics.tap();
+            safeGoBack(router);
+          }}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           hitSlop={12}
@@ -140,7 +145,10 @@ export default function ProfileScreen() {
 
             {/* KYC status pill */}
             <Pressable
-              onPress={() => router.push('/kyc')}
+              onPress={() => {
+                haptics.tap();
+                router.push('/kyc');
+              }}
               accessibilityRole="button"
               accessibilityLabel={`KYC status: ${kycLabel}. Open verification.`}
               style={({ pressed }) => [
@@ -170,7 +178,10 @@ export default function ProfileScreen() {
         {/* ── Edit profile (primary) ── */}
         <EnterSection index={1}>
           <Pressable
-            onPress={() => router.push('/settings/edit-profile')}
+            onPress={() => {
+              haptics.tap();
+              router.push('/settings/edit-profile');
+            }}
             accessibilityRole="button"
             accessibilityLabel="Edit profile"
             style={({ pressed }) => [
@@ -190,7 +201,10 @@ export default function ProfileScreen() {
 
 
             <Pressable
-              onPress={() => router.push('/referral')}
+              onPress={() => {
+                haptics.tap();
+                router.push('/referral');
+              }}
               accessibilityRole="button"
               accessibilityLabel="Open referrals"
               style={({ pressed }) => [

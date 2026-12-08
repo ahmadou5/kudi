@@ -87,10 +87,26 @@ export function useKudiWallet() {
       }
     };
 
+    const handleVirtualAccountReady = (data: any) => {
+      const currency = String(data?.currency || '').toUpperCase();
+      queryClient.refetchQueries({ queryKey: ['virtual-accounts', userId] });
+      queryClient.refetchQueries({ queryKey: ['notifications', userId] });
+      if (currency) {
+        import('../lib/notifications').then(({ triggerLocalTestNotification }) => {
+          triggerLocalTestNotification(
+            `Your ${currency} Account is Ready`,
+            `Your ${currency} virtual account is active. You can now receive ${currency} transfers.`
+          ).catch(() => {});
+        });
+      }
+    };
+
     socket.on('deposit:received', handleDepositReceived);
+    socket.on('virtual_account:ready', handleVirtualAccountReady);
 
     return () => {
       socket.off('deposit:received', handleDepositReceived);
+      socket.off('virtual_account:ready', handleVirtualAccountReady);
     };
   }, [userId, queryClient]);
 
@@ -132,12 +148,28 @@ export function useKudiWallet() {
   });
 
   const balanceUSDC = balanceQuery.data?.balanceUSDC || '0.00';
+  const rawBalances = (balanceQuery.data as any)?.balances || {};
+  const balances = {
+    USDC: Number(rawBalances.USDC ?? (parseFloat(balanceUSDC) || 0)),
+    NGN: Number(rawBalances.NGN ?? 0),
+    USD: Number(rawBalances.USD ?? 0),
+    GBP: Number(rawBalances.GBP ?? 0),
+    EUR: Number(rawBalances.EUR ?? 0),
+  };
   // Prefer the dedicated 5s rate poll; fall back to the balance payload's
   // rate, then the static default.
   const rateNGN =
     (rateQuery.data as any)?.currentRateNGN ||
     balanceQuery.data?.currentRateNGN ||
     1585.50;
+  const rawRates = (balanceQuery.data as any)?.rates || {};
+  const fxRates = {
+    USDC: 1,
+    USD: Number(rawRates.USD ?? 1),
+    EUR: Number(rawRates.EUR ?? 0.92),
+    GBP: Number(rawRates.GBP ?? 0.79),
+    NGN: rateNGN,
+  };
   const transactions = transactionsQuery.data || [];
 
   const resolveAccount = async (accountNumber: string, bankCode: string): Promise<string | null> => {
@@ -288,11 +320,111 @@ export function useKudiWallet() {
     }
   };
 
+  const authHeaders = (): Record<string, string> => {
+    const token = useAuthStore.getState().accessToken;
+    return {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  };
+
+  const convertCurrency = async (
+    fromAsset: 'USDC' | 'NGN' | 'USD' | 'GBP' | 'EUR',
+    toAsset: 'USDC' | 'NGN' | 'USD' | 'GBP' | 'EUR',
+    amount: number
+  ): Promise<{ success: boolean; toAmount?: number; rate?: number; reference?: string; message?: string }> => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/convert`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ fromAsset, toAsset, amount }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success === false) {
+        return { success: false, message: json?.message || json?.error?.message || 'Conversion failed' };
+      }
+      await queryClient.invalidateQueries({ queryKey: ['balance', userId] });
+      await queryClient.invalidateQueries({ queryKey: ['transactions', userId] });
+      return {
+        success: true,
+        toAmount: json?.data?.toAmount,
+        rate: json?.data?.rate,
+        reference: json?.data?.reference,
+      };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Network error during conversion' };
+    }
+  };
+
+  const provisionGlobalAccount = async (
+    currency: 'USD' | 'GBP' | 'EUR'
+  ): Promise<{ success: boolean; account?: any; message?: string }> => {
+    if (!userId) return { success: false, message: 'Sign in required' };
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/users/${encodeURIComponent(userId)}/virtual-accounts/global`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ currency }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success === false) {
+        return { success: false, message: json?.message || json?.error?.message || `Could not provision ${currency} account` };
+      }
+      await queryClient.invalidateQueries({ queryKey: ['virtual-accounts', userId] });
+      return { success: true, account: json?.data?.account };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Network error' };
+    }
+  };
+
+  const spendGlobalBank = async (payload: {
+    currency: 'USD' | 'GBP' | 'EUR';
+    amount: number;
+    recipientName: string;
+    routingNumber?: string;
+    accountNumber?: string;
+    accountType?: 'checking' | 'savings';
+    bankName?: string;
+    sortCode?: string;
+    iban?: string;
+    bic?: string;
+    narration?: string;
+    pin: string;
+  }): Promise<{ success: boolean; status?: string; reference?: string; provider?: string; message?: string; code?: string }> => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/payout/global`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success === false) {
+        return {
+          success: false,
+          code: json?.code || json?.error?.code,
+          message: json?.message || json?.error?.message || `${payload.currency} transfer failed`,
+        };
+      }
+      await queryClient.invalidateQueries({ queryKey: ['balance', userId] });
+      await queryClient.invalidateQueries({ queryKey: ['transactions', userId] });
+      return {
+        success: true,
+        status: json?.data?.status,
+        reference: json?.data?.reference,
+        provider: json?.data?.provider,
+      };
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Network error' };
+    }
+  };
+
   return {
     activeTab,
     setActiveTab,
     userId,
     balanceUSDC,
+    balances,
+    fxRates,
     rateNGN,
     transactions,
     isBalanceLoading: balanceQuery.isLoading,
@@ -300,6 +432,9 @@ export function useKudiWallet() {
     refetchBalance: () => balanceQuery.refetch(),
     refetchTransactions: () => transactionsQuery.refetch(),
     triggerRescan,
+    convertCurrency,
+    provisionGlobalAccount,
+    spendGlobalBank,
     spendSuccess,
     resolveAccount,
     spendToBank,

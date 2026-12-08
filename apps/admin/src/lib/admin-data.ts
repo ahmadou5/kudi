@@ -1042,6 +1042,50 @@ export async function setActivePayoutProvider(providerId: string): Promise<Recor
   return adminMutate('/set-active-provider', 'POST', { providerId });
 }
 
+export interface AdminGlobalFiatProvider {
+  id: 'bridge' | 'bvnk' | 'clear_junction';
+  name: string;
+  supportedCurrencies: Array<'USD' | 'GBP' | 'EUR'>;
+  configured: boolean;
+  activeFor: Array<'USD' | 'GBP' | 'EUR'>;
+}
+
+export interface AdminGlobalProvidersState {
+  activeByCurrency: Record<'USD' | 'GBP' | 'EUR', 'bridge' | 'bvnk' | 'clear_junction'>;
+  providers: AdminGlobalFiatProvider[];
+}
+
+export async function loadGlobalProviders(): Promise<AdminGlobalProvidersState> {
+  try {
+    const token = getAuthToken();
+    const res = await fetch('/api/admin/global-providers', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      cache: 'no-store',
+    });
+    const json = await res.json();
+    if (res.ok && json?.data) {
+      return json.data as AdminGlobalProvidersState;
+    }
+  } catch {
+    // Fall back to default state when offline
+  }
+  return {
+    activeByCurrency: { USD: 'bridge', GBP: 'clear_junction', EUR: 'clear_junction' },
+    providers: [
+      { id: 'bridge', name: 'Bridge (Stripe)', supportedCurrencies: ['USD', 'EUR'], configured: false, activeFor: ['USD'] },
+      { id: 'bvnk', name: 'BVNK', supportedCurrencies: ['USD', 'GBP', 'EUR'], configured: false, activeFor: [] },
+      { id: 'clear_junction', name: 'Clear Junction', supportedCurrencies: ['GBP', 'EUR', 'USD'], configured: false, activeFor: ['GBP', 'EUR'] },
+    ],
+  };
+}
+
+export async function setActiveGlobalProvider(
+  currency: 'USD' | 'GBP' | 'EUR',
+  providerId: 'bridge' | 'bvnk' | 'clear_junction'
+): Promise<AdminGlobalProvidersState> {
+  return adminMutate('/set-global-provider', 'POST', { currency, providerId }) as unknown as Promise<AdminGlobalProvidersState>;
+}
+
 export async function updateComplianceLimits(
   tier2DailyLimitNGN: number,
   tier1DailyLimitNGN?: number

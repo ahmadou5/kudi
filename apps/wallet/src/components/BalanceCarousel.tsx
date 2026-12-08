@@ -19,7 +19,7 @@ import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import QRCodeStyled from 'react-native-qrcode-styled';
 import { Rect } from 'react-native-svg';
-import { Copy, Check, ShieldCheck, Sparkles, Globe2, ArrowRight, X, QrCode, Share2, CheckCircle2, ChevronDown, ChevronUp, CopyIcon, LucideShare } from 'lucide-react-native';
+import { Copy, Check, ShieldCheck, Sparkles, Globe2, ArrowRight, ArrowLeftRight, X, QrCode, Share2, CheckCircle2, ChevronDown, ChevronUp, CopyIcon, LucideShare } from 'lucide-react-native';
 import { useAppPalette, isLight, hexToRgba, mixColors, cardHue } from '../lib/theme';
 import { Typography } from '../constants/typography';
 import { useVirtualAccounts, useProvisionVirtualAccount, VirtualAccount } from '../hooks/useVirtualAccounts';
@@ -32,10 +32,12 @@ import {
   resolveWalletAddressForChain,
 } from '../store/chains.store';
 import { ChainLogo } from './ui/ChainLogo';
+import { CurrencyLogo } from './ui/CurrencyLogo';
 import { GorhomBottomSheet } from './ui/GorhomBottomSheet';
 import { BalanceCardSkeleton } from './ui/AnimatedSkeleton';
 import { AnimatedAmount, formatNaira, formatUsd } from './ui/AnimatedAmount';
-import { sdk } from '../lib/sdk';
+import { sdk, API_BASE_URL } from '../lib/sdk';
+import { socket } from '../lib/socket';
 import { haptics } from '../lib/haptics';
 import { CardBackgroundPattern } from './ui/CardBackgroundPattern';
 
@@ -46,6 +48,7 @@ const CARD_WIDTH = SCREEN_WIDTH - CONTAINER_PADDING * 2;
 
 interface BalanceCarouselProps {
   balanceUSDC: string;
+  balances?: { USDC: number; NGN: number; USD: number; GBP: number; EUR: number };
   rateNGN: number;
   depositNotification?: { amountUSDC: number; chain: string } | null;
   isLoading?: boolean;
@@ -65,6 +68,7 @@ function CardPattern({ hue }: { hue: string }) {
 
 export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
   balanceUSDC,
+  balances,
   rateNGN,
   depositNotification,
   isLoading = false
@@ -81,7 +85,8 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
       usdc: cardHue('usdc', palette.primary, palette.scheme),
       ngn: cardHue('ngn', palette.primary, palette.scheme),
       usd: cardHue('usd', palette.primary, palette.scheme),
-      eur: cardHue('eur', palette.primary, palette.scheme)
+      eur: cardHue('eur', palette.primary, palette.scheme),
+      gbp: cardHue('gbp', palette.primary, palette.scheme)
     }),
     [palette.primary, palette.scheme]
   );
@@ -89,6 +94,63 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
   const [activeIndex, setActiveIndex] = useState<number>(0);
   const scrollViewRef = useRef<ScrollView>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [provisioningMap, setProvisioningMap] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    const onReady = (data: any) => {
+      const curr = String(data?.currency || '').toUpperCase();
+      if (curr) setProvisioningMap((prev) => ({ ...prev, [curr]: false }));
+    };
+    const onFailed = (data: any) => {
+      const curr = String(data?.currency || '').toUpperCase();
+      if (curr) setProvisioningMap((prev) => ({ ...prev, [curr]: false }));
+    };
+    socket.on('virtual_account:ready', onReady);
+    socket.on('virtual_account:failed', onFailed);
+    return () => {
+      socket.off('virtual_account:ready', onReady);
+      socket.off('virtual_account:failed', onFailed);
+    };
+  }, []);
+
+  const handleRequestGlobalAccount = async (currency: 'USD' | 'EUR' | 'GBP') => {
+    if (kycTierNum < 2) {
+      haptics.tap();
+      router.push('/settings/limits');
+      return;
+    }
+    if (!user?.id) {
+      Alert.alert('Sign in required', 'Please sign in again and retry.');
+      return;
+    }
+    haptics.tap();
+    setProvisioningMap((prev) => ({ ...prev, [currency]: true }));
+    try {
+      const token = useAuthStore.getState().accessToken;
+      const res = await fetch(`${API_BASE_URL}/api/v1/users/${encodeURIComponent(user.id)}/virtual-accounts/global`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ currency }),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok || json?.success === false) {
+        setProvisioningMap((prev) => ({ ...prev, [currency]: false }));
+        Alert.alert('Account Setup', json?.message || `Could not start ${currency} account setup.`);
+        return;
+      }
+      haptics.notify('success');
+      Alert.alert(
+        `Setting up your ${currency} account`,
+        `We're generating your ${currency} virtual account in the background. You can keep using Kudi — we'll send you a push notification as soon as it's ready.`
+      );
+    } catch {
+      setProvisioningMap((prev) => ({ ...prev, [currency]: false }));
+      Alert.alert('Connection Error', 'Please check your internet connection and try again.');
+    }
+  };
 
   // Dynamic chain registry for deposits
   const chains = useChainsStore(s => s.chains);
@@ -162,6 +224,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
   }, [activeBottomSheet?.bankData?.currency]);
 
   const handleShareCryptoAddress = async () => {
+    haptics.tap();
     try {
       await Share.share({
         message: `${currentTokenSymbol} Wallet Address (${currentChainName}): ${currentCryptoAddress}`,
@@ -171,6 +234,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
 
   const handleShareBankDetails = async () => {
     if (!activeBottomSheet?.bankData) return;
+    haptics.tap();
     const data = activeBottomSheet.bankData;
     const text = `Bank Name: ${data.bankName}\n${data.currency === 'EUR' ? 'IBAN' : 'Account Number'}: ${data.accountNumber}\nAccount Name: ${data.accountName}${data.extraDetails ? `\n${data.extraDetails}` : ''}`;
     try {
@@ -190,6 +254,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
         : 0;
 
   const handleGenerateAccount = () => {
+    haptics.tap();
     if (kycTierNum < 1) {
       router.push('/settings/limits');
       return;
@@ -271,11 +336,16 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
     a => a.currency === 'EUR'
   );
 
+  const gbpAccount: VirtualAccount | undefined = virtualAccounts.find(
+    a => a.currency === 'GBP'
+  );
+
   const cardsData = [
     { id: 'onchain', title: 'On-Chain', icon: '⚡' },
     { id: 'ngn', title: 'NGN Account', icon: '🇳🇬' },
     { id: 'usd', title: 'USD Account', icon: '🇺🇸' },
-    { id: 'eur', title: 'EUR Account', icon: '🇪🇺' }
+    { id: 'eur', title: 'EUR Account', icon: '🇪🇺' },
+    { id: 'gbp', title: 'GBP Account', icon: '🇬🇧' }
   ];
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -381,8 +451,10 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
       openBankDepositSheet(ngnAccount ?? 'NGN', '🇳🇬', 'Instant Local Bank Transfer');
     } else if (index === 2) {
       openBankDepositSheet(usdAccount ?? 'USD', '🇺🇸', 'ACH & Domestic Wire Transfer', 'Routing Number: 021000021');
-    } else {
+    } else if (index === 3) {
       openBankDepositSheet(eurAccount ?? 'EUR', '🇪🇺', 'SEPA Instant Transfer', 'BIC / SWIFT: BNCKBEBB');
+    } else {
+      openBankDepositSheet(gbpAccount ?? 'GBP', '🇬🇧', 'FPS (Faster Payments System)', 'Sort Code: 04-00-04');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [depositRequest]);
@@ -453,8 +525,8 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
           />
           <View style={styles.cardHeaderRow}>
             <View style={styles.badgeRow}>
-
-              <Text style={[Typography.body, { color: palette.textSecondary, fontSize: 15, fontWeight: 600 }]}>
+              <CurrencyLogo currency="USDC" size={20} />
+              <Text style={[Typography.title3, { color: palette.textSecondary, fontSize: 14 }]}>
                 Balance
               </Text>
             </View>
@@ -488,22 +560,22 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
             <Text style={[Typography.title2, { color: palette.textSecondary }]}>USDC</Text>
           </Text>
           <View style={styles.subBalanceBlock}>
-            <Text style={[Typography.title3, { color: palette.success, fontWeight: '600', lineHeight: 24 }]} numberOfLines={1} adjustsFontSizeToFit>
+            <Text style={[Typography.title3, { color: palette.success, lineHeight: 24 }]} numberOfLines={1} adjustsFontSizeToFit>
               ₦<AnimatedAmount
                 value={ngnEquivalent}
                 format={formatNaira}
                 color={palette.success}
-                style={[Typography.title3, { fontWeight: '600', lineHeight: 24 }]}
+                style={[Typography.title3, { lineHeight: 24 }]}
               />{' '}
               NGN
             </Text>
-            <Text style={[Typography.title3, { color: palette.textSecondary, fontSize: 12, lineHeight: 12 }]}>
+            <Text style={[Typography.title3, { color: palette.textSecondary, fontSize: 12, lineHeight: 16 }]}>
               1 USDC = ₦<AnimatedAmount
                 value={rateNGN}
                 format={(n) => n.toFixed(2)}
                 flash={false}
                 color={palette.textSecondary}
-                style={[Typography.title3, { fontSize: 12, lineHeight: 12 }]}
+                style={[Typography.title3, { fontSize: 12, lineHeight: 16 }]}
               />
             </Text>
           </View>
@@ -518,7 +590,10 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
             </TouchableOpacity>
 
             <TouchableOpacity
-              onPress={() => router.push({ pathname: '/send/onchain', params: { chain: selectedCryptoChain } })}
+              onPress={() => {
+                haptics.tap();
+                router.push({ pathname: '/send/onchain', params: { chain: selectedCryptoChain } });
+              }}
               style={[styles.actionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
               activeOpacity={0.8}
             >
@@ -527,346 +602,270 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
           </View>
         </Animated.View>
 
-        {/* CARD 2: NGN Virtual Account Card */}
-        <View
-          style={[
-            styles.card,
-            {
-              width: CARD_WIDTH,
-              marginRight: CARD_GAP,
-              backgroundColor: mixColors(palette.card, cardHues.ngn, 0.06),
-              borderColor: hexToRgba(cardHues.ngn, 0.18)
-            }
-          ]}
-        >
-          <CardBackgroundPattern
-            glowColor={hexToRgba(palette.primary, isDark ? 0.08 : 0.05)}
-            isDarkOverride={isDark}
-          />
+        {/* CARDS 2–5: 4-State Unified Fiat Balance Cards (Locked → Ready → Setting Up → Active) */}
+        {[
+          {
+            key: 'ngn',
+            flag: '🇳🇬',
+            label: 'Naira Balance',
+            code: 'NGN' as const,
+            symbol: '₦',
+            amount: ngnEquivalent,
+            format: formatNaira,
+            subPrefix: '≈ $',
+            subAmount: numericBalance,
+            subFormat: formatUsd,
+            subCode: 'USDC',
+            hue: cardHues.ngn,
+            account: ngnAccount,
+            railLabel: 'NUBAN',
+            isKycReady: kycTierNum >= 1,
+            kycLockedLabel: 'Tier 1',
+            isProvisioning: !ngnAccount && provisionAccount.isPending,
+            lockedHint: 'Verify Tier 1 KYC to get NUBAN',
+            readyHint: 'Tap Get Account for instant NUBAN',
+            activeDetail: ngnAccount ? `${ngnAccount.bankName} • ${ngnAccount.accountNumber}` : '',
+            onUnlockOrGet: handleGenerateAccount,
+            onReceive: () => openBankDepositSheet(ngnAccount, '🇳🇬', 'Instant Local Bank Transfer'),
+            sendRoute: '/send/ngn' as const,
+          },
+          {
+            key: 'usd',
+            flag: '🇺🇸',
+            label: 'USD Balance',
+            code: 'USD' as const,
+            symbol: '$',
+            amount: Number(balances?.USD ?? 0),
+            format: formatUsd,
+            subPrefix: '≈ ₦',
+            subAmount: Number(balances?.USD ?? 0) * rateNGN,
+            subFormat: formatNaira,
+            subCode: 'NGN',
+            hue: cardHues.usd,
+            account: usdAccount,
+            railLabel: 'ACH',
+            isKycReady: kycTierNum >= 2,
+            kycLockedLabel: 'Tier 2',
+            isProvisioning: !usdAccount && Boolean(provisioningMap.USD),
+            lockedHint: 'Verify Tier 2 KYC to receive USD',
+            readyHint: 'Tap Get Account for US ACH & Wire',
+            activeDetail: usdAccount ? `${usdAccount.bankName} • ${usdAccount.accountNumber}` : '',
+            onUnlockOrGet: () => void handleRequestGlobalAccount('USD'),
+            onReceive: () => openBankDepositSheet(usdAccount, '🇺🇸', 'ACH & Domestic Wire Transfer', 'Routing Number: 021000021'),
+            sendRoute: '/send/usd' as const,
+          },
+          {
+            key: 'eur',
+            flag: '🇪🇺',
+            label: 'EUR Balance',
+            code: 'EUR' as const,
+            symbol: '€',
+            amount: Number(balances?.EUR ?? 0),
+            format: formatUsd,
+            subPrefix: '≈ $',
+            subAmount: Number(balances?.EUR ?? 0) / 0.92,
+            subFormat: formatUsd,
+            subCode: 'USDC',
+            hue: cardHues.eur,
+            account: eurAccount,
+            railLabel: 'SEPA',
+            isKycReady: kycTierNum >= 2,
+            kycLockedLabel: 'Tier 2',
+            isProvisioning: !eurAccount && Boolean(provisioningMap.EUR),
+            lockedHint: 'Verify Tier 2 KYC to receive EUR',
+            readyHint: 'Tap Get Account for SEPA IBAN',
+            activeDetail: eurAccount ? `${eurAccount.bankName} • IBAN` : '',
+            onUnlockOrGet: () => void handleRequestGlobalAccount('EUR'),
+            onReceive: () => openBankDepositSheet(eurAccount, '🇪🇺', 'SEPA Instant Transfer', 'BIC / SWIFT: BNCKBEBB'),
+            sendRoute: '/send/eur' as const,
+          },
+          {
+            key: 'gbp',
+            flag: '🇬🇧',
+            label: 'GBP Balance',
+            code: 'GBP' as const,
+            symbol: '£',
+            amount: Number(balances?.GBP ?? 0),
+            format: formatUsd,
+            subPrefix: '≈ $',
+            subAmount: Number(balances?.GBP ?? 0) / 0.79,
+            subFormat: formatUsd,
+            subCode: 'USDC',
+            hue: cardHues.gbp,
+            account: gbpAccount,
+            railLabel: 'FPS',
+            isKycReady: kycTierNum >= 2,
+            kycLockedLabel: 'Tier 2',
+            isProvisioning: !gbpAccount && Boolean(provisioningMap.GBP),
+            lockedHint: 'Verify Tier 2 KYC to receive GBP',
+            readyHint: 'Tap Get Account for UK FPS',
+            activeDetail: gbpAccount ? `${gbpAccount.bankName} • ${gbpAccount.accountNumber}` : '',
+            onUnlockOrGet: () => void handleRequestGlobalAccount('GBP'),
+            onReceive: () => openBankDepositSheet(gbpAccount, '🇬🇧', 'FPS (Faster Payments System)', 'Sort Code: 04-00-04'),
+            sendRoute: '/send/gbp' as const,
+          },
+        ].map((item, idx, arr) => {
+          const isLast = idx === arr.length - 1;
+          const isActive = Boolean(item.account);
+          const statusDotColor = isActive ? palette.success : palette.warning;
+          const statusLabel = isActive
+            ? item.railLabel
+            : item.isProvisioning
+              ? 'Setting up'
+              : item.isKycReady
+                ? 'Ready'
+                : item.kycLockedLabel;
+          const detailLine = isActive
+            ? item.activeDetail
+            : item.isProvisioning
+              ? "We'll alert you when your account is ready"
+              : item.isKycReady
+                ? item.readyHint
+                : item.lockedHint;
 
-
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.badgeRow}>
-              <Text style={{ fontSize: 14 }}>🇳🇬</Text>
-              <Text style={[Typography.caption, { color: palette.textSecondary }]}>
-                NGN Virtual Account
-              </Text>
-            </View>
-            <View style={[styles.statusPill, { backgroundColor: hexToRgba(ngnAccount ? palette.success : palette.warning, 0.12), borderColor: ngnAccount ? palette.success : palette.warning }]}>
-              <Text style={[Typography.caption, { color: ngnAccount ? palette.success : palette.warning, fontWeight: '700' }]}>
-                {ngnAccount ? 'Active NUBAN' : 'Requires KYC'}
-              </Text>
-            </View>
-          </View>
-
-          {ngnAccount ? (
-            <>
-              <Text style={[Typography.currencyDisplay, styles.balanceValue, { color: palette.text }]}>
-                ₦<AnimatedAmount
-                  value={ngnEquivalent}
-                  format={formatNaira}
-                  color={palette.text}
-                  style={[Typography.currencyDisplay, styles.balanceValue]}
-                />{' '}
-                <Text style={[Typography.title2, { color: palette.textSecondary }]}>NGN</Text>
-              </Text>
-
-              <Text style={[Typography.bodyBold, styles.subBalance, { color: palette.success }]}>
-                ≈ $<AnimatedAmount
-                  value={numericBalance}
-                  format={formatUsd}
-                  color={palette.success}
-                  style={[Typography.bodyBold]}
-                />{' '}
-                USDC{' '}
-                <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
-                  ({ngnAccount.bankName} • {ngnAccount.accountNumber})
-                </Text>
-              </Text>
-            </>
-          ) : (
-            <>
-              <Text style={[Typography.currencyDisplay, styles.balanceValue, { color: palette.text }]}>
-                ₦<AnimatedAmount
-                  value={ngnEquivalent}
-                  format={formatNaira}
-                  color={palette.text}
-                  style={[Typography.currencyDisplay, styles.balanceValue]}
-                />{' '}
-                <Text style={[Typography.title2, { color: palette.textSecondary }]}>NGN</Text>
-              </Text>
-
-              <Text style={[Typography.bodyBold, styles.subBalance, { color: palette.success }]}>
-                ≈ $<AnimatedAmount
-                  value={numericBalance}
-                  format={formatUsd}
-                  color={palette.success}
-                  style={[Typography.bodyBold]}
-                />{' '}
-                USDC{' '}
-                <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
-                  NGN account pending activation
-                </Text>
-              </Text>
-            </>
-          )}
-
-          <View style={styles.actionRow}>
-            <TouchableOpacity
-              onPress={() => openBankDepositSheet(ngnAccount, '🇳🇬', 'Instant Local Bank Transfer')}
-              style={[styles.actionBtn, { backgroundColor: palette.text, borderColor: palette.border }]}
-              activeOpacity={0.8}
-            >
-              <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                Deposit NGN
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => router.push('/send/ngn')}
-              style={[styles.actionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
-              activeOpacity={0.8}
-            >
-              <Text style={[Typography.bodyBold, { color: palette.text }]}>
-                Spend / Payout
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {ngnAccount ? null : (
-            <TouchableOpacity
-              onPress={handleGenerateAccount}
-              disabled={provisionAccount.isPending}
+          return (
+            <View
+              key={item.key}
               style={[
-                styles.kycCtaBtn,
-                { backgroundColor: palette.text, opacity: provisionAccount.isPending ? 0.7 : 1 }
+                styles.card,
+                {
+                  width: CARD_WIDTH,
+                  marginRight: isLast ? 0 : CARD_GAP,
+                  backgroundColor: mixColors(palette.card, item.hue, 0.06),
+                  borderColor: hexToRgba(item.hue, 0.18),
+                },
               ]}
-              activeOpacity={0.85}
             >
-              {provisionAccount.isPending ? (
-                <ActivityIndicator size="small" color={palette.bg} />
+              <CardBackgroundPattern
+                glowColor={hexToRgba(item.hue, isDark ? 0.09 : 0.06)}
+                isDarkOverride={isDark}
+              />
+
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.badgeRow}>
+                  <CurrencyLogo currency={item.code} size={20} />
+                  <Text style={[Typography.title3, { color: palette.textSecondary, fontSize: 14 }]}>
+                    {item.label}
+                  </Text>
+                </View>
+
+                <View style={styles.minimalStatus}>
+                  <View style={[styles.minimalStatusDot, { backgroundColor: statusDotColor }]} />
+                  <Text style={[Typography.title3, { color: isActive ? palette.success : palette.textSecondary, fontSize: 11 }]}>
+                    {statusLabel}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={[Typography.currencyDisplay, styles.balanceValue, { color: palette.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                {item.symbol}
+                <AnimatedAmount
+                  value={item.amount}
+                  format={item.format}
+                  color={palette.text}
+                  style={[Typography.currencyDisplay, styles.balanceValue]}
+                />{' '}
+                <Text style={[Typography.title2, { color: palette.textSecondary }]}>{item.code}</Text>
+              </Text>
+
+              <View style={styles.subBalanceBlock}>
+                <Text style={[Typography.title3, { color: palette.success, lineHeight: 24 }]} numberOfLines={1} adjustsFontSizeToFit>
+                  {item.subPrefix}
+                  <AnimatedAmount
+                    value={item.subAmount}
+                    format={item.subFormat}
+                    color={palette.success}
+                    style={[Typography.title3, { lineHeight: 24 }]}
+                  />{' '}
+                  {item.subCode}
+                </Text>
+                <Text style={[Typography.title3, { color: palette.textSecondary, fontSize: 12, lineHeight: 16 }]} numberOfLines={1}>
+                  {detailLine}
+                </Text>
+              </View>
+
+              {isActive ? (
+                <View style={styles.actionRow}>
+                  <TouchableOpacity
+                    onPress={item.onReceive}
+                    style={[styles.actionBtn, { backgroundColor: palette.text, borderColor: palette.border }]}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[Typography.bodyBold, { color: palette.bg }]}>Receive</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      haptics.tap();
+                      router.push(item.sendRoute);
+                    }}
+                    style={[styles.actionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[Typography.bodyBold, { color: palette.text }]}>Send</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      haptics.tap();
+                      router.push({ pathname: '/convert', params: { from: 'USDC', to: item.code } });
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Convert to ${item.code}`}
+                    style={[styles.convertIconBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
+                    activeOpacity={0.8}
+                  >
+                    <ArrowLeftRight size={17} color={palette.text} />
+                  </TouchableOpacity>
+                </View>
               ) : (
-                <ShieldCheck size={18} color={palette.bg} />
+                <View style={styles.actionRow}>
+                  <TouchableOpacity
+                    onPress={item.onUnlockOrGet}
+                    disabled={item.isProvisioning}
+                    style={[
+                      styles.actionBtn,
+                      {
+                        backgroundColor: palette.text,
+                        borderColor: palette.border,
+                        opacity: item.isProvisioning ? 0.72 : 1,
+                      },
+                    ]}
+                    activeOpacity={0.8}
+                  >
+                    {item.isProvisioning ? (
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <ActivityIndicator size="small" color={palette.bg} />
+                        <Text style={[Typography.bodyBold, { color: palette.bg }]}>Setting up…</Text>
+                      </View>
+                    ) : (
+                      <Text style={[Typography.bodyBold, { color: palette.bg }]}>
+                        {item.isKycReady ? 'Get Account' : 'Unlock'}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      haptics.tap();
+                      if (item.code === 'NGN') {
+                        router.push('/send/ngn');
+                      } else {
+                        router.push({ pathname: '/convert', params: { from: 'USDC', to: item.code } });
+                      }
+                    }}
+                    style={[styles.actionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[Typography.bodyBold, { color: palette.text }]}>
+                      {item.code === 'NGN' ? 'Send NGN' : 'Convert'}
+                    </Text>
+                  </TouchableOpacity>
+                </View>
               )}
-              <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                {kycTierNum >= 1
-                  ? provisionAccount.isPending
-                    ? 'Generating…'
-                    : 'Generate Account'
-                  : 'Complete Tier 1 KYC'}
-              </Text>
-              {!provisionAccount.isPending && <ArrowRight size={16} color={palette.bg} />}
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* CARD 3: USD Virtual Account Card */}
-        <View
-          style={[
-            styles.card,
-            {
-              width: CARD_WIDTH,
-              marginRight: CARD_GAP,
-              backgroundColor: mixColors(palette.card, cardHues.usd, 0.06),
-              borderColor: hexToRgba(cardHues.usd, 0.18)
-            }
-          ]}
-        >
-          <CardPattern hue={cardHues.usd} />
-
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.badgeRow}>
-              <Text style={{ fontSize: 14 }}>🇺🇸</Text>
-              <Text style={[Typography.caption, { color: palette.textSecondary }]}>
-                USD Virtual Account
-              </Text>
             </View>
-            <View style={[styles.statusPill, { backgroundColor: hexToRgba(usdAccount ? palette.success : palette.warning, 0.12), borderColor: usdAccount ? palette.success : palette.warning }]}>
-              <Text style={[Typography.caption, { color: usdAccount ? palette.success : palette.warning, fontWeight: '700' }]}>
-                {usdAccount ? 'Active ACH' : 'Tier 2 KYC'}
-              </Text>
-            </View>
-          </View>
-
-          {usdAccount ? (
-            <>
-              <Text style={[Typography.currencyDisplay, styles.balanceValue, { color: palette.text }]}>
-                $<AnimatedAmount
-                  value={numericBalance}
-                  format={formatUsd}
-                  color={palette.text}
-                  style={[Typography.currencyDisplay, styles.balanceValue]}
-                />{' '}
-                <Text style={[Typography.title2, { color: palette.textSecondary }]}>USD</Text>
-              </Text>
-
-              <Text style={[Typography.bodyBold, styles.subBalance, { color: palette.success }]}>
-                ≈ ₦<AnimatedAmount
-                  value={ngnEquivalent}
-                  format={formatNaira}
-                  color={palette.success}
-                  style={[Typography.bodyBold]}
-                />{' '}
-                NGN{' '}
-                <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
-                  ({usdAccount.bankName} • {usdAccount.accountNumber})
-                </Text>
-              </Text>
-
-              <View style={styles.actionRow}>
-                <TouchableOpacity
-                  onPress={() => openBankDepositSheet(usdAccount, '🇺🇸', 'ACH & Domestic Wire Transfer', 'Routing Number: 021000021')}
-                  style={[styles.actionBtn, { backgroundColor: palette.text, borderColor: palette.border }]}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                    Deposit USD
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => router.push('/(tabs)/spend')}
-                  style={[styles.actionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[Typography.bodyBold, { color: palette.text }]}>
-                    Spend / Payout
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </>
-          ) : (
-            <View style={styles.kycPromptContainer}>
-              <View style={styles.kycPromptHeader}>
-                <Globe2 size={24} color={palette.text} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[Typography.bodyBold, { color: palette.text }]}>
-                    Get USD Virtual Account
-                  </Text>
-                  <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
-                    Receive domestic ACH & Wire transfers directly from US accounts
-                  </Text>
-                </View>
-              </View>
-
-              <TouchableOpacity
-                onPress={() => router.push('/settings/limits')}
-                style={[styles.kycCtaBtn, { backgroundColor: palette.text }]}
-                activeOpacity={0.85}
-              >
-                <Sparkles size={18} color={palette.bg} />
-                <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                  Upgrade to Tier 2 KYC
-                </Text>
-                <ArrowRight size={16} color={palette.bg} />
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
-
-        {/* CARD 4: EUR Virtual Account Card */}
-        <View
-          style={[
-            styles.card,
-            {
-              width: CARD_WIDTH,
-              marginRight: 0,
-              backgroundColor: mixColors(palette.card, cardHues.eur, 0.06),
-              borderColor: hexToRgba(cardHues.eur, 0.18)
-            }
-          ]}
-        >
-          <CardPattern hue={cardHues.eur} />
-
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.badgeRow}>
-              <Text style={{ fontSize: 14 }}>🇪🇺</Text>
-              <Text style={[Typography.caption, { color: palette.textSecondary }]}>
-                EUR Virtual IBAN
-              </Text>
-            </View>
-            <View style={[styles.statusPill, { backgroundColor: hexToRgba(eurAccount ? palette.success : palette.warning, 0.12), borderColor: eurAccount ? palette.success : palette.warning }]}>
-              <Text style={[Typography.caption, { color: eurAccount ? palette.success : palette.warning, fontWeight: '700' }]}>
-                {eurAccount ? 'Active SEPA' : 'Tier 2 KYC'}
-              </Text>
-            </View>
-          </View>
-
-          {eurAccount ? (
-            <>
-              <Text style={[Typography.currencyDisplay, styles.balanceValue, { color: palette.text }]}>
-                €<AnimatedAmount
-                  value={numericBalance * 0.92}
-                  format={formatUsd}
-                  color={palette.text}
-                  style={[Typography.currencyDisplay, styles.balanceValue]}
-                />{' '}
-                <Text style={[Typography.title2, { color: palette.textSecondary }]}>EUR</Text>
-              </Text>
-
-              <Text style={[Typography.bodyBold, styles.subBalance, { color: palette.success }]}>
-                ≈ $<AnimatedAmount
-                  value={numericBalance}
-                  format={formatUsd}
-                  color={palette.success}
-                  style={[Typography.bodyBold]}
-                />{' '}
-                USDC{' '}
-                <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
-                  ({eurAccount.bankName} • IBAN)
-                </Text>
-              </Text>
-
-              <View style={styles.actionRow}>
-                <TouchableOpacity
-                  onPress={() => openBankDepositSheet(eurAccount, '🇪🇺', 'SEPA Instant Transfer', 'BIC / SWIFT: BNCKBEBB')}
-                  style={[styles.actionBtn, { backgroundColor: palette.text, borderColor: palette.border }]}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                    Deposit EUR
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => router.push('/(tabs)/spend')}
-                  style={[styles.actionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
-                  activeOpacity={0.8}
-                >
-                  <Text style={[Typography.bodyBold, { color: palette.text }]}>
-                    Spend / Payout
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            </>
-          ) : (
-            <View style={styles.kycPromptContainer}>
-              <View style={styles.kycPromptHeader}>
-                <Globe2 size={24} color={palette.text} />
-                <View style={{ flex: 1 }}>
-                  <Text style={[Typography.bodyBold, { color: palette.text }]}>
-                    Get EUR Virtual IBAN
-                  </Text>
-                  <Text style={[Typography.footnote, { color: palette.textSecondary }]}>
-                    Receive Euro instantly across Europe via SEPA instant transfers
-                  </Text>
-                </View>
-              </View>
-
-              <TouchableOpacity
-                onPress={() => router.push('/settings/limits')}
-                style={[styles.kycCtaBtn, { backgroundColor: palette.text }]}
-                activeOpacity={0.85}
-              >
-                <Sparkles size={18} color={palette.bg} />
-                <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                  Upgrade to Tier 2 KYC
-                </Text>
-                <ArrowRight size={16} color={palette.bg} />
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
+          );
+        })}
       </ScrollView>
 
       {/* Pagination Pill Bar Indicator */}
@@ -879,6 +878,8 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                 key={card.id}
                 onPress={() => scrollToIndex(idx)}
                 activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityLabel={`Show ${card.title}`}
                 style={[
                   styles.dotCap,
                   {
@@ -925,7 +926,10 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                 </View>
               ) : (
                 <TouchableOpacity
-                  onPress={() => setNetworkDropdownOpen(prev => !prev)}
+                  onPress={() => {
+                    haptics.tap();
+                    setNetworkDropdownOpen(prev => !prev);
+                  }}
                   activeOpacity={0.75}
                   style={[
                     styles.networkPill,
@@ -941,9 +945,12 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                       size={16}
                     />
                   ) : (
-                    <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>
-                      {activeBottomSheet.bankData?.flag} {activeBottomSheet.bankData?.currency}
-                    </Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <CurrencyLogo currency={activeBottomSheet.bankData?.currency || 'NGN'} size={16} />
+                      <Text style={[Typography.title3, { color: palette.text, fontSize: 12 }]}>
+                        {activeBottomSheet.bankData?.currency}
+                      </Text>
+                    </View>
                   )}
                   {networkDropdownOpen
                     ? <ChevronUp size={14} color={palette.textSecondary} />
@@ -1045,7 +1052,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                               isSelected && { backgroundColor: palette.bg }
                             ]}
                           >
-                            <Text style={{ fontSize: 16 }}>{item.flag}</Text>
+                            <CurrencyLogo currency={item.currency} size={20} />
                             <Text style={[Typography.bodyBold, { color: palette.text, flex: 1, marginLeft: 6 }]}>
                               {item.currency}
                             </Text>
@@ -1419,6 +1426,16 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     borderWidth: 1
   },
+  minimalStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5
+  },
+  minimalStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3
+  },
   balanceValue: {
     marginTop: 0,
     marginBottom: 3
@@ -1433,6 +1450,14 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     flex: 1,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1
+  },
+  convertIconBtn: {
+    width: 44,
     height: 44,
     borderRadius: 14,
     alignItems: 'center',

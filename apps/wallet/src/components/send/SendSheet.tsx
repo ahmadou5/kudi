@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, TouchableOpacity, View } from 'react-nati
 import { X } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 
 interface SendSheetProps {
   visible: boolean;
@@ -38,7 +39,12 @@ export const SendSheet: React.FC<SendSheetProps> = ({ visible, onClose, children
         >
           <View style={[styles.handle, { backgroundColor: palette.border }]} />
           <TouchableOpacity
-            onPress={handleClose}
+            onPress={() => {
+              if (!locked) {
+                haptics.tap();
+                onClose();
+              }
+            }}
             style={styles.closeBtn}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             accessibilityLabel="Close"

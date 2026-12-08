@@ -4,6 +4,7 @@ import { CheckCircle2 } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CustomNumericKeypad } from '../ui/CustomNumericKeypad';
 import { useAppPalette } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 import { Typography } from '../../constants/typography';
 import { Spacing } from '../../constants/spacing';
 
@@ -119,6 +120,7 @@ export function PaymentPinModal({
             <Pressable
               onPress={() => {
                 if (!canClose || loading) return;
+                haptics.tap();
                 onClose();
               }}
               style={[styles.closeButton, { backgroundColor: palette.bg }]}
@@ -173,6 +175,7 @@ export function PaymentPinModal({
 
           <Pressable
             onPress={() => {
+              haptics.tap();
               onConfirm?.(currentPin);
             }}
             disabled={!canSubmit}

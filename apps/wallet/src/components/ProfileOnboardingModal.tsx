@@ -139,6 +139,7 @@ export function ProfileOnboardingModal() {
   };
 
   const handlePickCustomPhoto = async () => {
+    haptics.tap();
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
@@ -356,7 +357,10 @@ export function ProfileOnboardingModal() {
                           {suggestedUsernames.map((sug, idx) => (
                             <TouchableOpacity
                               key={idx}
-                              onPress={() => setUsername(sug)}
+                              onPress={() => {
+                                haptics.tap();
+                                setUsername(sug);
+                              }}
                               style={[
                                 styles.sugChip,
                                 {
@@ -403,7 +407,10 @@ export function ProfileOnboardingModal() {
                         SELECT DATE OF BIRTH
                       </Text>
                       <TouchableOpacity
-                        onPress={() => setIsDobPickerVisible(true)}
+                        onPress={() => {
+                          haptics.tap();
+                          setIsDobPickerVisible(true);
+                        }}
                         activeOpacity={0.8}
                         style={[styles.inputWrapper, { backgroundColor: palette.bg, borderColor: palette.border, height: 52 }]}
                       >
@@ -461,6 +468,7 @@ export function ProfileOnboardingModal() {
                           <TouchableOpacity
                             key={seed}
                             onPress={() => {
+                              haptics.tap();
                               setAvatarPhoto(null);
                               setBlobSeed(seed);
                             }}

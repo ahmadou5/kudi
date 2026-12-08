@@ -6,6 +6,10 @@ import { isPlaceholderAccountName } from './bankCodes';
 export * from './squad';
 export * from './bachs';
 export * from './bankCodes';
+export * from './bridge';
+export * from './bvnk';
+export * from './clearJunction';
+export * from './globalRegistry';
 
 export interface PaymentProviderRegistryConfig {
   squadSecretKey?: string;

@@ -125,6 +125,7 @@ export default function AuthLockScreen() {
         <KudiLogo size={28} mode="assemble" />
 
         <TouchableOpacity
+          onPress={() => haptics.tap()}
           style={[styles.helpPill, { backgroundColor: palette.card, borderColor: palette.border }]}
           activeOpacity={0.7}
         >
@@ -180,7 +181,7 @@ export default function AuthLockScreen() {
           />
         </View>
 
-        <TouchableOpacity style={{ marginTop: 12 }} activeOpacity={0.7}>
+        <TouchableOpacity onPress={() => haptics.tap()} style={{ marginTop: 12 }} activeOpacity={0.7}>
           <Text style={[styles.forgot, { color: palette.textSecondary }]}>Forgot PIN?</Text>
         </TouchableOpacity>
       </View>

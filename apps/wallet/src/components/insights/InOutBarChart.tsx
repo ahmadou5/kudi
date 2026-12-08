@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { LayoutChangeEvent, Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Path, Rect, Line } from 'react-native-svg';
 import { useAppPalette, hexToRgba } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 import { Typography } from '../../constants/typography';
 import { DisplayCurrency, formatCurrencyCompact, StatsBucket } from '../../utils/activityStats';
 
@@ -54,6 +55,7 @@ export function InOutBarChart({ data, currency = 'NGN', showLabels = true }: InO
   const groupWidth = barWidth * 2 + GROUP_GAP;
 
   const onBarPress = (idx: number) => {
+    haptics.tap();
     setActiveIdx((prev) => (prev === idx ? null : idx));
   };
 

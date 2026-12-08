@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View, Image } from 'react-native';
 import { ChevronRight } from 'lucide-react-native';
 import { useAppPalette, hexToRgba } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 import { Typography } from '../../constants/typography';
 
 interface RailSelectorCardProps {
@@ -28,7 +29,10 @@ export const RailSelectorCard: React.FC<RailSelectorCardProps> = ({
     <View style={styles.stack}>
       {/* Off-Chain Bank & Inter-App Transfer Card */}
       <TouchableOpacity
-        onPress={onSelectOffchain}
+        onPress={() => {
+          haptics.tap();
+          onSelectOffchain();
+        }}
         activeOpacity={0.85}
         style={[styles.choiceCard, { backgroundColor: palette.card, borderColor: palette.border }]}
       >
@@ -51,7 +55,10 @@ export const RailSelectorCard: React.FC<RailSelectorCardProps> = ({
 
       {/* On-Chain Transfer Card */}
       <TouchableOpacity
-        onPress={onSelectOnchain}
+        onPress={() => {
+          haptics.tap();
+          onSelectOnchain();
+        }}
         activeOpacity={0.85}
         style={[styles.choiceCard, { backgroundColor: palette.card, borderColor: palette.border }]}
       >

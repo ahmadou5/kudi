@@ -8,7 +8,8 @@ type NotificationEventType =
   | 'KYC_APPROVED'
   | 'KYC_REJECTED'
   | 'BILL_PAYMENT_SUCCESS'
-  | 'VIRTUAL_CARD_CREATED';
+  | 'VIRTUAL_CARD_CREATED'
+  | 'VIRTUAL_ACCOUNT_READY';
 
 type NotificationPayload = {
   title: string;
@@ -80,6 +81,16 @@ function buildNotificationPayload(type: NotificationEventType, payload: Record<s
         body: `Your virtual card ending in ${payload.last4 ?? '0000'} is active and ready for online spending.`,
         data: payload,
       };
+    case 'VIRTUAL_ACCOUNT_READY': {
+      const currency = String(payload.currency || 'USD').toUpperCase();
+      const bankName = String(payload.bankName || 'Kudi Partner Bank');
+      const railLabel = String(payload.railLabel || 'bank transfers');
+      return {
+        title: `Your ${currency} Account is Ready`,
+        body: `Your dedicated ${currency} account (${bankName}) is now active. You can receive ${railLabel} right away.`,
+        data: { type: 'VIRTUAL_ACCOUNT_READY', ...payload, route: resolveRoute('/(tabs)') },
+      };
+    }
     default:
       return {
         title: 'Kudi Update 🔔',

@@ -1,7 +1,14 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { loadPayoutRails, setActivePayoutProvider, AdminPayoutRail } from '@/lib/admin-data';
+import {
+  loadPayoutRails,
+  setActivePayoutProvider,
+  loadGlobalProviders,
+  setActiveGlobalProvider,
+  AdminPayoutRail,
+  AdminGlobalProvidersState,
+} from '@/lib/admin-data';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -9,7 +16,7 @@ import { Sparkline, SegmentedDistributionBar } from '@/components/ui/charts';
 import { PageHeader, Skeleton } from '@/components/ui/skeleton';
 import { PageReveal, StaggerItem, AnimatedNumber } from '@/components/motion/primitives';
 import { formatNGN } from '@/lib/format';
-import { CheckCircle2, AlertCircle, Download, ArrowRight } from 'lucide-react';
+import { CheckCircle2, AlertCircle, Download, ArrowRight, Globe2 } from 'lucide-react';
 
 const RAIL_SPARKLINES: Record<string, number[]> = {
   BACHS: [99.1, 99.3, 99.4, 99.2, 99.6, 99.5, 99.5],
@@ -19,19 +26,42 @@ const RAIL_SPARKLINES: Record<string, number[]> = {
 export default function WalletRailsPage() {
   const [rails, setRails] = useState<AdminPayoutRail[]>([]);
   const [activeRailId, setActiveRailId] = useState<string>('');
+  const [globalState, setGlobalState] = useState<AdminGlobalProvidersState | null>(null);
+  const [switchingGlobal, setSwitchingGlobal] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [switching, setSwitching] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    loadPayoutRails().then((data) => {
+    Promise.all([loadPayoutRails(), loadGlobalProviders()]).then(([data, globalData]) => {
       setRails(data);
       const active = data.find((r) => r.active);
       if (active) setActiveRailId(active.id);
+      setGlobalState(globalData);
       setLoading(false);
     });
   }, []);
+
+  const handleSetGlobalProvider = async (
+    currency: 'USD' | 'GBP' | 'EUR',
+    providerId: 'bridge' | 'bvnk' | 'clear_junction'
+  ) => {
+    const key = `${currency}:${providerId}`;
+    setSwitchingGlobal(key);
+    setError(null);
+    setFeedback(null);
+    try {
+      const updated = await setActiveGlobalProvider(currency, providerId);
+      setGlobalState(updated);
+      setFeedback(`${currency} virtual account & payout rail switched to ${providerId.replace('_', ' ').toUpperCase()}.`);
+      setTimeout(() => setFeedback(null), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Failed to switch ${currency} provider`);
+    } finally {
+      setSwitchingGlobal(null);
+    }
+  };
 
   const handleSetActive = async (id: string) => {
     setSwitching(id);
@@ -258,6 +288,109 @@ export default function WalletRailsPage() {
           </div>
         </Card>
       </StaggerItem>
+
+      {/* Global Fiat BaaS Rails (USD · GBP · EUR) */}
+      {globalState && (
+        <StaggerItem index={3}>
+          <Card
+            title="Global Fiat BaaS Rails (USD · GBP · EUR)"
+            subtitle="Configure primary virtual account provisioning and outbound payout providers per currency"
+            headerAction={
+              <Badge variant="outline">
+                <Globe2 className="h-3 w-3 mr-1" />
+                Bridge · BVNK · Clear Junction
+              </Badge>
+            }
+          >
+            <div className="space-y-5">
+              {/* Provider Key Health Row */}
+              <div className="grid gap-3 md:grid-cols-3">
+                {globalState.providers.map((prov) => (
+                  <div
+                    key={prov.id}
+                    className="rounded-xl border border-border bg-muted/20 p-4 flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-sm text-foreground">{prov.name}</span>
+                      <Badge variant={prov.configured ? 'success' : 'secondary'}>
+                        {prov.configured ? 'API Keys Ready' : 'Not Configured'}
+                      </Badge>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {prov.supportedCurrencies.map((c) => {
+                        const isPrimary = globalState.activeByCurrency[c] === prov.id;
+                        return (
+                          <span
+                            key={c}
+                            className={`px-2 py-0.5 rounded-md font-mono text-[11px] border ${
+                              isPrimary
+                                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-bold'
+                                : 'border-border bg-background text-muted-foreground'
+                            }`}
+                          >
+                            {c}{isPrimary ? ' · Active' : ''}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Per-Currency Active Provider Switcher */}
+              <div className="grid gap-4 md:grid-cols-3 border-t border-border pt-4">
+                {(
+                  [
+                    { currency: 'USD' as const, flag: '🇺🇸', rail: 'ACH & Fedwire' },
+                    { currency: 'GBP' as const, flag: '🇬🇧', rail: 'UK Faster Payments (FPS)' },
+                    { currency: 'EUR' as const, flag: '🇪🇺', rail: 'SEPA & SEPA Instant' },
+                  ]
+                ).map(({ currency, flag, rail }) => {
+                  const activeProvId = globalState.activeByCurrency[currency];
+                  const eligible = globalState.providers.filter((p) =>
+                    p.supportedCurrencies.includes(currency)
+                  );
+                  return (
+                    <div key={currency} className="rounded-xl border border-border bg-card p-4 space-y-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-base">{flag}</span>
+                          <span className="font-bold text-sm text-foreground">{currency} Rail</span>
+                        </div>
+                        <span className="text-[11px] font-mono text-muted-foreground block mt-0.5">
+                          {rail}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-col gap-2">
+                        {eligible.map((p) => {
+                          const isSelected = activeProvId === p.id;
+                          const isBusy = switchingGlobal === `${currency}:${p.id}`;
+                          return (
+                            <Button
+                              key={p.id}
+                              size="sm"
+                              variant={isSelected ? 'primary' : 'outline'}
+                              disabled={isSelected || Boolean(switchingGlobal)}
+                              onClick={() => void handleSetGlobalProvider(currency, p.id)}
+                              className="justify-between w-full"
+                            >
+                              <span>{p.name}</span>
+                              <span className="font-mono text-[10px] opacity-80">
+                                {isBusy ? 'Switching…' : isSelected ? 'Primary' : 'Set Primary'}
+                              </span>
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </Card>
+        </StaggerItem>
+      )}
     </PageReveal>
   );
 }

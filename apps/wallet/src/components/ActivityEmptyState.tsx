@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAppPalette, hexToRgba } from '../lib/theme';
+import { haptics } from '../lib/haptics';
 import { Typography } from '../constants/typography';
 import { ActivityEmptyVisual } from './ActivityEmptyVisual';
 
@@ -34,7 +35,10 @@ export function ActivityEmptyState({
 
       <View style={styles.actions}>
         <Pressable
-          onPress={onPrimary}
+          onPress={() => {
+            haptics.tap();
+            onPrimary();
+          }}
           accessibilityRole="button"
           style={({ pressed }) => [
             styles.primaryBtn,
@@ -49,7 +53,10 @@ export function ActivityEmptyState({
 
         {onSecondary && secondaryLabel && (
           <Pressable
-            onPress={onSecondary}
+            onPress={() => {
+              haptics.tap();
+              onSecondary();
+            }}
             accessibilityRole="button"
             style={({ pressed }) => [
               styles.secondaryBtn,

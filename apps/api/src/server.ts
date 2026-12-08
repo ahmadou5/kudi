@@ -1,7 +1,8 @@
 import 'dotenv/config';
 import Fastify from 'fastify';
 import { CustodyManager } from '@kudi/chains';
-import { PaymentProviderRegistry } from '@kudi/payment-providers';
+import { PaymentProviderRegistry, GlobalFiatProviderRegistry } from '@kudi/payment-providers';
+import { GlobalFiatCurrency, GlobalFiatProviderId } from '@kudi/types';
 import { PrivyClient } from '@kudi/provider-privy';
 import { AlchemyProvider } from '@kudi/provider-alchemy';
 import { SolanaProvider } from '@kudi/provider-solana';
@@ -186,6 +187,21 @@ const paymentRegistry = new PaymentProviderRegistry({
   bachsSecretKey: apiConfig.BACHS_SECRET_KEY,
   bachsBaseUrl: apiConfig.BACHS_BASE_URL
 });
+const globalFiatRegistry = new GlobalFiatProviderRegistry({
+  bridgeApiKey: apiConfig.BRIDGE_API_KEY,
+  bridgeBaseUrl: apiConfig.BRIDGE_BASE_URL,
+  bvnkApiKey: apiConfig.BVNK_API_KEY,
+  bvnkApiSecret: apiConfig.BVNK_API_SECRET,
+  bvnkBaseUrl: apiConfig.BVNK_BASE_URL,
+  clearJunctionApiKey: apiConfig.CLEAR_JUNCTION_API_KEY,
+  clearJunctionApiPassword: apiConfig.CLEAR_JUNCTION_API_PASSWORD,
+  clearJunctionBaseUrl: apiConfig.CLEAR_JUNCTION_BASE_URL,
+  activeProviders: {
+    USD: apiConfig.ACTIVE_GLOBAL_PROVIDER_USD as GlobalFiatProviderId,
+    GBP: apiConfig.ACTIVE_GLOBAL_PROVIDER_GBP as GlobalFiatProviderId,
+    EUR: apiConfig.ACTIVE_GLOBAL_PROVIDER_EUR as GlobalFiatProviderId,
+  },
+});
 const rateService = new RateService();
 const ledgerService = new LedgerService();
 const payoutReconciler = new PayoutReconcilerService(ledgerService, paymentRegistry);
@@ -197,10 +213,10 @@ const chainRegistryService = new ChainRegistryService(io);
 // Domain Controllers
 const healthController = new HealthController(custodyManager, paymentRegistry, maintenanceService, chainRegistryService, rateService);
 const authController = new AuthController(custodyManager, ledgerService, rateService);
-const balanceController = new BalanceController(ledgerService, rateService);
+const balanceController = new BalanceController(ledgerService, rateService, globalFiatRegistry, io);
 const kycController = new KYCController(ledgerService);
-const payoutController = new PayoutController(paymentRegistry, ledgerService, rateService, chainRegistryService);
-const adminController = new AdminController(custodyManager, paymentRegistry, rateService, maintenanceService, ledgerService, chainRegistryService);
+const payoutController = new PayoutController(paymentRegistry, ledgerService, rateService, chainRegistryService, globalFiatRegistry);
+const adminController = new AdminController(custodyManager, paymentRegistry, rateService, maintenanceService, ledgerService, chainRegistryService, globalFiatRegistry);
 const billsController = new BillsController(ledgerService, rateService);
 const webhooksController = new WebhooksController(ledgerService, rateService, io);
 const depositsController = new DepositsController(depositService, sweepService);
@@ -312,12 +328,27 @@ async function main() {
 
     try {
       const primaryConfig = await prisma.providerConfiguration.findFirst({
-        where: { enabled: true },
+        where: { enabled: true, provider: { in: ['squad', 'bachs', 'paystack'] } },
         orderBy: { priority: 'asc' }
       });
       if (primaryConfig?.provider) {
         paymentRegistry.setActiveProvider(primaryConfig.provider as any);
         server.log.info(`[Startup] Loaded primary payment rail from DB: ${primaryConfig.provider.toUpperCase()}`);
+      }
+
+      const globalConfigs = await prisma.providerConfiguration.findMany({
+        where: { provider: { in: ['global_usd', 'global_gbp', 'global_eur'] }, enabled: true },
+      });
+      for (const cfg of globalConfigs) {
+        const curr = cfg.provider.replace('global_', '').toUpperCase() as GlobalFiatCurrency;
+        if (cfg.name) {
+          try {
+            globalFiatRegistry.setActiveProvider(curr, cfg.name as GlobalFiatProviderId);
+            server.log.info(`[Startup] Loaded ${curr} global rail from DB: ${cfg.name.toUpperCase()}`);
+          } catch {
+            // Ignore invalid stored provider name
+          }
+        }
       }
     } catch (err: any) {
       server.log.warn(`[Startup] Could not load provider configuration from DB: ${err?.message || err}`);

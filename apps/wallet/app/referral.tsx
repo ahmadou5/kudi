@@ -83,7 +83,10 @@ export default function ReferralScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}
@@ -121,7 +124,7 @@ export default function ReferralScreen() {
               Share it with friends so you can send to each other faster
             </Text>
             {isError && (
-              <Pressable onPress={() => refetch()} hitSlop={8} style={styles.retryLink}>
+              <Pressable onPress={() => { haptics.tap(); refetch(); }} hitSlop={8} style={styles.retryLink}>
                 <RotateCcw size={13} color={palette.textSecondary} />
                 <Text style={[Typography.title3, { color: palette.textSecondary, fontSize: 10 }]}>
                   {isRefetching ? 'Retrying…' : "Couldn't load your code. Tap to retry."}
@@ -188,7 +191,7 @@ export default function ReferralScreen() {
               </View>
             ) : isError ? (
               <View style={[styles.groupCard, styles.emptyCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-                <Pressable onPress={() => refetch()} style={styles.emptyWrap}>
+                <Pressable onPress={() => { haptics.tap(); refetch(); }} style={styles.emptyWrap}>
                   <View style={[styles.iconTile, { backgroundColor: tileTint }]}>
                     <RotateCcw size={19} color={palette.textSecondary} strokeWidth={1.9} />
                   </View>

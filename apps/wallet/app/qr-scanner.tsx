@@ -19,6 +19,7 @@ import { Typography } from '../src/constants/typography';
 import { useAppPalette } from '../src/lib/theme';
 import { AppModal, useAppModal } from '../src/components/ui/AppModal';
 import { useRecipientsStore } from '../src/store/recipients.store';
+import { haptics } from '../src/lib/haptics';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const VIEWFINDER_SIZE = Math.min(260, SCREEN_WIDTH * 0.75);
@@ -107,11 +108,13 @@ export default function QRScannerScreen() {
 
   // Toggle Torch/Flashlight
   const handleToggleTorch = () => {
+    haptics.tap();
     setTorchOn((prev) => !prev);
   };
 
   // Pick Image from Gallery
   const handlePickGallery = async () => {
+    haptics.tap();
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
@@ -131,6 +134,7 @@ export default function QRScannerScreen() {
 
   // Paste from Clipboard
   const handlePasteClipboard = async () => {
+    haptics.tap();
     try {
       const text = await Clipboard.getStringAsync();
       if (!text || text.trim().length === 0) {
@@ -161,7 +165,7 @@ export default function QRScannerScreen() {
       <SafeAreaView style={[styles.container, { backgroundColor: '#0A0B0E' }]}>
         <StatusBar barStyle="light-content" />
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.closeBtn} activeOpacity={0.7}>
+          <TouchableOpacity onPress={() => { haptics.tap(); router.back(); }} style={styles.closeBtn} activeOpacity={0.7}>
             <ArrowLeft size={20} color="#FFFFFF" />
           </TouchableOpacity>
           <Text style={[Typography.title2, { color: '#FFFFFF' }]}>Scan QR Code</Text>
@@ -177,7 +181,7 @@ export default function QRScannerScreen() {
             Kudi Wallet needs camera permission to scan Solana & Monad QR codes to make instant transfers.
           </Text>
           
-          <TouchableOpacity style={styles.grantBtn} onPress={requestPermission} activeOpacity={0.8}>
+          <TouchableOpacity style={styles.grantBtn} onPress={() => { haptics.tap(); void requestPermission(); }} activeOpacity={0.8}>
             <Text style={styles.grantBtnText}>Grant Camera Access</Text>
           </TouchableOpacity>
         </View>
@@ -206,7 +210,7 @@ export default function QRScannerScreen() {
       <SafeAreaView style={styles.safeAreaOverlay}>
         {/* Top Bar Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.closeBtn} activeOpacity={0.7}>
+          <TouchableOpacity onPress={() => { haptics.tap(); router.back(); }} style={styles.closeBtn} activeOpacity={0.7}>
             <ArrowLeft size={20} color="#FFFFFF" />
           </TouchableOpacity>
           <Text style={[Typography.title2, { color: '#FFFFFF' }]}>Scan QR Code</Text>

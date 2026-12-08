@@ -1,5 +1,6 @@
 import { Platform, Vibration } from 'react-native';
 import * as Haptics from 'expo-haptics';
+import { usePreferencesStore } from '../store/preferences.store';
 
 type ImpactStyle = 'light' | 'medium' | 'heavy' | 'rigid' | 'soft';
 type NotificationType = 'success' | 'warning' | 'error';
@@ -64,9 +65,11 @@ const androidPulse = (ms: number | number[]) => {
  * `performAndroidHapticsAsync` / `impactAsync` with a short Vibration fallback
  * ensures crisp, consistent tactile feedback on every button press.
  */
+const isHapticsEnabled = () => usePreferencesStore.getState().hapticsEnabled;
+
 export const haptics = {
   tap: () => {
-    if (Platform.OS === 'web') return Promise.resolve();
+    if (Platform.OS === 'web' || !isHapticsEnabled()) return Promise.resolve();
     if (Platform.OS === 'android') {
       const fn = (Haptics as any).performAndroidHapticsAsync;
       const constant = (Haptics as any).AndroidHaptics?.Context_Click ?? (Haptics as any).AndroidHaptics?.Virtual_Key;
@@ -92,7 +95,7 @@ export const haptics = {
     );
   },
   impact: (style: ImpactStyle = 'light') => {
-    if (Platform.OS === 'web') return Promise.resolve();
+    if (Platform.OS === 'web' || !isHapticsEnabled()) return Promise.resolve();
     return Haptics.impactAsync(IMPACT_STYLES[style]).then(
       () => succeeded(`impact:${style}`),
       (err) => {
@@ -102,7 +105,7 @@ export const haptics = {
     );
   },
   notify: (type: NotificationType = 'success') => {
-    if (Platform.OS === 'web') return Promise.resolve();
+    if (Platform.OS === 'web' || !isHapticsEnabled()) return Promise.resolve();
     return Haptics.notificationAsync(NOTIFICATION_TYPES[type]).then(
       () => succeeded(`notify:${type}`),
       (err) => {

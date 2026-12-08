@@ -41,6 +41,7 @@ import { useRecipientsStore, BankRecipient } from '../../src/store/recipients.st
 import { nairaInWords } from '../../src/utils/amountWords';
 import { BankPickerModal, BankLogo } from '../../src/components/wallet/BankPickerModal';
 import { CustomNumericKeypad } from '../../src/components/ui/CustomNumericKeypad';
+import { CurrencyLogo } from '../../src/components/ui/CurrencyLogo';
 import { useAppModal } from '../../src/components/ui/AppModal';
 import { TransactionResultModal } from '../../src/components/TransactionResultModal';
 import { SendHeader } from '../../src/components/send/SendHeader';
@@ -298,6 +299,7 @@ export default function SendNgnScreen() {
 
   // ── Review sheet & Fingerprint / PIN confirmation ──
   const handleOpenReview = () => {
+    haptics.tap();
     setSaveBeneficiary(false);
     setAuthMode('review');
     setBioPrompting(false);
@@ -498,9 +500,7 @@ export default function SendNgnScreen() {
       <SendHeader
         title="Send NGN"
         onBack={handleBack}
-        leading={
-          <Image source={require('../../assets/logos/ngnc.png')} style={{ width: 26, height: 26, borderRadius: 13 }} />
-        }
+        leading={<CurrencyLogo currency="NGN" size={26} />}
       />
 
       <View style={styles.progressRow}>
@@ -509,7 +509,12 @@ export default function SendNgnScreen() {
             key={seg}
             style={styles.progressSeg}
             disabled={seg === 1 && step === 1}
-            onPress={() => seg === 1 && step === 2 && setStep(1)}
+            onPress={() => {
+              if (seg === 1 && step === 2) {
+                haptics.tap();
+                setStep(1);
+              }
+            }}
             activeOpacity={0.7}
             accessibilityRole="progressbar"
             accessibilityLabel={seg === 1 ? 'Amount step' : 'Recipient step'}
@@ -629,7 +634,10 @@ export default function SendNgnScreen() {
             <AmountKeypad onDigit={handleDigit} onDot={handleDot} onBackspace={handleBackspace} />
             <TouchableOpacity
               disabled={!canContinueAmount}
-              onPress={() => setStep(2)}
+              onPress={() => {
+                haptics.tap();
+                setStep(2);
+              }}
               activeOpacity={0.85}
               style={[styles.primaryBtn, { backgroundColor: ctaBg(canContinueAmount) }]}
             >
@@ -649,7 +657,10 @@ export default function SendNgnScreen() {
           >
             <EnterSection index={0}>
               <TouchableOpacity
-                onPress={() => setStep(1)}
+                onPress={() => {
+                  haptics.tap();
+                  setStep(1);
+                }}
                 activeOpacity={0.7}
                 style={styles.recipientAmount}
                 accessibilityRole="button"
@@ -738,7 +749,10 @@ export default function SendNgnScreen() {
                 </View>
 
                 <TouchableOpacity
-                  onPress={() => setBankPickerOpen(true)}
+                  onPress={() => {
+                    haptics.tap();
+                    setBankPickerOpen(true);
+                  }}
                   activeOpacity={0.8}
                   style={[styles.bankSelect, { backgroundColor: insetBg, borderColor: palette.border }]}
                 >
@@ -857,6 +871,7 @@ export default function SendNgnScreen() {
                       <TouchableOpacity
                         key={t}
                         onPress={() => {
+                          haptics.tap();
                           setListTab(t);
                           setShowAll(false);
                         }}
@@ -881,7 +896,7 @@ export default function SendNgnScreen() {
                   })}
                 </View>
                 {list.length > RECENT_PREVIEW ? (
-                  <TouchableOpacity onPress={() => setShowAll((s) => !s)} hitSlop={8}>
+                  <TouchableOpacity onPress={() => { haptics.tap(); setShowAll((s) => !s); }} hitSlop={8}>
                     <Text style={[styles.t3, { fontSize: 12, color: palette.text }]}>
                       {showAll ? 'Show Less' : 'View All'}
                     </Text>
@@ -974,7 +989,10 @@ export default function SendNgnScreen() {
             ) : null}
 
             <TouchableOpacity
-              onPress={() => void triggerFingerprintAuth()}
+              onPress={() => {
+                haptics.tap();
+                void triggerFingerprintAuth();
+              }}
               disabled={submitting || bioPrompting}
               activeOpacity={0.8}
               accessibilityRole="button"
@@ -1141,7 +1159,10 @@ export default function SendNgnScreen() {
               <Text style={[styles.t3, { color: palette.text, fontSize: 14 }]}>Save to beneficiaries</Text>
               <Switch
                 value={saveBeneficiary}
-                onValueChange={setSaveBeneficiary}
+                onValueChange={(val) => {
+                  haptics.tap();
+                  setSaveBeneficiary(val);
+                }}
                 trackColor={{ false: hexToRgba(palette.text, 0.16), true: palette.primary }}
                 thumbColor="#FFFFFF"
               />

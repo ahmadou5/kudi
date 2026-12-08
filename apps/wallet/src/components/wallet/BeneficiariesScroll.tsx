@@ -1,6 +1,7 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useAppPalette } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 import { Typography } from '../../constants/typography';
 import { BankLogo, BankItem } from './BankPickerModal';
 import { ChainLogo } from '../ui/ChainLogo';
@@ -52,8 +53,14 @@ export const BeneficiariesScroll: React.FC<BeneficiariesScrollProps> = ({
         {beneficiaries.map((b) => (
           <TouchableOpacity
             key={b.id}
-            onPress={() => onSelect(b)}
-            onLongPress={() => onLongPress(b.id, b.name)}
+            onPress={() => {
+              haptics.tap();
+              onSelect(b);
+            }}
+            onLongPress={() => {
+              haptics.tap();
+              onLongPress(b.id, b.name);
+            }}
             style={styles.beneficiaryAvatarCard}
           >
             {b.type === 'BANK' ? (

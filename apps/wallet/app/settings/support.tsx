@@ -348,6 +348,7 @@ export default function HelpSupportScreen() {
   };
 
   const handleCreateTicket = async () => {
+    haptics.tap();
     if (!subject.trim() || subject.trim().length < 3) {
       setFormError('Please enter a short subject (at least 3 characters).');
       return;
@@ -428,10 +429,12 @@ export default function HelpSupportScreen() {
   };
 
   const handleOpenWhatsApp = () => {
+    haptics.tap();
     Linking.openURL('https://wa.me/2348000000000?text=Hello%20Kudi%20Support%2C%20I%20need%20assistance');
   };
 
   const handleOpenEmail = () => {
+    haptics.tap();
     Linking.openURL('mailto:support@kudi.app?subject=Kudi%20Support%20Request');
   };
 
@@ -445,7 +448,10 @@ export default function HelpSupportScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           hitSlop={12}
@@ -790,7 +796,14 @@ export default function HelpSupportScreen() {
                     style={[styles.inputInner, { color: palette.text }]}
                   />
                   {subject.length > 0 && (
-                    <Pressable onPress={() => setSubject('')} hitSlop={8} accessibilityLabel="Clear subject">
+                    <Pressable
+                      onPress={() => {
+                        haptics.tap();
+                        setSubject('');
+                      }}
+                      hitSlop={8}
+                      accessibilityLabel="Clear subject"
+                    >
                       <X size={15} color={palette.textSecondary} />
                     </Pressable>
                   )}

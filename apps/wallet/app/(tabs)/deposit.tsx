@@ -28,6 +28,7 @@ import {
 } from '../../src/store/chains.store';
 import { API_BASE_URL } from '../../src/lib/sdk';
 import { EnterSection } from '../../src/lib/animations';
+import { haptics } from '../../src/lib/haptics';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -170,6 +171,7 @@ export default function DepositTab() {
   const [isScanning, setIsScanning] = useState(false);
 
   const handleTriggerRescan = async () => {
+    haptics.tap();
     setIsScanning(true);
     try {
       const res = await fetch(`${API_BASE_URL}/api/v1/deposits/rescan`, { method: 'POST' });
@@ -187,11 +189,13 @@ export default function DepositTab() {
   };
 
   const handleCopy = async (text: string, label: string) => {
+    haptics.tap();
     try { await Clipboard.setStringAsync(text); } catch {}
     modal.alert('Copied!', `${label} copied to clipboard`, 'success');
   };
 
   const handleOpenOnchain = () => {
+    haptics.tap();
     setViewMode('onchain');
     // Auto-select sole token & chain in single-chain mode
     if (tokens.length === 1) {
@@ -201,11 +205,13 @@ export default function DepositTab() {
   };
 
   const handleSelectToken = (token: TokenDefinition) => {
+    haptics.tap();
     setSelectedToken(token.id);
     setSelectedChain(token.defaultChain);
   };
 
   const handleBack = () => {
+    haptics.tap();
     if (viewMode === 'onchain' && selectedToken !== null && tokens.length > 1) {
       setSelectedToken(null);
       return;
@@ -353,7 +359,10 @@ export default function DepositTab() {
             <Text style={[Typography.footnote, { color: palette.textSecondary, marginLeft: 4 }]}>{tokenDef.name}</Text>
             {tokens.length > 1 && (
               <TouchableOpacity
-                onPress={() => setSelectedToken(null)}
+                onPress={() => {
+                  haptics.tap();
+                  setSelectedToken(null);
+                }}
                 style={[styles.changePill, { backgroundColor: hexToRgba(palette.text, 0.15) }]}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
@@ -378,7 +387,10 @@ export default function DepositTab() {
                     return (
                       <TouchableOpacity
                         key={chain.id}
-                        onPress={() => setSelectedChain(chain.id)}
+                        onPress={() => {
+                          haptics.tap();
+                          setSelectedChain(chain.id);
+                        }}
                         activeOpacity={0.8}
                         style={[
                           styles.chainTab,
@@ -411,7 +423,10 @@ export default function DepositTab() {
                     return (
                       <TouchableOpacity
                         key={chain.id}
-                        onPress={() => setSelectedChain(chain.id)}
+                        onPress={() => {
+                          haptics.tap();
+                          setSelectedChain(chain.id);
+                        }}
                         activeOpacity={0.8}
                         style={[
                           styles.chainScrollPill,
@@ -560,7 +575,10 @@ export default function DepositTab() {
             return (
               <TouchableOpacity
                 key={acc.id}
-                onPress={() => setSelectedOffchainAcc(acc.id)}
+                onPress={() => {
+                  haptics.tap();
+                  setSelectedOffchainAcc(acc.id);
+                }}
                 activeOpacity={0.8}
                 style={[
                   styles.chainTab,
@@ -675,7 +693,10 @@ export default function DepositTab() {
 
         <EnterSection index={1}>
           <TouchableOpacity
-            onPress={() => setViewMode('offchain')}
+            onPress={() => {
+              haptics.tap();
+              setViewMode('offchain');
+            }}
             activeOpacity={0.85}
             style={[styles.choiceCard, { backgroundColor: palette.card, borderColor: palette.border }]}
           >
