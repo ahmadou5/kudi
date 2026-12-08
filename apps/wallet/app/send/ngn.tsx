@@ -15,15 +15,21 @@ import {
   View,
 } from 'react-native';
 import { router } from 'expo-router';
+import * as Clipboard from 'expo-clipboard';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
+  Fingerprint,
   Inbox,
+  Landmark,
   RefreshCw,
+  ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import { AmountKeypad } from '../../src/components/send/AmountKeypad';
 import { useAppPalette, hexToRgba, mixColors, readableInk } from '../../src/lib/theme';
@@ -35,6 +41,7 @@ import { useRecipientsStore, BankRecipient } from '../../src/store/recipients.st
 import { nairaInWords } from '../../src/utils/amountWords';
 import { BankPickerModal, BankLogo } from '../../src/components/wallet/BankPickerModal';
 import { CustomNumericKeypad } from '../../src/components/ui/CustomNumericKeypad';
+import { CurrencyLogo } from '../../src/components/ui/CurrencyLogo';
 import { useAppModal } from '../../src/components/ui/AppModal';
 import { TransactionResultModal } from '../../src/components/TransactionResultModal';
 import { SendHeader } from '../../src/components/send/SendHeader';
@@ -45,6 +52,9 @@ import { haptics } from '../../src/lib/haptics';
 import { useSendAuth } from '../../src/hooks/useSendAuth';
 import { EnterSection } from '../../src/lib/animations';
 import { useChainsStore, calculateFiatFeeNGN } from '../../src/store/chains.store';
+import { useAuthStore } from '../../src/store/auth.store';
+
+const TITLE3_FONT = Typography.title3.fontFamily;
 
 const MIN_NGN = 100;
 const MAX_AMOUNT_LENGTH = 9;
@@ -109,10 +119,11 @@ export default function SendNgnScreen() {
   const [listTab, setListTab] = useState<ListTab>('recent');
   const [showAll, setShowAll] = useState(false);
 
-  // Review sheet & inline PIN (identical to onchain.tsx)
+  // Review sheet & inline Fingerprint / PIN
   const [sheetOpen, setSheetOpen] = useState(false);
   const [saveBeneficiary, setSaveBeneficiary] = useState(false);
-  const [pinMode, setPinMode] = useState(false);
+  const [authMode, setAuthMode] = useState<'review' | 'fingerprint' | 'pin'>('review');
+  const [bioPrompting, setBioPrompting] = useState(false);
   const [enteredPin, setEnteredPin] = useState('');
   const [pinError, setPinError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -198,6 +209,7 @@ export default function SendNgnScreen() {
 
   // ── Hardware back: step 2 → step 1 ──
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (step === 2) {
         setStep(1);
@@ -285,29 +297,57 @@ export default function SendNgnScreen() {
     });
   };
 
-  // ── Review sheet & inline PIN (identical to onchain.tsx) ──
+  // ── Review sheet & Fingerprint / PIN confirmation ──
   const handleOpenReview = () => {
+    haptics.tap();
     setSaveBeneficiary(false);
-    setPinMode(false);
+    setAuthMode('review');
+    setBioPrompting(false);
     setEnteredPin('');
     setPinError('');
     setSheetOpen(true);
   };
 
-  const handleSwipeComplete = async () => {
+  const triggerFingerprintAuth = async () => {
+    if (submitting || bioPrompting) return;
     setPinError('');
-    if (bioReady) {
+    setBioPrompting(true);
+    try {
       const bioPin = await authorize('Confirm transfer');
       if (bioPin) {
-        // Biometric approved: send straight from the review sheet — no PIN step.
         await handleConfirmPin(bioPin);
         return;
       }
-      // Cancelled / failed → fall through to the inline PIN pad.
+      setPinError('Fingerprint not verified. Try again or use your PIN.');
+    } finally {
+      setBioPrompting(false);
     }
-    // Show the PIN pad inside the review sheet instead of a second modal.
+  };
+
+  const handleSwipeComplete = async () => {
+    setPinError('');
+    if (bioReady) {
+      setAuthMode('fingerprint');
+      await triggerFingerprintAuth();
+      return;
+    }
+    // Fingerprint unavailable → open the PIN card directly inside the sheet.
     setEnteredPin('');
-    setPinMode(true);
+    setAuthMode('pin');
+  };
+
+  const handlePasteAccount = async () => {
+    haptics.tap();
+    try {
+      const clip = await Clipboard.getStringAsync();
+      const digits = (clip || '').replace(/\D/g, '').slice(0, 10);
+      if (digits.length > 0) {
+        prefilledKey.current = null;
+        setAccountNumber(digits);
+      }
+    } catch {
+      // Ignore clipboard errors
+    }
   };
 
   const handlePinDigit = (digit: string) => {
@@ -359,16 +399,21 @@ export default function SendNgnScreen() {
       if (!res.success && (res.code === 'INVALID_PIN' || /pin/i.test(res.message || ''))) {
         // Wrong PIN — keep the inline PIN pad open so the user can retry immediately.
         setEnteredPin('');
+        setAuthMode('pin');
         setPinError(res.message || 'Incorrect transaction PIN entered');
         return;
       }
 
-      setPinMode(false);
+      setAuthMode('review');
       setEnteredPin('');
       setSheetOpen(false);
       await new Promise((r) => setTimeout(r, 300));
 
       if (res.success) {
+        // Cache verified PIN locally so future transfers can use fingerprint automatically.
+        if (useAuthStore.getState().pin !== pin) {
+          void useAuthStore.getState().cacheLocalPin(pin);
+        }
         const recipient = {
           name: accountName,
           accountNumber: cleanAccount,
@@ -455,9 +500,7 @@ export default function SendNgnScreen() {
       <SendHeader
         title="Send NGN"
         onBack={handleBack}
-        leading={
-          <Image source={require('../../assets/logos/ngnc.png')} style={{ width: 26, height: 26, borderRadius: 13 }} />
-        }
+        leading={<CurrencyLogo currency="NGN" size={26} />}
       />
 
       <View style={styles.progressRow}>
@@ -466,7 +509,12 @@ export default function SendNgnScreen() {
             key={seg}
             style={styles.progressSeg}
             disabled={seg === 1 && step === 1}
-            onPress={() => seg === 1 && step === 2 && setStep(1)}
+            onPress={() => {
+              if (seg === 1 && step === 2) {
+                haptics.tap();
+                setStep(1);
+              }
+            }}
             activeOpacity={0.7}
             accessibilityRole="progressbar"
             accessibilityLabel={seg === 1 ? 'Amount step' : 'Recipient step'}
@@ -586,7 +634,10 @@ export default function SendNgnScreen() {
             <AmountKeypad onDigit={handleDigit} onDot={handleDot} onBackspace={handleBackspace} />
             <TouchableOpacity
               disabled={!canContinueAmount}
-              onPress={() => setStep(2)}
+              onPress={() => {
+                haptics.tap();
+                setStep(2);
+              }}
               activeOpacity={0.85}
               style={[styles.primaryBtn, { backgroundColor: ctaBg(canContinueAmount) }]}
             >
@@ -606,7 +657,10 @@ export default function SendNgnScreen() {
           >
             <EnterSection index={0}>
               <TouchableOpacity
-                onPress={() => setStep(1)}
+                onPress={() => {
+                  haptics.tap();
+                  setStep(1);
+                }}
                 activeOpacity={0.7}
                 style={styles.recipientAmount}
                 accessibilityRole="button"
@@ -621,51 +675,99 @@ export default function SendNgnScreen() {
 
             <EnterSection index={1}>
               <View style={{ gap: 10 }}>
-                <Text style={[styles.groupLabel, { color: hexToRgba(palette.text, 0.45), paddingHorizontal: 0 }]}>
-                  Recipient Bank Account
-                </Text>
+                <View style={styles.fieldHeaderRow}>
+                  <Text style={[styles.groupLabel, { color: hexToRgba(palette.text, 0.45), paddingHorizontal: 0 }]}>
+                    Recipient Bank Account
+                  </Text>
+                  <Text
+                    style={[
+                      styles.t3,
+                      {
+                        fontSize: 11,
+                        color: accountComplete ? palette.success : hexToRgba(palette.text, 0.4),
+                      },
+                    ]}
+                  >
+                    {cleanAccount.length}/10 digits
+                  </Text>
+                </View>
 
-                <TextInput
-                  value={accountNumber}
-                  onChangeText={(t) => {
-                    prefilledKey.current = null;
-                    setAccountNumber(t.replace(/\D/g, '').slice(0, 10));
-                  }}
-                  onFocus={() => setAccountFocused(true)}
-                  onBlur={() => setAccountFocused(false)}
-                  placeholder="Enter 10-digit account number"
-                  placeholderTextColor={placeholder}
-                  keyboardType="number-pad"
-                  maxLength={10}
+                <View
                   style={[
-                    styles.input,
+                    styles.accountInputShell,
                     {
-                      color: palette.text,
                       backgroundColor: insetBg,
                       borderColor: resolveError && accountComplete && selectedBank
                         ? palette.error
-                        : accountFocused
-                          ? palette.text
-                          : palette.border,
+                        : accountComplete && accountName && !isPlaceholderName(accountName)
+                          ? hexToRgba(palette.success, 0.5)
+                          : accountFocused
+                            ? palette.text
+                            : palette.border,
                       borderWidth: accountFocused || (resolveError && accountComplete && selectedBank) ? 1.5 : 1,
                     },
                   ]}
-                />
+                >
+                  <TextInput
+                    value={accountNumber}
+                    onChangeText={(t) => {
+                      prefilledKey.current = null;
+                      setAccountNumber(t.replace(/\D/g, '').slice(0, 10));
+                    }}
+                    onFocus={() => setAccountFocused(true)}
+                    onBlur={() => setAccountFocused(false)}
+                    placeholder="0123456789"
+                    placeholderTextColor={placeholder}
+                    keyboardType="number-pad"
+                    maxLength={10}
+                    style={[styles.accountInputInner, { color: palette.text }]}
+                  />
+                  {accountNumber.length > 0 ? (
+                    <TouchableOpacity
+                      onPress={() => {
+                        haptics.tap();
+                        prefilledKey.current = null;
+                        setAccountNumber('');
+                      }}
+                      hitSlop={8}
+                      accessibilityLabel="Clear account number"
+                      style={[styles.inputActionBtn, { backgroundColor: hexToRgba(palette.text, 0.08) }]}
+                    >
+                      <X size={14} color={palette.textSecondary} />
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      onPress={() => void handlePasteAccount()}
+                      activeOpacity={0.75}
+                      accessibilityLabel="Paste account number"
+                      style={[styles.pastePill, { backgroundColor: palette.card, borderColor: palette.border }]}
+                    >
+                      <ClipboardPaste size={12} color={palette.text} />
+                      <Text style={[styles.t3, { fontSize: 11, color: palette.text }]}>Paste</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
 
                 <TouchableOpacity
-                  onPress={() => setBankPickerOpen(true)}
+                  onPress={() => {
+                    haptics.tap();
+                    setBankPickerOpen(true);
+                  }}
                   activeOpacity={0.8}
                   style={[styles.bankSelect, { backgroundColor: insetBg, borderColor: palette.border }]}
                 >
                   {selectedBank ? (
                     <View style={styles.bankSelected}>
                       <BankLogo name={selectedBank.name} bankCode={selectedBank.code} size={26} />
-                      <Text style={[Typography.body, { color: palette.text, fontWeight: '600' }]} numberOfLines={1}>
+                      <Text style={[styles.t3, { fontSize: 14, color: palette.text, flex: 1 }]} numberOfLines={1}>
                         {shortBankName(selectedBank.name)}
                       </Text>
                     </View>
                   ) : (
-                    <Text style={[Typography.body, { color: placeholder, flex: 1 }]}>Select bank</Text>
+                    <View style={styles.bankSelected}>
+                      <Landmark size={18} color={placeholder} />
+                      <Text style={[styles.t3, { fontSize: 14, color: placeholder, flex: 1 }]}>Select bank</Text>
+                    </View>
                   )}
                   <ChevronDown size={20} color={palette.text} />
                 </TouchableOpacity>
@@ -684,7 +786,7 @@ export default function SendNgnScreen() {
                         style={styles.suggestionRow}
                       >
                         <BankLogo name={b.name} bankCode={b.code} size={34} />
-                        <Text style={[Typography.bodyBold, { color: palette.text }]}>{shortBankName(b.name)}</Text>
+                        <Text style={[styles.t3, { fontSize: 14, color: palette.text }]}>{shortBankName(b.name)}</Text>
                       </TouchableOpacity>
                     ))}
                   </View>
@@ -693,22 +795,29 @@ export default function SendNgnScreen() {
                 {isResolving ? (
                   <View style={[styles.nameBox, { backgroundColor: insetBg, borderColor: palette.border }]}>
                     <ActivityIndicator size="small" color={palette.textSecondary} />
-                    <Text style={[Typography.body, { color: palette.textSecondary }]}>Verifying account…</Text>
+                    <Text style={[styles.t3, { fontSize: 13, color: palette.textSecondary }]}>Verifying account…</Text>
                   </View>
                 ) : accountName && !isPlaceholderName(accountName) && accountComplete && selectedBank ? (
                   <View
                     style={[
-                      styles.nameBox,
+                      styles.verifiedCard,
                       {
-                        backgroundColor: hexToRgba(palette.success, 0.12),
-                        borderColor: isDark ? hexToRgba(palette.success, 0.35) : hexToRgba(palette.success, 0.25),
+                        backgroundColor: hexToRgba(palette.success, isDark ? 0.12 : 0.1),
+                        borderColor: isDark ? hexToRgba(palette.success, 0.35) : hexToRgba(palette.success, 0.28),
                       },
                     ]}
                   >
-                    <CheckCircle2 size={18} color={palette.success} />
-                    <Text style={[Typography.body, { color: palette.success, fontWeight: '700', flex: 1 }]} numberOfLines={2}>
-                      {accountName}
-                    </Text>
+                    <View style={[styles.verifiedIconTile, { backgroundColor: hexToRgba(palette.success, 0.18) }]}>
+                      <CheckCircle2 size={18} color={palette.success} />
+                    </View>
+                    <View style={styles.verifiedCopy}>
+                      <Text style={[styles.t3, { fontSize: 10, letterSpacing: 1, color: hexToRgba(palette.success, 0.85) }]}>
+                        VERIFIED RECIPIENT
+                      </Text>
+                      <Text style={[styles.t3, { fontSize: 14, color: palette.success, lineHeight: 20 }]} numberOfLines={2}>
+                        {accountName}
+                      </Text>
+                    </View>
                   </View>
                 ) : resolveError && accountComplete && selectedBank ? (
                   <View
@@ -721,7 +830,7 @@ export default function SendNgnScreen() {
                     ]}
                   >
                     <AlertTriangle size={16} color={palette.error} />
-                    <Text style={[Typography.footnote, { color: palette.error, fontWeight: '600', flex: 1 }]}>
+                    <Text style={[styles.t3, { fontSize: 12, color: palette.error, flex: 1, lineHeight: 18 }]}>
                       {resolveError}
                     </Text>
                     <TouchableOpacity
@@ -762,6 +871,7 @@ export default function SendNgnScreen() {
                       <TouchableOpacity
                         key={t}
                         onPress={() => {
+                          haptics.tap();
                           setListTab(t);
                           setShowAll(false);
                         }}
@@ -775,8 +885,8 @@ export default function SendNgnScreen() {
                       >
                         <Text
                           style={[
-                            Typography.footnote,
-                            { color: active ? readableInk(palette.primary) : palette.text, fontWeight: '600' },
+                            styles.t3,
+                            { fontSize: 12, color: active ? readableInk(palette.primary) : palette.text },
                           ]}
                         >
                           {t === 'recent' ? 'Recent' : `Saved${savedBank.length > 0 ? ` · ${savedBank.length}` : ''}`}
@@ -786,8 +896,8 @@ export default function SendNgnScreen() {
                   })}
                 </View>
                 {list.length > RECENT_PREVIEW ? (
-                  <TouchableOpacity onPress={() => setShowAll((s) => !s)} hitSlop={8}>
-                    <Text style={[Typography.footnote, { color: palette.text, fontWeight: '600' }]}>
+                  <TouchableOpacity onPress={() => { haptics.tap(); setShowAll((s) => !s); }} hitSlop={8}>
+                    <Text style={[styles.t3, { fontSize: 12, color: palette.text }]}>
                       {showAll ? 'Show Less' : 'View All'}
                     </Text>
                   </TouchableOpacity>
@@ -799,10 +909,10 @@ export default function SendNgnScreen() {
                   <View style={[styles.emptyTile, { backgroundColor: hexToRgba(palette.text, 0.07) }]}>
                     <Inbox size={24} color={palette.textSecondary} />
                   </View>
-                  <Text style={[Typography.body, { color: palette.textSecondary }]}>
+                  <Text style={[styles.t3, { fontSize: 13, color: palette.textSecondary }]}>
                     {listTab === 'recent' ? 'No recent recipients yet' : 'No saved beneficiaries yet'}
                   </Text>
-                  <Text style={[Typography.footnote, { color: hexToRgba(palette.text, 0.4) }]}>
+                  <Text style={[styles.t3, { fontSize: 11, color: hexToRgba(palette.text, 0.4), textAlign: 'center' }]}>
                     {listTab === 'recent'
                       ? 'Bank accounts you send to show up here'
                       : 'Beneficiaries you save after a transfer show up here'}
@@ -820,10 +930,10 @@ export default function SendNgnScreen() {
                       >
                         <BankLogo name={r.bankName} bankCode={r.bankCode} size={38} />
                         <View style={styles.recipientInfo}>
-                          <Text style={[Typography.bodyBold, { color: palette.text }]} numberOfLines={1}>
+                          <Text style={[styles.t3, { fontSize: 14, color: palette.text }]} numberOfLines={1}>
                             {r.name}
                           </Text>
-                          <Text style={[Typography.footnote, { color: palette.textSecondary }]} numberOfLines={1}>
+                          <Text style={[styles.t3, { fontSize: 11, color: palette.textSecondary }]} numberOfLines={1}>
                             {r.bankName} • {r.accountNumber}
                           </Text>
                         </View>
@@ -848,28 +958,111 @@ export default function SendNgnScreen() {
         </KeyboardAvoidingView>
       )}
 
-      {/* ───────────── REVIEW SHEET & INLINE PIN (matches onchain.tsx) ───────────── */}
+      {/* ───────────── REVIEW SHEET, FINGERPRINT & INLINE PIN ───────────── */}
       <SendSheet
         visible={sheetOpen}
         onClose={() => {
           setSheetOpen(false);
-          setPinMode(false);
+          setAuthMode('review');
+          setBioPrompting(false);
           setEnteredPin('');
           setPinError('');
         }}
         locked={submitting}
       >
-        {pinMode ? (
-          // ── Inline PIN pad inside the same sheet ──
-          <>
-            <Text style={[Typography.currencySub, { color: hexToRgba(palette.text, 0.45), textAlign: 'center' }]}>
+        {authMode === 'fingerprint' ? (
+          // ── Fingerprint confirmation card (when biometrics are available) ──
+          <View style={styles.bioCard}>
+            <Text style={[styles.t3, { fontSize: 13, color: hexToRgba(palette.text, 0.5), textAlign: 'center' }]}>
               You are sending
             </Text>
             <Text style={[styles.sheetAmount, { color: palette.text }]}>
               {fmtNgn(numericAmount)}
             </Text>
             {accountName && selectedBank ? (
-              <Text style={[Typography.footnote, { color: palette.textSecondary, textAlign: 'center', marginBottom: 6 }]} numberOfLines={1}>
+              <Text
+                style={[styles.t3, { fontSize: 12, color: palette.textSecondary, textAlign: 'center', marginTop: 4 }]}
+                numberOfLines={1}
+              >
+                {accountName} • {shortBankName(selectedBank.name)}
+              </Text>
+            ) : null}
+
+            <TouchableOpacity
+              onPress={() => {
+                haptics.tap();
+                void triggerFingerprintAuth();
+              }}
+              disabled={submitting || bioPrompting}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm transfer with fingerprint"
+              style={[
+                styles.bioOrb,
+                {
+                  backgroundColor: hexToRgba(palette.primary, 0.14),
+                  borderColor: hexToRgba(palette.primary, 0.4),
+                },
+              ]}
+            >
+              {submitting || bioPrompting ? (
+                <ActivityIndicator size="large" color={palette.primary} />
+              ) : (
+                <Fingerprint size={44} color={palette.primary} strokeWidth={1.6} />
+              )}
+            </TouchableOpacity>
+
+            <Text style={[styles.t3, { fontSize: 15, color: palette.text, textAlign: 'center' }]}>
+              {submitting ? 'Confirming transfer…' : 'Confirm with Fingerprint'}
+            </Text>
+            <Text
+              style={[
+                styles.t3,
+                {
+                  fontSize: 12,
+                  color: pinError ? palette.error : palette.textSecondary,
+                  textAlign: 'center',
+                  lineHeight: 18,
+                  marginTop: 4,
+                  paddingHorizontal: 12,
+                },
+              ]}
+            >
+              {pinError || 'Tap the fingerprint icon above to authorize this transfer'}
+            </Text>
+
+            <TouchableOpacity
+              onPress={() => {
+                haptics.tap();
+                setPinError('');
+                setEnteredPin('');
+                setAuthMode('pin');
+              }}
+              disabled={submitting}
+              activeOpacity={0.75}
+              style={[
+                styles.usePinBtn,
+                { backgroundColor: insetBg, borderColor: palette.border },
+              ]}
+            >
+              <ShieldCheck size={15} color={palette.text} />
+              <Text style={[styles.t3, { fontSize: 13, color: palette.text }]}>Use PIN instead</Text>
+            </TouchableOpacity>
+          </View>
+        ) : authMode === 'pin' ? (
+          // ── Inline PIN card inside the same sheet (fallback when fingerprint is unavailable or skipped) ──
+          <>
+            <Text style={[styles.t3, { fontSize: 13, color: hexToRgba(palette.text, 0.5), textAlign: 'center' }]}>
+              You are sending
+            </Text>
+            <Text style={[styles.sheetAmount, { color: palette.text }]}>
+              {fmtNgn(numericAmount)}
+            </Text>
+            {accountName && selectedBank ? (
+              <Text
+                style={[styles.t3, { fontSize: 12, color: palette.textSecondary, textAlign: 'center', marginBottom: 8, marginTop: 2 }]}
+                numberOfLines={1}
+              >
                 {accountName} • {shortBankName(selectedBank.name)}
               </Text>
             ) : null}
@@ -898,11 +1091,11 @@ export default function SendNgnScreen() {
 
             <View style={styles.sheetErrorSlot} accessibilityLiveRegion="polite">
               {submitting ? (
-                <Text style={[Typography.footnote, { color: palette.textSecondary, textAlign: 'center' }]}>
+                <Text style={[styles.t3, { fontSize: 12, color: palette.textSecondary, textAlign: 'center' }]}>
                   Confirming transfer…
                 </Text>
               ) : pinError ? (
-                <Text style={[Typography.footnote, { color: palette.error, textAlign: 'center' }]}>{pinError}</Text>
+                <Text style={[styles.t3, { fontSize: 12, color: palette.error, textAlign: 'center' }]}>{pinError}</Text>
               ) : null}
             </View>
 
@@ -915,13 +1108,13 @@ export default function SendNgnScreen() {
           </>
         ) : (
           <>
-            <Text style={[Typography.currencySub, { color: hexToRgba(palette.text, 0.45), textAlign: 'center' }]}>
+            <Text style={[styles.t3, { fontSize: 13, color: hexToRgba(palette.text, 0.5), textAlign: 'center' }]}>
               You are sending
             </Text>
             <Text style={[styles.sheetAmount, { color: palette.text }]}>
               {fmtNgn(numericAmount)}
             </Text>
-            <Text style={[Typography.currencySub, styles.sheetWords, { color: palette.textSecondary, fontFamily: Typography.currencySub.fontFamily }]}>
+            <Text style={[styles.t3, styles.sheetWords, { fontSize: 12, color: palette.textSecondary }]}>
               {nairaInWords(numericAmount)}
             </Text>
 
@@ -935,7 +1128,7 @@ export default function SendNgnScreen() {
               ]}
             >
               <AlertTriangle size={20} color={palette.warning} />
-              <Text style={[Typography.body, { color: palette.text, flex: 1 }]}>
+              <Text style={[styles.t3, { fontSize: 12, lineHeight: 18, color: palette.text, flex: 1 }]}>
                 Ensure you confirm all transaction details. Bank transfers are irreversible
               </Text>
             </View>
@@ -963,10 +1156,13 @@ export default function SendNgnScreen() {
             />
 
             <View style={styles.toggleRow}>
-              <Text style={[Typography.bodyBold, { color: palette.text, fontSize: 15 }]}>Save to beneficiaries</Text>
+              <Text style={[styles.t3, { color: palette.text, fontSize: 14 }]}>Save to beneficiaries</Text>
               <Switch
                 value={saveBeneficiary}
-                onValueChange={setSaveBeneficiary}
+                onValueChange={(val) => {
+                  haptics.tap();
+                  setSaveBeneficiary(val);
+                }}
                 trackColor={{ false: hexToRgba(palette.text, 0.16), true: palette.primary }}
                 thumbColor="#FFFFFF"
               />
@@ -974,12 +1170,12 @@ export default function SendNgnScreen() {
 
             <View style={styles.sheetErrorSlot} accessibilityLiveRegion="polite">
               {pinError ? (
-                <Text style={[Typography.footnote, { color: palette.error, textAlign: 'center' }]}>{pinError}</Text>
+                <Text style={[styles.t3, { fontSize: 12, color: palette.error, textAlign: 'center' }]}>{pinError}</Text>
               ) : null}
             </View>
 
             <SwipeToSend
-              label="Swipe to send"
+              label={bioReady ? 'Swipe to verify & send' : 'Swipe to send'}
               onComplete={handleSwipeComplete}
               loading={submitting}
             />
@@ -1046,27 +1242,59 @@ const styles = StyleSheet.create({
   bottom: { marginTop: 'auto', paddingHorizontal: 20, gap: 12 },
 
   // Step 2 – Recipient (matches onchain.tsx)
+  t3: { fontFamily: TITLE3_FONT },
   recipientContent: { paddingHorizontal: 20, paddingTop: 4, gap: 16 },
   recipientAmount: { alignItems: 'center', paddingVertical: 8, gap: 4 },
+  fieldHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
   groupLabel: {
-    fontSize: 12,
-    fontWeight: '600',
+    fontFamily: TITLE3_FONT,
+    fontSize: 11,
     textTransform: 'uppercase',
-    letterSpacing: 0.7,
+    letterSpacing: 1.1,
     paddingHorizontal: 4,
   },
-  input: {
-    height: 52,
+  accountInputShell: {
+    height: 56,
+    borderRadius: 16,
+    paddingLeft: 16,
+    paddingRight: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  accountInputInner: {
+    flex: 1,
+    fontFamily: TITLE3_FONT,
+    fontSize: 16,
+    letterSpacing: 1.6,
+    paddingVertical: 12,
+  },
+  inputActionBtn: {
+    width: 28,
+    height: 28,
     borderRadius: 14,
-    paddingHorizontal: 14,
-    fontSize: 15,
-    fontWeight: '500',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pastePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
   },
   bankSelect: {
-    height: 52,
-    borderRadius: 14,
+    height: 54,
+    borderRadius: 16,
     borderWidth: 1,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -1079,10 +1307,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 12,
+  },
+  verifiedCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  verifiedIconTile: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  verifiedCopy: {
+    flex: 1,
+    gap: 2,
   },
 
   primaryBtn: { height: 54, borderRadius: 999, alignItems: 'center', justifyContent: 'center' },
@@ -1099,11 +1347,11 @@ const styles = StyleSheet.create({
   savedRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
   recipientInfo: { flex: 1, gap: 2 },
 
-  // Review Sheet & Inline PIN (matches onchain.tsx)
+  // Review Sheet, Fingerprint & Inline PIN
   sheetAmount: {
     fontSize: 32,
-    fontWeight: '700',
-    fontFamily: Typography.currencySub.fontFamily,
+    fontFamily: TITLE3_FONT,
+    fontVariant: ['tabular-nums'],
     textAlign: 'center',
     marginTop: 2,
   },
@@ -1119,7 +1367,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   bankValue: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  sheetValue: { fontSize: 14, fontWeight: '600' },
+  sheetValue: { fontFamily: TITLE3_FONT, fontSize: 14 },
   toggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1135,4 +1383,30 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   pinDot: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5 },
+  bioCard: {
+    alignItems: 'center',
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
+  bioOrb: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 22,
+    marginBottom: 16,
+  },
+  usePinBtn: {
+    marginTop: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    height: 46,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
 });

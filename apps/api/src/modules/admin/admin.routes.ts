@@ -87,6 +87,10 @@ export async function adminRoutes(server: FastifyInstance, controller: AdminCont
   server.post('/api/admin/set-active-provider', { preHandler: requireAdmin }, controller.setActiveProvider);
   server.get('/api/v1/admin/rails', { preHandler: requireAdmin }, controller.getPayoutRails);
   server.get('/api/admin/rails', { preHandler: requireAdmin }, controller.getPayoutRails);
+  server.get('/api/v1/admin/global-providers', { preHandler: requireAdmin }, controller.getGlobalProviders);
+  server.get('/api/admin/global-providers', { preHandler: requireAdmin }, controller.getGlobalProviders);
+  server.post('/api/v1/admin/set-global-provider', { preHandler: requireAdmin }, controller.setGlobalProvider);
+  server.post('/api/admin/set-global-provider', { preHandler: requireAdmin }, controller.setGlobalProvider);
   server.get(apiRoutes.admin.exportReconciliationCsv, { preHandler: requireAdmin }, controller.exportReconciliationCSV);
   server.get('/api/admin/reconciliation/export-csv', { preHandler: requireAdmin }, controller.exportReconciliationCSV);
   server.post('/api/v1/admin/broadcast', { preHandler: requireAdmin }, controller.sendBroadcast);

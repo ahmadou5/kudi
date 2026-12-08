@@ -480,7 +480,10 @@ export default function NotificationsFeedScreen() {
     <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.bg }]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => safeGoBack(router)}
+          onPress={() => {
+            haptics.tap();
+            safeGoBack(router);
+          }}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           hitSlop={12}
@@ -865,7 +868,10 @@ export default function NotificationsFeedScreen() {
                 {selectedDetails.cleanTitle}
               </Text>
               <Pressable
-                onPress={() => setSelected(null)}
+                onPress={() => {
+                  haptics.tap();
+                  setSelected(null);
+                }}
                 accessibilityRole="button"
                 accessibilityLabel="Close"
                 hitSlop={12}

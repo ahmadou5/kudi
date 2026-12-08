@@ -12,6 +12,7 @@ import { Wrench, Clock, RefreshCw, ShieldAlert } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useAppPalette } from '../lib/theme';
+import { haptics } from '../lib/haptics';
 import { Typography } from '../constants/typography';
 import { API_BASE_URL, sdk } from '../lib/sdk';
 import { socket } from '../lib/socket';
@@ -211,7 +212,10 @@ export function MaintenanceOverlay() {
           {/* Manual Retry Button with Direct Tactile Feel */}
           <TouchableOpacity
             activeOpacity={0.7}
-            onPress={checkStatus}
+            onPress={() => {
+              haptics.tap();
+              void checkStatus();
+            }}
             disabled={isChecking}
             style={[
               styles.retryButton,

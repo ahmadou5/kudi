@@ -34,6 +34,7 @@ import { sdk } from '../src/lib/sdk';
 import { AppModal, useAppModal } from '../src/components/ui/AppModal';
 import { AnimatedSkeleton } from '../src/components/ui/AnimatedSkeleton';
 import { EnterSection } from '../src/lib/animations';
+import { haptics } from '../src/lib/haptics';
 
 function splitFullName(fullName: string) {
   const parts = fullName.trim().split(/\s+/).filter(Boolean);
@@ -191,6 +192,7 @@ export default function KYCScreen() {
   }, [verificationPending, pulseAnim, rotateAnim]);
 
   const copyToClipboard = async (text: string, label: string) => {
+    haptics.tap();
     try {
       const Clipboard = await import('expo-clipboard');
       await Clipboard.setStringAsync(text);
@@ -278,6 +280,7 @@ export default function KYCScreen() {
   }
 
   const startVerification = async () => {
+    haptics.tap();
     if (!consent) {
       modal.alert('Consent required', 'Please tick the consent box to start verification.', 'warning');
       return;
@@ -325,6 +328,7 @@ export default function KYCScreen() {
   };
 
   const startQuickVerification = () => {
+    haptics.tap();
     if (!consent) {
       modal.alert('Consent required', 'Please tick the consent box to start verification.', 'warning');
       return;
@@ -333,6 +337,7 @@ export default function KYCScreen() {
   };
 
   const handleQuickVerify = async () => {
+    haptics.tap();
     if (!/^\d{11}$/.test(quickIdNumber.trim())) {
       modal.alert('Invalid ID', 'Please enter a valid 11-digit BVN or NIN number.', 'warning');
       return;
@@ -486,7 +491,7 @@ export default function KYCScreen() {
         <View style={styles.headerRow}>
           <Pressable
             style={[styles.backButton, { backgroundColor: palette.card, borderColor: palette.border }]}
-            onPress={() => router.back()}
+            onPress={() => { haptics.tap(); router.back(); }}
           >
             <ArrowLeft size={20} color={palette.text} />
           </Pressable>
@@ -542,7 +547,7 @@ export default function KYCScreen() {
                 Your dedicated account number is being provisioned. It will appear here automatically.
               </Text>
               <Pressable
-                onPress={() => void refetchProfile()}
+                onPress={() => { haptics.tap(); void refetchProfile(); }}
                 style={({ pressed }) => [styles.secondaryAction, { backgroundColor: palette.bg, borderColor: palette.border }, pressed && { opacity: 0.85 }]}
               >
                 <Text style={[styles.secondaryActionText, { color: palette.text }]}>Refresh</Text>
@@ -553,7 +558,7 @@ export default function KYCScreen() {
           {/* Action buttons */}
           {!isTier2 && (
             <Pressable
-              onPress={() => setUpgradeModalVisible(true)}
+              onPress={() => { haptics.tap(); setUpgradeModalVisible(true); }}
               style={({ pressed }) => [
                 styles.primaryAction,
                 { width: '100%', backgroundColor: palette.primary },
@@ -566,7 +571,7 @@ export default function KYCScreen() {
           )}
 
           <Pressable
-            onPress={() => router.back()}
+            onPress={() => { haptics.tap(); router.back(); }}
             style={({ pressed }) => [
               styles.secondaryAction,
               { width: '100%', backgroundColor: palette.bg, borderColor: palette.border },
@@ -601,7 +606,7 @@ export default function KYCScreen() {
                     </Text>
                   </View>
                   <Pressable
-                    onPress={() => setUpgradeModalVisible(false)}
+                    onPress={() => { haptics.tap(); setUpgradeModalVisible(false); }}
                     style={[styles.closeIconButton, { backgroundColor: palette.bg, borderColor: palette.border }]}
                   >
                     <X size={16} color={palette.text} />
@@ -641,7 +646,7 @@ export default function KYCScreen() {
         <View style={styles.headerRow}>
           <Pressable
             style={[styles.backButton, { backgroundColor: palette.card, borderColor: palette.border }]}
-            onPress={() => router.back()}
+            onPress={() => { haptics.tap(); router.back(); }}
           >
             <ArrowLeft size={20} color={palette.text} />
           </Pressable>
@@ -668,6 +673,7 @@ export default function KYCScreen() {
 
             <Pressable
               onPress={async () => {
+                haptics.tap();
                 const res = await refetchProfile();
                 const fresh = res.data?.user;
                 if (fresh?.kycStatus === 'VERIFIED' || fresh?.kycTier === 'TIER_1' || fresh?.kycTier === 'TIER_2') {
@@ -684,6 +690,7 @@ export default function KYCScreen() {
 
             <Pressable
               onPress={() => {
+                haptics.tap();
                 setForceEdit(true);
                 setSubmitted(false);
                 setFlowPhase('intro');
@@ -694,7 +701,7 @@ export default function KYCScreen() {
             </Pressable>
 
             <Pressable
-              onPress={() => router.back()}
+              onPress={() => { haptics.tap(); router.back(); }}
               style={({ pressed }) => [styles.secondaryAction, { width: '100%', backgroundColor: palette.bg, borderColor: palette.border }, pressed && { opacity: 0.85 }]}
             >
               <Text style={[styles.secondaryActionText, { color: palette.text }]}>Back to Settings</Text>
@@ -722,6 +729,7 @@ export default function KYCScreen() {
           <Pressable
             style={[styles.backButton, { backgroundColor: palette.card, borderColor: palette.border }]}
             onPress={() => {
+              haptics.tap();
               pollCancelRef.current = true;
               setFlowPhase('intro');
             }}
@@ -762,7 +770,7 @@ export default function KYCScreen() {
             {checkTimedOut ? (
               <>
                 <Pressable
-                  onPress={() => void runPollingLoop(10, 2500)}
+                  onPress={() => { haptics.tap(); void runPollingLoop(10, 2500); }}
                   disabled={checking}
                   style={({ pressed }) => [
                     styles.primaryAction,
@@ -787,6 +795,7 @@ export default function KYCScreen() {
                 </Pressable>
                 <Pressable
                   onPress={() => {
+                    haptics.tap();
                     pollCancelRef.current = true;
                     setFlowPhase('intro');
                   }}
@@ -798,6 +807,7 @@ export default function KYCScreen() {
             ) : (
               <Pressable
                 onPress={() => {
+                  haptics.tap();
                   pollCancelRef.current = true;
                   setFlowPhase('intro');
                 }}
@@ -826,7 +836,7 @@ export default function KYCScreen() {
         <View style={styles.headerRow}>
           <Pressable
             style={[styles.backButton, { backgroundColor: palette.card, borderColor: palette.border }]}
-            onPress={() => { pollCancelRef.current = true; setFlowPhase('intro'); }}
+            onPress={() => { haptics.tap(); pollCancelRef.current = true; setFlowPhase('intro'); }}
           >
             <ArrowLeft size={20} color={palette.text} />
           </Pressable>
@@ -867,7 +877,7 @@ export default function KYCScreen() {
         <EnterSection index={1}>
           <View style={styles.actionsBlock}>
             <Pressable
-              onPress={() => setConsent((c) => !c)}
+              onPress={() => { haptics.tap(); setConsent((c) => !c); }}
               style={[styles.consentRow, { backgroundColor: consent ? hexToRgba(palette.primary, 0.07) : palette.card }]}
             >
               <View
@@ -919,7 +929,7 @@ export default function KYCScreen() {
             </Pressable>
 
             <Pressable
-              onPress={() => { pollCancelRef.current = true; setFlowPhase('intro'); }}
+              onPress={() => { haptics.tap(); pollCancelRef.current = true; setFlowPhase('intro'); }}
               style={({ pressed }) => [
                 styles.secondaryAction,
                 { width: '100%', backgroundColor: palette.card, borderColor: palette.border },
@@ -948,7 +958,7 @@ export default function KYCScreen() {
       <View style={styles.headerRow}>
         <Pressable
           style={[styles.backButton, { backgroundColor: palette.card, borderColor: palette.border }]}
-          onPress={() => router.back()}
+          onPress={() => { haptics.tap(); router.back(); }}
         >
           <ArrowLeft size={20} color={palette.text} />
         </Pressable>
@@ -991,7 +1001,7 @@ export default function KYCScreen() {
       <EnterSection index={1}>
         <View style={styles.actionsBlock}>
           <Pressable
-            onPress={() => setConsent((c) => !c)}
+            onPress={() => { haptics.tap(); setConsent((c) => !c); }}
             style={[styles.consentRow, { backgroundColor: consent ? hexToRgba(palette.primary, 0.07) : palette.card }]}
           >
             <View
@@ -1066,7 +1076,7 @@ export default function KYCScreen() {
         <View style={[styles.webviewRoot, { backgroundColor: palette.bg, paddingBottom: insets.bottom }]}>
           <View style={[styles.webviewHeader, { backgroundColor: palette.card, borderBottomColor: palette.border, paddingTop: insets.top }]}>
             <Pressable
-              onPress={closeWebviewToPolling}
+              onPress={() => { haptics.tap(); closeWebviewToPolling(); }}
               style={[styles.closeIconButton, { backgroundColor: palette.bg, borderColor: palette.border }]}
             >
               <X size={16} color={palette.text} />
@@ -1134,6 +1144,7 @@ export default function KYCScreen() {
                 <Text style={[styles.webviewOverlaySub, { color: palette.textSecondary }]}>{webviewError}</Text>
                 <Pressable
                   onPress={() => {
+                    haptics.tap();
                     setWebviewError(null);
                     setWebviewLoading(true);
                     setWebviewKey((k) => k + 1);
@@ -1147,7 +1158,7 @@ export default function KYCScreen() {
                   <Text style={styles.primaryActionText}>Try Again</Text>
                 </Pressable>
                 <Pressable
-                  onPress={closeWebviewToPolling}
+                  onPress={() => { haptics.tap(); closeWebviewToPolling(); }}
                   style={({ pressed }) => [
                     styles.secondaryAction,
                     { backgroundColor: palette.bg, borderColor: palette.border },

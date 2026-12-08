@@ -84,6 +84,19 @@ const apiEnvSchema = z
     // Virtual-account provisioning provider (SQUAD | BACHS)
     ACTIVE_PAYMENT_PROVIDER: z.string().optional().default('BACHS'),
 
+    // Global fiat BaaS providers (USD / GBP / EUR virtual accounts & payouts)
+    BRIDGE_API_KEY: z.string().optional(),
+    BRIDGE_BASE_URL: z.string().url().default('https://api.bridge.xyz'),
+    BVNK_API_KEY: z.string().optional(),
+    BVNK_API_SECRET: z.string().optional(),
+    BVNK_BASE_URL: z.string().url().default('https://api.sandbox.bvnk.com'),
+    CLEAR_JUNCTION_API_KEY: z.string().optional(),
+    CLEAR_JUNCTION_API_PASSWORD: z.string().optional(),
+    CLEAR_JUNCTION_BASE_URL: z.string().url().default('https://sandbox.clearjunction.com'),
+    ACTIVE_GLOBAL_PROVIDER_USD: z.string().optional().default('bridge'),
+    ACTIVE_GLOBAL_PROVIDER_GBP: z.string().optional().default('clear_junction'),
+    ACTIVE_GLOBAL_PROVIDER_EUR: z.string().optional().default('clear_junction'),
+
     // Identity verification simulation (never enable in production)
     IDENTITY_SIMULATE: z.string().optional(),
 

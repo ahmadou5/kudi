@@ -16,6 +16,7 @@ import { useAuthStore } from '../../src/store/auth.store';
 import { Typography } from '../../src/constants/typography';
 import { CustomNumericKeypad } from '../../src/components/ui/CustomNumericKeypad';
 import { EnterSection } from '../../src/lib/animations';
+import { haptics } from '../../src/lib/haptics';
 
 /**
  * Shared PIN setup / change screen.
@@ -151,7 +152,10 @@ export default function SetPinScreen() {
           </Text>
           <TouchableOpacity
             style={[styles.doneBtn, { backgroundColor: palette.primary }]}
-            onPress={() => router.back()}
+            onPress={() => {
+              haptics.tap();
+              router.back();
+            }}
             activeOpacity={0.8}
           >
             <CheckCircle2 size={20} color="#FFFFFF" />
@@ -174,7 +178,10 @@ export default function SetPinScreen() {
       {/* Header */}
       <View style={[styles.header, { borderColor: palette.border }]}>
         <TouchableOpacity
-          onPress={() => router.back()}
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
           style={[styles.backBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
           activeOpacity={0.7}
         >

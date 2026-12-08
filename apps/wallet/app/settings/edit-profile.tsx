@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, AtSign, Camera, Lock, Mail, Phone, User } from 'lucide-react-native';
+import { ArrowLeft, AtSign, Camera, Lock, Mail, Phone, RotateCcw, Shuffle, User } from 'lucide-react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { useAuthStore, AuthState } from '../../src/store/auth.store';
@@ -20,6 +20,8 @@ import { Typography } from '../../src/constants/typography';
 import { Spacing } from '../../src/constants/spacing';
 import { AppModal, useAppModal } from '../../src/components/ui/AppModal';
 import { Avatar, userAvatarSeed } from '../../src/components/Avatar';
+import { isBlobatarUrl, toBlobatarUrl } from '../../src/components/Blobatar';
+import { haptics } from '../../src/lib/haptics';
 import { EnterSection } from '../../src/lib/animations';
 
 export default function EditProfileScreen() {
@@ -36,10 +38,28 @@ export default function EditProfileScreen() {
 
   const userEmail = user?.email || 'authenticated.user@kudi.app';
   const userPhone = user?.phoneNumber || 'Not added yet';
+  const hasCustomPhoto = Boolean(avatarUrl) && !isBlobatarUrl(avatarUrl);
+
+  const handleUseBlobatar = () => {
+    haptics.tap();
+    const seed = userAvatarSeed({
+      id: user?.id,
+      fullName: fullName.trim() || user?.fullName,
+      username: username.trim() || user?.username,
+    });
+    setAvatarUrl(toBlobatarUrl(seed));
+  };
+
+  const handleShuffleBlobatar = () => {
+    haptics.tap();
+    const randomSeed = `${userAvatarSeed(user)}-${Math.random().toString(36).slice(2, 7)}`;
+    setAvatarUrl(toBlobatarUrl(randomSeed));
+  };
 
   const modal = useAppModal();
 
   const handlePickAvatar = async () => {
+    haptics.tap();
     try {
       const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permissionResult.granted) {
@@ -73,6 +93,7 @@ export default function EditProfileScreen() {
   };
 
   const handleSave = async () => {
+    haptics.tap();
     if (!fullName.trim()) {
       modal.alert('Required', 'Please enter your full name.', 'warning');
       return;
@@ -117,7 +138,10 @@ export default function EditProfileScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}
@@ -147,11 +171,60 @@ export default function EditProfileScreen() {
                   <Camera size={14} color={palette.bg} strokeWidth={2.2} />
                 </View>
               </Pressable>
-              <Pressable onPress={handlePickAvatar}>
-                <Text style={[Typography.bodyBold, { color: palette.primary, marginTop: 12 }]}>
-                  Change Profile Photo
-                </Text>
-              </Pressable>
+
+              <View style={styles.avatarActionsRow}>
+                <Pressable
+                  onPress={handlePickAvatar}
+                  accessibilityRole="button"
+                  style={({ pressed }) => [
+                    styles.avatarActionPill,
+                    { backgroundColor: palette.bg, borderColor: palette.border },
+                    pressed && { opacity: 0.75 }
+                  ]}
+                >
+                  <Camera size={14} color={palette.text} />
+                  <Text style={[Typography.title3, { color: palette.text, fontSize: 12 }]}>
+                    {hasCustomPhoto ? 'Change Photo' : 'Upload Photo'}
+                  </Text>
+                </Pressable>
+
+                {hasCustomPhoto ? (
+                  <Pressable
+                    onPress={handleUseBlobatar}
+                    accessibilityRole="button"
+                    accessibilityLabel="Use Blobatar"
+                    style={({ pressed }) => [
+                      styles.avatarActionPill,
+                      {
+                        backgroundColor: hexToRgba(palette.primary, 0.14),
+                        borderColor: hexToRgba(palette.primary, 0.35)
+                      },
+                      pressed && { opacity: 0.75 }
+                    ]}
+                  >
+                    <RotateCcw size={14} color={palette.primary} />
+                    <Text style={[Typography.title3, { color: palette.primary, fontSize: 12 }]}>
+                      Use Blobatar
+                    </Text>
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={handleShuffleBlobatar}
+                    accessibilityRole="button"
+                    accessibilityLabel="Shuffle Blobatar"
+                    style={({ pressed }) => [
+                      styles.avatarActionPill,
+                      { backgroundColor: palette.bg, borderColor: palette.border },
+                      pressed && { opacity: 0.75 }
+                    ]}
+                  >
+                    <Shuffle size={14} color={palette.textSecondary} />
+                    <Text style={[Typography.title3, { color: palette.textSecondary, fontSize: 12 }]}>
+                      Shuffle
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
             </View>
           </EnterSection>
 
@@ -317,6 +390,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 3
+  },
+  avatarActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginTop: 16,
+    flexWrap: 'wrap'
+  },
+  avatarActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1
   },
   group: { gap: 8 },
   groupLabel: {

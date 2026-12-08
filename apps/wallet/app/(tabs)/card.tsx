@@ -5,6 +5,7 @@ import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EnterSection } from '../../src/lib/animations';
+import { haptics } from '../../src/lib/haptics';
 
 function AnimatedStackedCards({ activeTab }: { activeTab: 0 | 1 }) {
   const floatY1 = useRef(new Animated.Value(0)).current;
@@ -201,7 +202,10 @@ export default function CardTab() {
           {cards.map((card, idx) => (
             <TouchableOpacity
               key={card.id}
-              onPress={() => setSelectedCard(idx as 0 | 1)}
+              onPress={() => {
+                haptics.tap();
+                setSelectedCard(idx as 0 | 1);
+              }}
               activeOpacity={0.8}
               style={[
                 styles.cardSelectTab,

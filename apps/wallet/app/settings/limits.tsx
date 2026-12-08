@@ -54,7 +54,10 @@ export default function SpendingLimitsScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}

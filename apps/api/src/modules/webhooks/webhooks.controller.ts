@@ -141,8 +141,17 @@ export class WebhooksController {
     const event = body.event || body.event_type || body.Event || (body.channel === 'virtual-account' ? 'virtual-account.credit' : undefined);
     const data = body.data || body.Body || body;
 
-    // Verify signature: supports raw body HMAC-SHA512 and pipe-delimited Squad format
-    if (secretKey && signature) {
+    // Verify signature: fail closed in production if secret or signature is missing
+    if (!secretKey) {
+      if (process.env.NODE_ENV === 'production') {
+        console.error('SQUAD_SECRET_KEY not configured - rejecting Squad webhook in production');
+        return reply.status(401).send(errorResponse('UNAUTHORIZED_WEBHOOK', 'Squad webhook secret not configured'));
+      }
+      console.warn('⚠️ SQUAD_SECRET_KEY not configured in env - operating in Development Verification Mode');
+    } else {
+      if (!signature) {
+        return reply.status(401).send(errorResponse('UNAUTHORIZED_WEBHOOK', 'Missing Squad HMAC Signature'));
+      }
       const rawMatch = this.verifyHmacSignature(rawBody, signature, secretKey);
       let pipeMatch = false;
       if (!rawMatch && data.virtual_account_number) {
@@ -406,20 +415,77 @@ export class WebhooksController {
     return successResponse({ received: true }, 'Bachs webhook processed successfully');
   };
 
+  /**
+   * Privy webhooks use Svix signing:
+   * HMAC-SHA256 of "{svix-id}.{svix-timestamp}.{raw_body}" with base64-decoded secret (after stripping "whsec_").
+   * svix-signature contains space-delimited entries like "v1,<base64sig>".
+   */
+  private verifyPrivySvixSignature(request: FastifyRequest, rawBody: string, secret: string): boolean {
+    if (!secret) {
+      if (process.env.NODE_ENV === 'production') {
+        console.error('PRIVY_WEBHOOK_SIGNING_SECRET not configured - rejecting Privy webhook in production');
+        return false;
+      }
+      console.warn('⚠️ PRIVY_WEBHOOK_SIGNING_SECRET not configured - operating in Development Verification Mode');
+      return true;
+    }
+
+    const svixId = request.headers['svix-id'] as string | undefined;
+    const svixTimestamp = request.headers['svix-timestamp'] as string | undefined;
+    const svixSignature = request.headers['svix-signature'] as string | undefined;
+    if (!svixId || !svixTimestamp || !svixSignature || !rawBody) {
+      return false;
+    }
+
+    const ts = parseInt(svixTimestamp, 10);
+    if (!Number.isFinite(ts) || Math.abs(Date.now() / 1000 - ts) > 300) {
+      return false;
+    }
+
+    const keyBase64 = secret.startsWith('whsec_') ? secret.slice(6) : secret;
+    const keyBytes = Buffer.from(keyBase64, 'base64');
+    const expectedSig = crypto
+      .createHmac('sha256', keyBytes)
+      .update(`${svixId}.${svixTimestamp}.${rawBody}`, 'utf8')
+      .digest('base64');
+
+    const candidates = svixSignature
+      .split(' ')
+      .map((part) => part.trim())
+      .filter((part) => part.startsWith('v1,'))
+      .map((part) => part.slice(3));
+
+    return candidates.some((candidate) => this.timingSafeEquals(expectedSig, candidate));
+  }
+
   public handlePrivyWebhook = async (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as any;
-    const eventType = body.type;
-    const user = body.user || {};
+    const rawBody = this.getRawBody(request);
+    const signingSecret = process.env.PRIVY_WEBHOOK_SIGNING_SECRET?.trim() || '';
 
-    console.log(`📥 Received Privy Webhook Event: ${eventType}`, user);
+    if (!this.verifyPrivySvixSignature(request, rawBody, signingSecret)) {
+      return reply.status(401).send(errorResponse('UNAUTHORIZED_WEBHOOK', 'Invalid Privy webhook signature'));
+    }
 
-    const accepted = await this.reserveWebhookEvent('privy', body.id || user.id, eventType, body);
+    const body = (request.body || {}) as any;
+    const eventType = typeof body.type === 'string' ? body.type : undefined;
+    const user = body.user && typeof body.user === 'object' ? body.user : {};
+    const privyUserId = typeof user.id === 'string' ? user.id.trim() : '';
+    const emailAddress = typeof user.email?.address === 'string' ? user.email.address.trim().toLowerCase() : undefined;
+    const phoneNumber = typeof user.phone?.number === 'string' ? user.phone.number.trim() : undefined;
+
+    console.log(`📥 Received Privy Webhook Event: ${eventType}`, { privyUserId });
+
+    const eventId = typeof body.id === 'string' ? body.id : privyUserId || undefined;
+    const accepted = await this.reserveWebhookEvent('privy', eventId, eventType, body);
     if (!accepted) {
       return successResponse({ received: true, duplicate: true }, 'Duplicate Privy webhook skipped');
     }
 
-    if (eventType === 'user.created' && user.id) {
-      this.ledgerService.registerUser(user.id, user.phone?.number || '', user.email?.address || '');
+    if (eventType === 'user.created' && privyUserId) {
+      const existing = await this.ledgerService.findOrFetchUserByIdentifier(privyUserId, emailAddress, phoneNumber);
+      if (!existing) {
+        this.ledgerService.registerUser(privyUserId, phoneNumber, emailAddress, privyUserId);
+      }
     }
 
     return successResponse({ received: true }, 'Privy webhook processed successfully');

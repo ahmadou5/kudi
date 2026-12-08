@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import { useAppPalette } from '../lib/theme';
+import { haptics } from '../lib/haptics';
 import { Typography } from '../constants/typography';
 import { Spacing } from '../constants/spacing';
 import { useAppModal } from './ui/AppModal';
@@ -45,7 +46,10 @@ export function AppVersionFooter() {
       </Text>
 
       <Pressable
-        onPress={() => void handleCheckForUpdates()}
+        onPress={() => {
+          haptics.tap();
+          void handleCheckForUpdates();
+        }}
         disabled={isSyncing}
         style={({ pressed }) => [styles.updateButton, pressed && { opacity: 0.65 }]}
       >

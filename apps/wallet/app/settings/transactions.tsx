@@ -134,7 +134,10 @@ export default function SettingsTransactionsScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}
@@ -178,7 +181,10 @@ export default function SettingsTransactionsScreen() {
           />
           {query.length > 0 && (
             <Pressable
-              onPress={() => setQuery('')}
+              onPress={() => {
+                haptics.tap();
+                setQuery('');
+              }}
               hitSlop={10}
               accessibilityLabel="Clear search"
             >
@@ -328,7 +334,10 @@ export default function SettingsTransactionsScreen() {
               Deposits, sends and payouts will show up here as soon as they settle.
             </Text>
             <Pressable
-              onPress={() => refetch()}
+              onPress={() => {
+                haptics.tap();
+                refetch();
+              }}
               style={({ pressed }) => [
                 styles.emptyAction,
                 { backgroundColor: palette.bg, borderColor: palette.border },

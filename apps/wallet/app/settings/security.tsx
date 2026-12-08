@@ -15,6 +15,7 @@ import {
 } from '../../src/lib/localAuthentication';
 import { useGlobalAlert } from '../../src/components/ui/AppModal';
 import { EnterSection } from '../../src/lib/animations';
+import { haptics } from '../../src/lib/haptics';
 
 export default function SecurityScreen() {
   const palette = useAppPalette();
@@ -48,6 +49,7 @@ export default function SecurityScreen() {
   }, [refreshBiometrics]);
 
   const handleBiometricsToggle = async (enabled: boolean) => {
+    haptics.tap();
     if (!enabled) {
       setBiometricsEnabled(false);
       return;
@@ -123,7 +125,10 @@ export default function SecurityScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
           accessibilityRole="button"
           accessibilityLabel="Go back"
           hitSlop={12}
@@ -151,7 +156,10 @@ export default function SecurityScreen() {
             <Text style={[styles.groupLabel, { color: hexToRgba(palette.text, 0.45) }]}>AUTHENTICATION</Text>
             <View style={[styles.groupCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
               <Pressable
-                onPress={() => router.push('/settings/set-pin')}
+                onPress={() => {
+                  haptics.tap();
+                  router.push('/settings/set-pin');
+                }}
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.row, pressed && { backgroundColor: hexToRgba(palette.text, 0.05) }]}
               >
@@ -209,7 +217,10 @@ export default function SecurityScreen() {
                 </View>
                 <Switch
                   value={appLockEnabled}
-                  onValueChange={setAppLockEnabled}
+                  onValueChange={(v) => {
+                    haptics.tap();
+                    setAppLockEnabled(v);
+                  }}
                   trackColor={switchTrack}
                   thumbColor="#FFFFFF"
                 />

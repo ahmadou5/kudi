@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Spacing } from '../../constants/spacing';
 import { Typography } from '../../constants/typography';
 import { useAppPalette, readableInk } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 
 type AppModalConfig = {
   visible: boolean;
@@ -137,6 +138,7 @@ export function AppModal({ config, onClose }: Props) {
             {config.secondaryText ? (
               <Pressable
                 onPress={() => {
+                  haptics.tap();
                   onClose();
                   if (config.onSecondaryPress) config.onSecondaryPress();
                 }}
@@ -152,6 +154,7 @@ export function AppModal({ config, onClose }: Props) {
             ) : null}
             <Pressable
               onPress={() => {
+                haptics.tap();
                 onClose();
                 if (config.onPrimaryPress) config.onPrimaryPress();
               }}

@@ -4,6 +4,7 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View
 } from 'react-native';
@@ -23,11 +24,13 @@ import {
   Receipt,
   ShieldCheck,
   TrendingUp,
-  User
+  User,
+  Vibrate
 } from 'lucide-react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { useAuthStore, AuthState } from '../../src/store/auth.store';
+import { usePreferencesStore, PreferencesState } from '../../src/store/preferences.store';
 import { Typography } from '../../src/constants/typography';
 import { Spacing } from '../../src/constants/spacing';
 import { Avatar, userAvatarSeed } from '../../src/components/Avatar';
@@ -39,10 +42,12 @@ type MenuItem = {
   id: string;
   title: string;
   subtitle: string;
-  href: string;
+  href?: string;
   Icon: LucideIcon;
   badge?: string;
   badgeTone?: 'success' | 'warning';
+  toggleValue?: boolean;
+  onToggle?: (value: boolean) => void;
 };
 
 export default function SettingsScreen() {
@@ -50,8 +55,17 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const user = useAuthStore((s: AuthState) => s.user);
   const logout = useAuthStore((s: AuthState) => s.logout);
+  const hapticsEnabled = usePreferencesStore((s: PreferencesState) => s.hapticsEnabled);
+  const setHapticsEnabled = usePreferencesStore((s: PreferencesState) => s.setHapticsEnabled);
 
   const [logoutModalVisible, setLogoutModalVisible] = useState(false);
+
+  const handleToggleHaptics = (enabled: boolean) => {
+    setHapticsEnabled(enabled);
+    if (enabled) {
+      haptics.tap();
+    }
+  };
 
   const rawTier = user?.kycTier;
   const kycTier =
@@ -96,6 +110,14 @@ export default function SettingsScreen() {
       subtitle: 'Push notifications',
       href: '/settings/notifications',
       Icon: Bell
+    },
+    {
+      id: 'haptics',
+      title: 'Haptic feedback',
+      subtitle: 'Tactile feedback on button taps',
+      Icon: Vibrate,
+      toggleValue: hapticsEnabled,
+      onToggle: handleToggleHaptics
     }
   ];
 
@@ -134,6 +156,7 @@ export default function SettingsScreen() {
   ];
 
   const confirmLogout = () => {
+    haptics.impact('medium');
     setLogoutModalVisible(false);
     logout();
     router.replace('/(auth)/welcome');
@@ -144,6 +167,7 @@ export default function SettingsScreen() {
     user?.username ? `${user.username}` : user?.email || 'Authenticated session';
 
   const tileTint = hexToRgba(palette.text, 0.07);
+  const switchTrack = { false: hexToRgba(palette.text, 0.15), true: palette.success };
 
   const renderGroup = (label: string, items: MenuItem[]) => (
     <View style={styles.group}>
@@ -153,12 +177,21 @@ export default function SettingsScreen() {
           const ItemIcon = item.Icon;
           const badgeColor =
             item.badgeTone === 'success' ? palette.success : palette.warning;
+          const isToggle = typeof item.onToggle === 'function';
           return (
             <React.Fragment key={item.id}>
               {index > 0 && <View style={[styles.divider, { backgroundColor: palette.border }]} />}
               <Pressable
-                onPress={() => router.push(item.href as any)}
-                accessibilityRole="button"
+                onPress={() => {
+                  if (isToggle) {
+                    item.onToggle?.(!item.toggleValue);
+                  } else if (item.href) {
+                    haptics.tap();
+                    router.push(item.href as any);
+                  }
+                }}
+                accessibilityRole={isToggle ? 'switch' : 'button'}
+                accessibilityState={isToggle ? { checked: !!item.toggleValue } : undefined}
                 accessibilityLabel={`${item.title}. ${item.subtitle}`}
                 style={({ pressed }) => [
                   styles.row,
@@ -195,7 +228,16 @@ export default function SettingsScreen() {
                   </View>
                 )}
 
-                <ChevronRight size={17} color={hexToRgba(palette.text, 0.35)} />
+                {isToggle ? (
+                  <Switch
+                    value={!!item.toggleValue}
+                    onValueChange={item.onToggle}
+                    trackColor={switchTrack}
+                    thumbColor="#FFFFFF"
+                  />
+                ) : (
+                  <ChevronRight size={17} color={hexToRgba(palette.text, 0.35)} />
+                )}
               </Pressable>
             </React.Fragment>
           );
@@ -208,7 +250,10 @@ export default function SettingsScreen() {
     <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.bg }]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => safeGoBack(router)}
+          onPress={() => {
+            haptics.tap();
+            safeGoBack(router);
+          }}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}
@@ -230,7 +275,10 @@ export default function SettingsScreen() {
         {/* Identity */}
         <EnterSection index={0}>
           <Pressable
-            onPress={() => router.push('/profile')}
+            onPress={() => {
+              haptics.tap();
+              router.push('/profile');
+            }}
             accessibilityRole="button"
             style={({ pressed }) => [
               styles.identityCard,
@@ -305,7 +353,10 @@ export default function SettingsScreen() {
 
             <View style={styles.sheetActions}>
               <Pressable
-                onPress={() => setLogoutModalVisible(false)}
+                onPress={() => {
+                  haptics.tap();
+                  setLogoutModalVisible(false);
+                }}
                 style={({ pressed }) => [
                   styles.sheetButton,
                   { backgroundColor: palette.bg, borderColor: palette.border },

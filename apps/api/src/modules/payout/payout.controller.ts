@@ -1,7 +1,7 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { PaymentProviderRegistry, isPlaceholderAccountName } from '@kudi/payment-providers';
+import { PaymentProviderRegistry, GlobalFiatProviderRegistry, isPlaceholderAccountName } from '@kudi/payment-providers';
 import { ReceiptGenerator } from '@kudi/receipts';
-import { KYCTier, WithdrawalStatus } from '@kudi/types';
+import { GlobalFiatCurrency, KYCTier, WithdrawalStatus } from '@kudi/types';
 import { validateCryptoAddress } from '@kudi/chains-core';
 import { LedgerService } from '../../services/ledgerService';
 import { RateService } from '../../services/rateService';
@@ -21,7 +21,8 @@ export class PayoutController {
     private paymentRegistry: PaymentProviderRegistry,
     private ledgerService: LedgerService,
     private rateService: RateService,
-    private chainRegistryService?: ChainRegistryService
+    private chainRegistryService?: ChainRegistryService,
+    private globalFiatRegistry?: GlobalFiatProviderRegistry
   ) { }
 
   public resolveAccount = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -857,6 +858,124 @@ export class PayoutController {
 
       return reply.status(500).send(errorResponse('CASHOUT_FAILED', err.message || 'Cashout failed', 500));
     }
+  };
+
+  /**
+   * POST /api/v1/payout/global
+   * Executes a standalone-balance USD (ACH/Wire), GBP (FPS), or EUR (SEPA) payout
+   * via the active GlobalFiatProviderRegistry rail (Bridge / BVNK / Clear Junction).
+   */
+  public spendGlobalBank = async (request: FastifyRequest, reply: FastifyReply) => {
+    const authUser = getAuthenticatedUser(request);
+    if (!authUser?.userId) {
+      return reply.status(401).send(errorResponse('UNAUTHORIZED', 'Authentication required', 401));
+    }
+
+    const body = (request.body || {}) as {
+      currency?: string;
+      amount?: number;
+      recipientName?: string;
+      routingNumber?: string;
+      accountNumber?: string;
+      accountType?: 'checking' | 'savings';
+      bankName?: string;
+      sortCode?: string;
+      iban?: string;
+      bic?: string;
+      narration?: string;
+      pin?: string;
+    };
+
+    const currency = String(body.currency || '').toUpperCase() as GlobalFiatCurrency;
+    if (!(['USD', 'GBP', 'EUR'] as GlobalFiatCurrency[]).includes(currency)) {
+      return reply.status(400).send(errorResponse('INVALID_CURRENCY', 'Supported global currencies are USD, GBP, and EUR', 400));
+    }
+
+    const amount = Number(body.amount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return reply.status(400).send(errorResponse('INVALID_AMOUNT', 'Transfer amount must be greater than zero', 400));
+    }
+
+    const recipientName = String(body.recipientName || '').trim();
+    if (recipientName.length < 2) {
+      return reply.status(400).send(errorResponse('INVALID_RECIPIENT', 'Recipient full name is required', 400));
+    }
+
+    // Rail-specific validation
+    if (currency === 'USD') {
+      const routing = String(body.routingNumber || '').replace(/\D/g, '');
+      const acct = String(body.accountNumber || '').replace(/\D/g, '');
+      if (routing.length !== 9 || acct.length < 4) {
+        return reply.status(400).send(errorResponse('INVALID_USD_DETAILS', 'A 9-digit ABA routing number and valid US account number are required', 400));
+      }
+    } else if (currency === 'GBP') {
+      const sort = String(body.sortCode || '').replace(/\D/g, '');
+      const acct = String(body.accountNumber || '').replace(/\D/g, '');
+      if (sort.length !== 6 || acct.length !== 8) {
+        return reply.status(400).send(errorResponse('INVALID_GBP_DETAILS', 'A 6-digit UK sort code and 8-digit account number are required', 400));
+      }
+    } else if (currency === 'EUR') {
+      const iban = String(body.iban || '').replace(/\s+/g, '').toUpperCase();
+      if (iban.length < 15 || iban.length > 34 || !/^[A-Z]{2}[0-9A-Z]+$/.test(iban)) {
+        return reply.status(400).send(errorResponse('INVALID_EUR_DETAILS', 'A valid SEPA IBAN is required', 400));
+      }
+    }
+
+    const user = this.ledgerService.getUser(authUser.userId);
+    if (!user || !verifyPin(body.pin || '', user.pinHash)) {
+      return reply.status(401).send(errorResponse('INVALID_PIN', 'Incorrect transaction PIN entered', 401));
+    }
+
+    if (!this.globalFiatRegistry) {
+      return reply.status(503).send(errorResponse('PROVIDER_UNAVAILABLE', 'Global payout providers are not initialized', 503));
+    }
+
+    const reference = generateReference(`GLB_${currency}`);
+    const debit = await this.ledgerService.debitAssetAsync(authUser.userId, currency, amount, reference, {
+      currency,
+      recipientName,
+      bankName: body.bankName,
+    });
+
+    if (!debit.success) {
+      return reply.status(400).send(errorResponse('INSUFFICIENT_BALANCE', debit.error || `Insufficient ${currency} balance`, 400));
+    }
+
+    const payoutRes = await this.globalFiatRegistry.initiatePayoutWithFailover({
+      reference,
+      currency,
+      amount,
+      recipientName,
+      routingNumber: body.routingNumber ? String(body.routingNumber).replace(/\D/g, '') : undefined,
+      accountNumber: body.accountNumber ? String(body.accountNumber).replace(/\D/g, '') : undefined,
+      accountType: body.accountType || 'checking',
+      bankName: body.bankName,
+      sortCode: body.sortCode ? String(body.sortCode).replace(/\D/g, '') : undefined,
+      iban: body.iban ? String(body.iban).replace(/\s+/g, '').toUpperCase() : undefined,
+      bic: body.bic ? String(body.bic).replace(/\s+/g, '').toUpperCase() : undefined,
+      narration: body.narration,
+    });
+
+    if (payoutRes.status === 'failed') {
+      // Refund standalone currency balance automatically
+      await this.ledgerService.creditAssetAsync(authUser.userId, currency, amount, `${reference}_REFUND`, {
+        reason: payoutRes.message || 'Global payout failed',
+      });
+      return reply.status(502).send(
+        errorResponse('GLOBAL_PAYOUT_FAILED', payoutRes.message || `${currency} transfer could not be completed`, 502)
+      );
+    }
+
+    return successResponse({
+      reference,
+      providerReference: payoutRes.providerReference,
+      provider: payoutRes.provider,
+      status: payoutRes.status,
+      currency,
+      amount: Number(amount.toFixed(2)),
+      newBalance: debit.newBalance,
+      recipientName,
+    });
   };
 }
 

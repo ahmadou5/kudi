@@ -10,6 +10,7 @@ import { AnimatedSkeleton } from '../../src/components/ui/AnimatedSkeleton';
 import { useMajorFxRates, CurrencyRate } from '../../src/hooks/useMajorFxRates';
 import { MAJOR_CURRENCIES } from '../../src/constants/currencies';
 import { EnterSection } from '../../src/lib/animations';
+import { haptics } from '../../src/lib/haptics';
 
 /** ₦ per unit, grouped, always 2 decimals — e.g. ₦1,585.50 */
 const formatNaira = (value: number) =>
@@ -169,7 +170,10 @@ export default function SettingsRatesScreen() {
             We couldn't reach the FX engine. Check your connection and try again.
           </Text>
           <Pressable
-            onPress={() => refetch()}
+            onPress={() => {
+              haptics.tap();
+              refetch();
+            }}
             style={({ pressed }) => [
               styles.retryButton,
               { backgroundColor: palette.text, borderColor: palette.text },
@@ -203,7 +207,10 @@ export default function SettingsRatesScreen() {
     <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.bg }]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}

@@ -11,6 +11,7 @@ import { router } from 'expo-router';
 import { ShieldCheck, Fingerprint, Lock } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppPalette, isLight, hexToRgba, readableInk } from '../lib/theme';
+import { haptics } from '../lib/haptics';
 import { useAuthStore, AuthState } from '../store/auth.store';
 import { usePreferencesStore, PreferencesState } from '../store/preferences.store';
 import { Spacing } from '../constants/spacing';
@@ -179,7 +180,10 @@ export const SecurityPromptCards = () => {
 
           <View style={styles.actions}>
             <Pressable
-              onPress={() => dismiss(activePrompt)}
+              onPress={() => {
+                haptics.tap();
+                dismiss(activePrompt);
+              }}
               disabled={enabling}
               style={({ pressed }) => [
                 styles.secondary,
@@ -196,7 +200,10 @@ export const SecurityPromptCards = () => {
             </Pressable>
 
             <Pressable
-              onPress={() => void handlePrimary()}
+              onPress={() => {
+                haptics.tap();
+                void handlePrimary();
+              }}
               disabled={enabling}
               style={({ pressed }) => [
                 styles.primary,

@@ -570,7 +570,12 @@ export default function SendOnchainScreen() {
             key={seg}
             style={styles.progressSeg}
             disabled={seg === 1 && step === 1}
-            onPress={() => seg === 1 && step === 2 && setStep(1)}
+            onPress={() => {
+              if (seg === 1 && step === 2) {
+                haptics.tap();
+                setStep(1);
+              }
+            }}
             activeOpacity={0.7}
             accessibilityRole="progressbar"
             accessibilityLabel={seg === 1 ? 'Amount step' : 'Recipient step'}
@@ -717,7 +722,10 @@ export default function SendOnchainScreen() {
             <AmountKeypad onDigit={handleDigit} onDot={handleDot} onBackspace={handleBackspace} />
             <TouchableOpacity
               disabled={!canContinueAmount}
-              onPress={() => setStep(2)}
+              onPress={() => {
+                haptics.tap();
+                setStep(2);
+              }}
               activeOpacity={0.85}
               style={[styles.primaryBtn, { backgroundColor: ctaBg(canContinueAmount) }]}
             >
@@ -737,7 +745,10 @@ export default function SendOnchainScreen() {
           >
             <EnterSection index={0}>
               <TouchableOpacity
-                onPress={() => setStep(1)}
+                onPress={() => {
+                  haptics.tap();
+                  setStep(1);
+                }}
                 activeOpacity={0.7}
                 style={styles.recipientAmount}
                 accessibilityRole="button"
@@ -915,6 +926,7 @@ export default function SendOnchainScreen() {
               <TouchableOpacity
                 disabled={!addressValid}
                 onPress={() => {
+                  haptics.tap();
                   setSaveAddress(false);
                   setSheetOpen(true);
                 }}
@@ -1103,7 +1115,10 @@ export default function SendOnchainScreen() {
               <Text style={[Typography.bodyBold, { color: palette.text, fontSize: 15 }]}>Save this address for next time</Text>
               <Switch
                 value={saveAddress}
-                onValueChange={setSaveAddress}
+                onValueChange={(val) => {
+                  haptics.tap();
+                  setSaveAddress(val);
+                }}
                 trackColor={{ false: hexToRgba(palette.text, 0.16), true: palette.primary }}
                 thumbColor="#FFFFFF"
               />

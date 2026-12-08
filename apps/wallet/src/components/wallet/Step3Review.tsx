@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { CheckCircle2 } from 'lucide-react-native';
 import { useAppPalette, hexToRgba, readableInk } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 import { Typography } from '../../constants/typography';
 import { Spacing } from '../../constants/spacing';
 import { BankLogo, BankItem } from './BankPickerModal';
@@ -83,7 +84,10 @@ export const Step3Review: React.FC<Step3ReviewProps> = ({
 
       {/* Send Money Trigger */}
       <TouchableOpacity
-        onPress={onOpenPinModal}
+        onPress={() => {
+          haptics.tap();
+          onOpenPinModal();
+        }}
         style={[styles.primaryButton, { backgroundColor: palette.primary, marginTop: Spacing.md }]}
       >
         <Text style={[styles.primaryButtonText, { color: readableInk(palette.primary) }]}>Send Money</Text>

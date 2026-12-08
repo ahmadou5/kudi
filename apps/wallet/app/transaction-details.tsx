@@ -208,6 +208,7 @@ export default function TransactionDetailsScreen() {
 
     const handleOpenExplorer = () => {
         if (!explorerUrl) return;
+        haptics.tap();
         Linking.openURL(explorerUrl).catch((err) => {
             console.warn('Could not open explorer link:', err);
             Alert.alert('Unable to open link', 'Please check your connection and try again.');

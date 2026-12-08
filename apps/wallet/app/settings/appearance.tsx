@@ -110,7 +110,10 @@ export default function AppearanceScreen() {
     <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.bg }]}>
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            tap();
+            router.back();
+          }}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}

@@ -25,6 +25,7 @@ import { useAuthStore, AuthState } from '../../src/store/auth.store';
 import { useLoginWithEmail, usePrivy } from '@privy-io/expo';
 import { KudiLogo } from '../../src/components/ui/KudiLogo';
 import { useGlobalAlert } from '../../src/components/ui/AppModal';
+import { haptics } from '../../src/lib/haptics';
 
 function AnimatedStackedCards() {
   const palette = useAppPalette();
@@ -156,7 +157,7 @@ export default function WelcomeScreen() {
   const isUnlocked = useAuthStore((s: AuthState) => s.isUnlocked);
 
   const privyLogin = useLoginWithEmail();
-  const { user: privyUser, logout: privyLogout } = usePrivy();
+  const { user: privyUser, logout: privyLogout, getAccessToken } = usePrivy();
   const { showAlert } = useGlobalAlert();
 
   const [step, setStep] = useState<'email' | 'otp'>('email');
@@ -279,6 +280,7 @@ export default function WelcomeScreen() {
   }, [resendTimer]);
 
   const handleSendOTP = async () => {
+    haptics.tap();
     const targetEmail = email.trim().toLowerCase();
 
     if (!targetEmail || !targetEmail.includes('@') || !targetEmail.includes('.')) {
@@ -345,8 +347,10 @@ export default function WelcomeScreen() {
       if (privyLogin?.loginWithCode) {
         const user = await privyLogin.loginWithCode({ code, email: targetEmail });
         const privyUserId = user?.id || `privy_usr_${targetEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const privyToken = (await getAccessToken().catch(() => null)) ?? undefined;
 
         const authRes = await loginWithPrivy({
+          privyToken,
           privyUserId,
           email: targetEmail,
           referralCode: referralCode || undefined
@@ -366,7 +370,9 @@ export default function WelcomeScreen() {
       console.warn('[Privy SDK Verification Warning]', msg);
       // If Privy still reports already logged in, exchange the existing Privy session with our backend
       if (msg.toLowerCase().includes('already logged in') && privyUser?.id) {
+        const privyToken = (await getAccessToken().catch(() => null)) ?? undefined;
         const authRes = await loginWithPrivy({
+          privyToken,
           privyUserId: privyUser.id,
           email: email.trim().toLowerCase(),
           referralCode: referralCode || undefined
@@ -455,6 +461,7 @@ export default function WelcomeScreen() {
         {step === 'otp' ? (
           <TouchableOpacity
             onPress={() => {
+              haptics.tap();
               void clearPendingOtp();
               setStep('email');
               setOtpCode('');
@@ -527,7 +534,7 @@ export default function WelcomeScreen() {
                 style={[Typography.body, styles.inputField, { color: palette.text }]}
               />
               {email.length > 0 && (
-                <TouchableOpacity onPress={() => setEmail('')} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
+                <TouchableOpacity onPress={() => { haptics.tap(); setEmail(''); }} hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
                   <XCircle size={18} color={palette.textSecondary} />
                 </TouchableOpacity>
               )}
@@ -567,7 +574,7 @@ export default function WelcomeScreen() {
               />
               {referralCode.length > 0 && (
                 <TouchableOpacity
-                  onPress={() => setReferralCode('')}
+                  onPress={() => { haptics.tap(); setReferralCode(''); }}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
                   <XCircle size={18} color={palette.textSecondary} />
@@ -606,7 +613,7 @@ export default function WelcomeScreen() {
             </Text>
 
             {/* Segmented 6-Digit OTP Box UI */}
-            <Pressable onPress={() => otpInputRef.current?.focus()} style={styles.otpBoxesRow}>
+            <Pressable onPress={() => { haptics.tap(); otpInputRef.current?.focus(); }} style={styles.otpBoxesRow}>
               {[0, 1, 2, 3, 4, 5].map((index) => {
                 const digit = otpCode[index] || '';
                 const isCurrentBox = otpCode.length === index;
@@ -651,7 +658,7 @@ export default function WelcomeScreen() {
 
             {/* Verify Button */}
             <TouchableOpacity
-              onPress={() => handleVerifyOTP()}
+              onPress={() => { haptics.tap(); void handleVerifyOTP(); }}
               style={[
                 styles.authBtn,
                 {
@@ -687,7 +694,7 @@ export default function WelcomeScreen() {
                 </TouchableOpacity>
               )}
               <Text style={[Typography.caption, { color: palette.textSecondary }]}>•</Text>
-              <TouchableOpacity onPress={() => { void clearPendingOtp(); setStep('email'); setOtpCode(''); }}>
+              <TouchableOpacity onPress={() => { haptics.tap(); void clearPendingOtp(); setStep('email'); setOtpCode(''); }}>
                 <Text style={[Typography.caption, { color: palette.textSecondary, textDecorationLine: 'underline' }]}>
                   Change email
                 </Text>

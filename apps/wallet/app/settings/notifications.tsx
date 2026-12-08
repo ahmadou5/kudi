@@ -62,6 +62,7 @@ export default function NotificationsScreen() {
   }, []);
 
   const handleTogglePush = async (value: boolean) => {
+    haptics.tap();
     setLoading(true);
     try {
       if (value) {
@@ -148,7 +149,10 @@ export default function NotificationsScreen() {
       {/* Header */}
       <View style={styles.header}>
         <Pressable
-          onPress={() => router.back()}
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
           accessibilityRole="button"
           accessibility-label="Go back"
           hitSlop={12}

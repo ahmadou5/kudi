@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { StyleSheet, Text, View, TouchableOpacity, Image, ImageSourcePropType } from 'react-native';
 import { Zap, ArrowDownCircle, ArrowUpCircle, ArrowDown, ArrowUp, Clock, LucideIcon, BadgeAlert, BadgeCheck, BadgeX, ExternalLink } from 'lucide-react-native';
 import { useAppPalette, hexToRgba, readableInk } from '../lib/theme';
+import { haptics } from '../lib/haptics';
 import { Typography } from '../constants/typography';
 import { ChainLogo } from './ui/ChainLogo';
 import { BankLogo } from './wallet/BankPickerModal';
@@ -105,6 +106,7 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
   const isExpanded = isControlled ? expandedId === cardId : localExpanded;
 
   const toggleExpanded = () => {
+    haptics.tap();
     if (isControlled) {
       onToggle(isExpanded ? null : cardId);
     } else {
@@ -135,6 +137,7 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
       : palette.error;
 
   const navigateToDetails = () => {
+    haptics.tap();
     if (onPress) {
       onPress();
     } else {

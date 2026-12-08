@@ -21,6 +21,7 @@ import { useAuthStore } from '../../src/store/auth.store';
 import { sdk } from '../../src/lib/sdk';
 import { AppModal, useAppModal } from '../../src/components/ui/AppModal';
 import { EnterSection } from '../../src/lib/animations';
+import { haptics } from '../../src/lib/haptics';
 
 const NETWORKS = [
   { id: 'MTN', name: 'MTN Nigeria', logo: require('../../assets/logos/mtn.png') },
@@ -41,6 +42,7 @@ export default function AirtimeBillScreen() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handlePurchase = async () => {
+    haptics.tap();
     if (!phoneNumber || phoneNumber.length < 10) {
       modal.alert('Invalid Phone Number', 'Please enter a valid recipient phone number.', 'warning');
       return;
@@ -101,7 +103,7 @@ export default function AirtimeBillScreen() {
       >
       {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+        <TouchableOpacity onPress={() => { haptics.tap(); router.back(); }} style={styles.backBtn}>
           <ArrowLeft size={24} color={palette.text} />
         </TouchableOpacity>
         <Text style={[Typography.title2, { color: palette.text }]}>Buy Airtime</Text>
@@ -123,7 +125,7 @@ export default function AirtimeBillScreen() {
               return (
                 <TouchableOpacity
                   key={net.id}
-                  onPress={() => setSelectedNetwork(net.id)}
+                  onPress={() => { haptics.tap(); setSelectedNetwork(net.id); }}
                   style={[
                     styles.networkCard,
                     {
@@ -175,7 +177,7 @@ export default function AirtimeBillScreen() {
             {['500', '1000', '2000', '5000'].map(val => (
               <TouchableOpacity
                 key={val}
-                onPress={() => setAmountNGN(val)}
+                onPress={() => { haptics.tap(); setAmountNGN(val); }}
                 style={[styles.chip, { backgroundColor: palette.card, borderColor: palette.border }]}
               >
                 <Text style={[Typography.caption, { color: palette.text }]}>₦{val}</Text>

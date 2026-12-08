@@ -1,8 +1,8 @@
 import { randomUUID } from 'crypto';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { CustodyManager, getDripTuning, resolveGasPaymentMode, SelfCustodyProvider, StellarProvider } from '@kudi/chains';
-import { PaymentProviderRegistry } from '@kudi/payment-providers';
-import { PaymentProviderId } from '@kudi/types';
+import { PaymentProviderRegistry, GlobalFiatProviderRegistry } from '@kudi/payment-providers';
+import { GlobalFiatCurrency, GlobalFiatProviderId, PaymentProviderId } from '@kudi/types';
 import { RateService } from '../../services/rateService';
 import { errorResponse, successResponse } from '../../utils/response';
 import { prisma } from '@kudi/database';
@@ -37,7 +37,8 @@ export class AdminController {
     private rateService: RateService,
     private maintenanceService?: MaintenanceService,
     private ledgerService?: LedgerService,
-    private chainRegistryService?: ChainRegistryService
+    private chainRegistryService?: ChainRegistryService,
+    private globalFiatRegistry?: GlobalFiatProviderRegistry
   ) {}
 
   private async recordAdminAudit(request: FastifyRequest, params: { action: string; targetType: string; targetId: string; details?: Record<string, unknown> }): Promise<string | null> {
@@ -986,6 +987,60 @@ export class AdminController {
       activeProviderId: normalized.toUpperCase(),
       activeProvider: normalized,
       message: `Active payout rail successfully switched to ${normalized.toUpperCase()}`
+    });
+  };
+
+  public getGlobalProviders = async (_request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.globalFiatRegistry) {
+      return reply.status(503).send(errorResponse('PROVIDER_UNAVAILABLE', 'Global fiat provider registry not initialized', 503));
+    }
+    return successResponse({
+      activeByCurrency: this.globalFiatRegistry.getActiveMap(),
+      providers: this.globalFiatRegistry.listProviderSummaries(),
+    });
+  };
+
+  public setGlobalProvider = async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!this.globalFiatRegistry) {
+      return reply.status(503).send(errorResponse('PROVIDER_UNAVAILABLE', 'Global fiat provider registry not initialized', 503));
+    }
+    const body = (request.body || {}) as { currency?: string; providerId?: string };
+    const currency = String(body.currency || '').toUpperCase() as GlobalFiatCurrency;
+    const providerId = String(body.providerId || '').toLowerCase() as GlobalFiatProviderId;
+
+    if (!(['USD', 'GBP', 'EUR'] as GlobalFiatCurrency[]).includes(currency)) {
+      return reply.status(400).send(errorResponse('INVALID_CURRENCY', 'Currency must be USD, GBP, or EUR', 400));
+    }
+
+    try {
+      this.globalFiatRegistry.setActiveProvider(currency, providerId);
+    } catch (err: any) {
+      return reply.status(400).send(errorResponse('INVALID_PROVIDER', err?.message || 'Unsupported provider', 400));
+    }
+
+    const dbKey = `global_${currency.toLowerCase()}`;
+    try {
+      await prisma.providerConfiguration.upsert({
+        where: { provider: dbKey },
+        update: { name: providerId, enabled: true, priority: 1 },
+        create: { provider: dbKey, name: providerId, enabled: true, priority: 1 },
+      });
+      await this.recordAdminAudit(request, {
+        action: 'GLOBAL_RAIL_SWITCH',
+        targetType: 'GLOBAL_FIAT_RAIL',
+        targetId: `${currency}:${providerId}`,
+        details: { currency, providerId },
+      });
+    } catch (err: any) {
+      console.warn('[AdminController] DB persist error for global provider:', err?.message || err);
+    }
+
+    return successResponse({
+      currency,
+      providerId,
+      activeByCurrency: this.globalFiatRegistry.getActiveMap(),
+      providers: this.globalFiatRegistry.listProviderSummaries(),
+      message: `${currency} rail switched to ${providerId.toUpperCase()}`,
     });
   };
 

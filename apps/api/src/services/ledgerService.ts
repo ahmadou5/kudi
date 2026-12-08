@@ -1,4 +1,4 @@
-import { KYCStatus, KYCTier, CryptoWithdrawal, WithdrawalStatus } from '@kudi/types';
+import { KYCStatus, KYCTier, CryptoWithdrawal, WithdrawalStatus, MultiCurrencyBalances, WalletAssetCode } from '@kudi/types';
 import { prisma } from '@kudi/database';
 import { hashPin } from '../utils/hash';
 import { sendPushNotification } from '../lib/notifications';
@@ -372,8 +372,9 @@ export class LedgerService {
     const cleanPhone = phoneNumber?.trim();
     const cleanPrivy = privyUserId?.trim();
 
-    // Check if user already exists
-    const existing = this.findUserByPrivyOrEmail(cleanPrivy, cleanEmail, cleanPhone);
+    // Check if user already exists (by ID first, then by identifier)
+    // Never overwrite existing status, role, email, or phoneNumber.
+    const existing = this.users.get(userId) || this.findUserByPrivyOrEmail(cleanPrivy, cleanEmail, cleanPhone);
     if (existing) {
       if (cleanEmail && !existing.email) existing.email = cleanEmail;
       if (cleanPrivy && !existing.privyUserId) existing.privyUserId = cleanPrivy;
@@ -686,6 +687,179 @@ export class LedgerService {
       console.warn('[LedgerService] BalanceAccount read warning:', err?.message || err);
       return this.getBalance(userId);
     }
+  }
+
+  public async getMultiCurrencyBalancesAsync(userId: string): Promise<MultiCurrencyBalances> {
+    const balances: MultiCurrencyBalances = { USDC: 0, NGN: 0, USD: 0, GBP: 0, EUR: 0 };
+    try {
+      const rows: Array<{ asset: string; availableUSDC: number }> = await prisma.$queryRaw`
+        SELECT asset, "availableUSDC"
+        FROM "BalanceAccount"
+        WHERE "userId" = ${userId}
+      `;
+      let hasUsdc = false;
+      for (const row of rows) {
+        const key = String(row.asset || '').toUpperCase() as WalletAssetCode;
+        if (key in balances) {
+          balances[key] = Number(row.availableUSDC) || 0;
+        }
+        if (key === 'USDC') hasUsdc = true;
+      }
+      if (!hasUsdc) {
+        balances.USDC = await this.ensureBalanceAccount(userId);
+      }
+      this.ledger.set(userId, balances.USDC);
+    } catch (err: any) {
+      console.warn('[LedgerService] Multi-currency balance read warning:', err?.message || err);
+      balances.USDC = this.getBalance(userId);
+    }
+    return balances;
+  }
+
+  public async getAssetBalanceAsync(userId: string, asset: WalletAssetCode): Promise<number> {
+    if (asset === 'USDC') return this.getBalanceAsync(userId);
+    const all = await this.getMultiCurrencyBalancesAsync(userId);
+    return all[asset] || 0;
+  }
+
+  public async debitAssetAsync(
+    userId: string,
+    asset: WalletAssetCode,
+    amount: number,
+    referenceId: string,
+    metadata?: Record<string, unknown>
+  ): Promise<{ success: boolean; newBalance: number; error?: string }> {
+    const cleanAmount = Math.round(amount * 100) / 100;
+    if (!(cleanAmount > 0)) return { success: false, newBalance: 0, error: 'Amount must be greater than zero' };
+
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.balanceAccount.findUnique({
+        where: { userId_asset: { userId, asset } },
+      });
+      const current = Number(existing?.availableUSDC ?? 0);
+      if (current + 1e-9 < cleanAmount) {
+        return { success: false, newBalance: current, error: `Insufficient ${asset} balance` };
+      }
+      const next = Math.max(0, Math.round((current - cleanAmount) * 100) / 100);
+      await tx.balanceAccount.upsert({
+        where: { userId_asset: { userId, asset } },
+        update: { availableUSDC: next, version: { increment: 1 } },
+        create: { userId, asset, availableUSDC: next, reservedUSDC: 0 },
+      });
+      if (asset === 'USDC') this.ledger.set(userId, next);
+      await this.createLedgerEntry({
+        userId,
+        type: `${asset}_DEBIT`,
+        amountUSDC: -cleanAmount,
+        resultingBalanceUSDC: next,
+        referenceId,
+        metadata: JSON.stringify({ asset, ...(metadata || {}) }),
+      });
+      return { success: true, newBalance: next };
+    });
+  }
+
+  public async creditAssetAsync(
+    userId: string,
+    asset: WalletAssetCode,
+    amount: number,
+    referenceId: string,
+    metadata?: Record<string, unknown>
+  ): Promise<number> {
+    const cleanAmount = Math.round(amount * 100) / 100;
+    if (!(cleanAmount > 0)) return this.getAssetBalanceAsync(userId, asset);
+
+    return prisma.$transaction(async (tx) => {
+      const existing = await tx.balanceAccount.findUnique({
+        where: { userId_asset: { userId, asset } },
+      });
+      const current = Number(existing?.availableUSDC ?? 0);
+      const next = Math.round((current + cleanAmount) * 100) / 100;
+      await tx.balanceAccount.upsert({
+        where: { userId_asset: { userId, asset } },
+        update: { availableUSDC: next, version: { increment: 1 } },
+        create: { userId, asset, availableUSDC: next, reservedUSDC: 0 },
+      });
+      if (asset === 'USDC') this.ledger.set(userId, next);
+      await this.createLedgerEntry({
+        userId,
+        type: `${asset}_CREDIT`,
+        amountUSDC: cleanAmount,
+        resultingBalanceUSDC: next,
+        referenceId,
+        metadata: JSON.stringify({ asset, ...(metadata || {}) }),
+      });
+      return next;
+    });
+  }
+
+  public async convertCurrencyAsync(params: {
+    userId: string;
+    fromAsset: WalletAssetCode;
+    toAsset: WalletAssetCode;
+    fromAmount: number;
+    toAmount: number;
+    rate: number;
+    reference: string;
+  }): Promise<{ success: boolean; balances?: MultiCurrencyBalances; error?: string }> {
+    const { userId, fromAsset, toAsset, rate, reference } = params;
+    const cleanFrom = Math.round(params.fromAmount * 100) / 100;
+    const cleanTo = Math.round(params.toAmount * 100) / 100;
+    if (!(cleanFrom > 0) || !(cleanTo > 0)) {
+      return { success: false, error: 'Conversion amount must be greater than zero' };
+    }
+    if (fromAsset === toAsset) {
+      return { success: false, error: 'Source and destination currencies must differ' };
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const src = await tx.balanceAccount.findUnique({
+        where: { userId_asset: { userId, asset: fromAsset } },
+      });
+      const srcBal = Number(src?.availableUSDC ?? 0);
+      if (srcBal + 1e-9 < cleanFrom) {
+        return { ok: false as const, error: `Insufficient ${fromAsset} balance` };
+      }
+
+      const nextSrc = Math.max(0, Math.round((srcBal - cleanFrom) * 100) / 100);
+      await tx.balanceAccount.upsert({
+        where: { userId_asset: { userId, asset: fromAsset } },
+        update: { availableUSDC: nextSrc, version: { increment: 1 } },
+        create: { userId, asset: fromAsset, availableUSDC: nextSrc, reservedUSDC: 0 },
+      });
+
+      const dst = await tx.balanceAccount.findUnique({
+        where: { userId_asset: { userId, asset: toAsset } },
+      });
+      const dstBal = Number(dst?.availableUSDC ?? 0);
+      const nextDst = Math.round((dstBal + cleanTo) * 100) / 100;
+      await tx.balanceAccount.upsert({
+        where: { userId_asset: { userId, asset: toAsset } },
+        update: { availableUSDC: nextDst, version: { increment: 1 } },
+        create: { userId, asset: toAsset, availableUSDC: nextDst, reservedUSDC: 0 },
+      });
+
+      if (fromAsset === 'USDC') this.ledger.set(userId, nextSrc);
+      if (toAsset === 'USDC') this.ledger.set(userId, nextDst);
+
+      return { ok: true as const, nextSrc, nextDst };
+    });
+
+    if (!result.ok) {
+      return { success: false, error: result.error };
+    }
+
+    await this.createLedgerEntry({
+      userId,
+      type: 'FX_CONVERT',
+      amountUSDC: fromAsset === 'USDC' ? -cleanFrom : toAsset === 'USDC' ? cleanTo : 0,
+      resultingBalanceUSDC: await this.getBalanceAsync(userId),
+      referenceId: reference,
+      metadata: JSON.stringify({ fromAsset, toAsset, fromAmount: cleanFrom, toAmount: cleanTo, rate }),
+    });
+
+    const balances = await this.getMultiCurrencyBalancesAsync(userId);
+    return { success: true, balances };
   }
 
   public setBalance(userId: string, newBalance: number): void {

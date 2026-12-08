@@ -22,6 +22,7 @@ import { useDepositRequestStore } from '../../src/store/deposit-request.store';
 import { SecurityPromptCards } from '../../src/components/SecurityPromptCards';
 import { useLoader } from '../../src/store/loader.store';
 import { EnterSection } from '../../src/lib/animations';
+import { haptics } from '../../src/lib/haptics';
 
 export default function HomeTab() {
   const palette = useAppPalette();
@@ -31,6 +32,7 @@ export default function HomeTab() {
   const requestDeposit = useDepositRequestStore((s) => s.requestDeposit);
   const {
     balanceUSDC,
+    balances,
     rateNGN,
     transactions,
     userId,
@@ -113,7 +115,13 @@ export default function HomeTab() {
       <View style={styles.fixedHeaderSection}>
         <Header onOpenScanner={() => router.push('/qr-scanner')} />
         <EnterSection index={0}>
-          <BalanceCarousel balanceUSDC={balanceUSDC} rateNGN={rateNGN} depositNotification={depositNotification} isLoading={isBalanceLoading && parseFloat(balanceUSDC) === 0} />
+          <BalanceCarousel
+            balanceUSDC={balanceUSDC}
+            balances={balances}
+            rateNGN={rateNGN}
+            depositNotification={depositNotification}
+            isLoading={isBalanceLoading && parseFloat(balanceUSDC) === 0}
+          />
         </EnterSection>
         <EnterSection index={1}>
           <View style={{ paddingHorizontal: 14 }}>
@@ -126,7 +134,10 @@ export default function HomeTab() {
               Recent Activity
             </Text>
             <TouchableOpacity
-              onPress={() => router.push('/(tabs)/history')}
+              onPress={() => {
+                haptics.tap();
+                router.push('/(tabs)/history');
+              }}
               style={styles.viewAllBtn}
               activeOpacity={0.7}
             >

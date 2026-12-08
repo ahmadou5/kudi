@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Pressable, View, StyleSheet } from 'react-native';
 import { useAppPalette } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 
 type FlowProgressDotsProps = {
   currentStep: number;
@@ -69,7 +70,10 @@ export function FlowProgressDots({ currentStep, totalSteps, onStepPress, color }
           <Pressable
             key={step}
             disabled={!interactive}
-            onPress={() => onStepPress?.(step)}
+            onPress={() => {
+              haptics.tap();
+              onStepPress?.(step);
+            }}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
             <Animated.View

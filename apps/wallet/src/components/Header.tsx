@@ -3,6 +3,7 @@ import { StyleSheet, View, TouchableOpacity } from 'react-native';
 import { router } from 'expo-router';
 import { Bell, Sun, Moon, Scan, Settings } from 'lucide-react-native';
 import { useAppPalette, hexToRgba, readableInk } from '../lib/theme';
+import { haptics } from '../lib/haptics';
 import { usePreferencesStore, PreferencesState } from '../store/preferences.store';
 import { Typography } from '../constants/typography';
 
@@ -34,6 +35,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenScanner, onOpenProfile }) 
 
 
   const handleProfile = () => {
+    haptics.tap();
     if (onOpenProfile) {
       onOpenProfile();
     } else {
@@ -42,6 +44,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenScanner, onOpenProfile }) 
   };
 
   const handleScanner = () => {
+    haptics.tap();
     if (onOpenScanner) {
       onOpenScanner();
     } else {
@@ -50,6 +53,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenScanner, onOpenProfile }) 
   };
 
   const handleSettings = () => {
+    haptics.tap();
     router.push('/settings');
   };
 
@@ -111,7 +115,10 @@ export const Header: React.FC<HeaderProps> = ({ onOpenScanner, onOpenProfile }) 
         {/* Notifications Bell Button — badge count comes from the shared
             notifications cache, so it clears as soon as the feed marks read */}
         <TouchableOpacity
-          onPress={() => router.push('/notifications')}
+          onPress={() => {
+            haptics.tap();
+            router.push('/notifications');
+          }}
           style={[styles.iconBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
           activeOpacity={0.7}
         >

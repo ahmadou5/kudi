@@ -64,6 +64,7 @@ export interface AuthState {
   lock: () => void;
   verifyPin: (inputPin: string) => boolean;
   setPin: (newPin: string) => Promise<void>;
+  cacheLocalPin: (verifiedPin: string) => Promise<void>;
   clearPin: () => Promise<void>;
 }
 
@@ -412,6 +413,14 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     } else {
       set({ pin: newPin, hasPin: true });
     }
+  },
+
+  cacheLocalPin: async (verifiedPin: string) => {
+    if (verifiedPin.length !== 4) return;
+    const currentUser = get().user;
+    await setSecureItem(pinStorageKey(currentUser?.id || 'unknown'), verifiedPin);
+    await deleteSecureItem('kudi_user_pin');
+    set({ pin: verifiedPin, hasPin: true });
   },
 
   clearPin: async () => {

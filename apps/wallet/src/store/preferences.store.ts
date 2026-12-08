@@ -14,6 +14,7 @@ export interface PreferencesState {
   biometricsEnabled: boolean;
   txAlertsEnabled: boolean;
   securityAlertsEnabled: boolean;
+  hapticsEnabled: boolean;
   isLoading: boolean;
   hydrate: () => Promise<void>;
   setThemeMode: (mode: ThemeMode) => void;
@@ -24,6 +25,7 @@ export interface PreferencesState {
   setBiometricsEnabled: (enabled: boolean) => void;
   setTxAlertsEnabled: (enabled: boolean) => void;
   setSecurityAlertsEnabled: (enabled: boolean) => void;
+  setHapticsEnabled: (enabled: boolean) => void;
 }
 
 const KEYS = {
@@ -34,7 +36,8 @@ const KEYS = {
   surface: 'kudi_pref_surface',
   cardTint: 'kudi_pref_card_tint',
   txAlerts: 'kudi_pref_tx_alerts',
-  securityAlerts: 'kudi_pref_security_alerts'
+  securityAlerts: 'kudi_pref_security_alerts',
+  haptics: 'kudi_pref_haptics'
 } as const;
 
 const getSecureItem = async (key: string): Promise<string | null> => {
@@ -73,26 +76,38 @@ export const usePreferencesStore = create<PreferencesState>()((set) => ({
   biometricsEnabled: false,
   txAlertsEnabled: true,
   securityAlertsEnabled: true,
+  hapticsEnabled: true,
   isLoading: true,
 
   hydrate: async () => {
     try {
-      const [storedAppLock, storedBiometrics, storedTheme, storedAccent, storedSurface, storedTint, storedTxAlerts, storedSecurityAlerts] =
-        await Promise.all([
-          getSecureItem(KEYS.appLock),
-          getSecureItem(KEYS.biometrics),
-          getSecureItem(KEYS.theme),
-          getSecureItem(KEYS.accent),
-          getSecureItem(KEYS.surface),
-          getSecureItem(KEYS.cardTint),
-          getSecureItem(KEYS.txAlerts),
-          getSecureItem(KEYS.securityAlerts)
-        ]);
+      const [
+        storedAppLock,
+        storedBiometrics,
+        storedTheme,
+        storedAccent,
+        storedSurface,
+        storedTint,
+        storedTxAlerts,
+        storedSecurityAlerts,
+        storedHaptics
+      ] = await Promise.all([
+        getSecureItem(KEYS.appLock),
+        getSecureItem(KEYS.biometrics),
+        getSecureItem(KEYS.theme),
+        getSecureItem(KEYS.accent),
+        getSecureItem(KEYS.surface),
+        getSecureItem(KEYS.cardTint),
+        getSecureItem(KEYS.txAlerts),
+        getSecureItem(KEYS.securityAlerts),
+        getSecureItem(KEYS.haptics)
+      ]);
       set({
         appLockEnabled: storedAppLock === null ? true : storedAppLock === 'true',
         biometricsEnabled: storedBiometrics === 'true',
         txAlertsEnabled: storedTxAlerts === null ? true : storedTxAlerts === 'true',
         securityAlertsEnabled: storedSecurityAlerts === null ? true : storedSecurityAlerts === 'true',
+        hapticsEnabled: storedHaptics === null ? true : storedHaptics === 'true',
         themeMode: isThemeMode(storedTheme) ? (storedTheme as ThemeMode) : 'dark',
         accentId: ACCENTS.some((option) => option.id === storedAccent)
           ? (storedAccent as AccentId)
@@ -149,5 +164,10 @@ export const usePreferencesStore = create<PreferencesState>()((set) => ({
   setSecurityAlertsEnabled: (securityAlertsEnabled: boolean) => {
     set({ securityAlertsEnabled });
     void setSecureItem(KEYS.securityAlerts, String(securityAlertsEnabled));
+  },
+
+  setHapticsEnabled: (hapticsEnabled: boolean) => {
+    set({ hapticsEnabled });
+    void setSecureItem(KEYS.haptics, String(hapticsEnabled));
   }
 }));

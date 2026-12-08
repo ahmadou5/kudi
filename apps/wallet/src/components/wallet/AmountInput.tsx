@@ -3,6 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, TextInput, View, TouchableOpacity }
 import { Spacing } from '../../constants/spacing';
 import { Typography } from '../../constants/typography';
 import { useAppPalette } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 import { CustomNumericKeypad } from '../ui/CustomNumericKeypad';
 
 type AmountInputProps = {
@@ -59,7 +60,10 @@ export function AmountInput({
           {presetChips.map((chip) => (
             <TouchableOpacity
               key={chip.label}
-              onPress={() => onPresetSelect?.(chip.amount)}
+              onPress={() => {
+                haptics.tap();
+                onPresetSelect?.(chip.amount);
+              }}
               style={[styles.presetChip, { backgroundColor: palette.bg, borderColor: palette.border }]}
             >
               <Text style={[styles.presetChipText, { color: palette.text }]}>{chip.label}</Text>
@@ -84,7 +88,13 @@ export function AmountInput({
                 <Text style={[styles.sheetTitle, { color: palette.text }]}>
                   {label}: {currencySymbol}{value || '0.00'}
                 </Text>
-                <Pressable onPress={() => setFocused(false)} style={[styles.doneBtn, { backgroundColor: palette.primary }]}>
+                <Pressable
+                  onPress={() => {
+                    haptics.tap();
+                    setFocused(false);
+                  }}
+                  style={[styles.doneBtn, { backgroundColor: palette.primary }]}
+                >
                   <Text style={styles.doneBtnText}>Done</Text>
                 </Pressable>
               </View>

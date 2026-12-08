@@ -2,6 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Banknote, AlertTriangle } from 'lucide-react-native';
 import { useAppPalette, hexToRgba, readableInk } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 import { Typography } from '../../constants/typography';
 import { Spacing } from '../../constants/spacing';
 import { AmountInput } from './AmountInput';
@@ -98,7 +99,10 @@ export const Step2Amount: React.FC<Step2AmountProps> = ({
 
       {/* Review Transfer Action */}
       <TouchableOpacity
-        onPress={onContinueToReview}
+        onPress={() => {
+          haptics.tap();
+          onContinueToReview();
+        }}
         disabled={!isAmountValid}
         style={[
           styles.primaryButton,

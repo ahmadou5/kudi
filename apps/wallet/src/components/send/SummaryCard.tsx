@@ -86,25 +86,23 @@ const styles = StyleSheet.create({
     paddingTop: 14,
   },
   label: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 13,
     flexShrink: 1,
   },
   value: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 14,
-    fontWeight: '600',
     flexShrink: 1,
     textAlign: 'right',
     fontVariant: ['tabular-nums'],
   },
   totalLabel: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 15,
-
   },
   totalValue: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 15,
     textAlign: 'right',
     fontVariant: ['tabular-nums'],

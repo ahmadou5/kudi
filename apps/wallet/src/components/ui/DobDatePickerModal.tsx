@@ -11,6 +11,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Spacing } from '../../constants/spacing';
 import { Typography } from '../../constants/typography';
 import { hexToRgba, useAppPalette } from '../../lib/theme';
+import { haptics } from '../../lib/haptics';
 
 type DobDatePickerModalProps = {
   visible: boolean;
@@ -111,11 +112,23 @@ export function DobDatePickerModal({
 
           {/* Header */}
           <View style={[styles.header, { borderBottomColor: palette.border }]}>
-            <Pressable onPress={onClose} hitSlop={12}>
+            <Pressable
+              onPress={() => {
+                haptics.tap();
+                onClose();
+              }}
+              hitSlop={12}
+            >
               <Text style={[styles.btnText, { color: palette.textSecondary }]}>Cancel</Text>
             </Pressable>
             <Text style={[styles.title, { color: palette.text }]}>Date of Birth</Text>
-            <Pressable onPress={handleConfirm} hitSlop={12}>
+            <Pressable
+              onPress={() => {
+                haptics.tap();
+                handleConfirm();
+              }}
+              hitSlop={12}
+            >
               <Text style={[styles.btnText, { color: palette.primary, fontFamily: Typography.currencySub.fontFamily }]}>Done</Text>
             </Pressable>
           </View>
@@ -134,7 +147,10 @@ export function DobDatePickerModal({
                   const active = item === selectedDay;
                   return (
                     <Pressable
-                      onPress={() => setSelectedDay(item)}
+                      onPress={() => {
+                        haptics.tap();
+                        setSelectedDay(item);
+                      }}
                       style={[
                         styles.itemRow,
                         active && { backgroundColor: hexToRgba(palette.primary, 0.14), borderRadius: 10 }
@@ -161,7 +177,10 @@ export function DobDatePickerModal({
                   const active = item.value === selectedMonth;
                   return (
                     <Pressable
-                      onPress={() => setSelectedMonth(item.value)}
+                      onPress={() => {
+                        haptics.tap();
+                        setSelectedMonth(item.value);
+                      }}
                       style={[
                         styles.itemRow,
                         active && { backgroundColor: hexToRgba(palette.primary, 0.14), borderRadius: 10 }
@@ -188,7 +207,10 @@ export function DobDatePickerModal({
                   const active = item === selectedYear;
                   return (
                     <Pressable
-                      onPress={() => setSelectedYear(item)}
+                      onPress={() => {
+                        haptics.tap();
+                        setSelectedYear(item);
+                      }}
                       style={[
                         styles.itemRow,
                         active && { backgroundColor: hexToRgba(palette.primary, 0.14), borderRadius: 10 }

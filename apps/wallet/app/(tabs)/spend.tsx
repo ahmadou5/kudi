@@ -31,6 +31,7 @@ import { Beneficiary } from '../../src/components/wallet/BeneficiariesScroll';
 import { ChainLogo } from '../../src/components/ui/ChainLogo';
 import { NIGERIAN_BANKS } from '../../src/constants/banks';
 import { EnterSection } from '../../src/lib/animations';
+import { haptics } from '../../src/lib/haptics';
 
 type SpendType = 'select' | 'offchain' | 'onchain';
 type OffchainSubMode = 'BANK' | 'INTERAPP';
@@ -106,6 +107,7 @@ export default function SpendTab() {
   }, [bankCode]);
 
   const handleBack = () => {
+    haptics.tap();
     if (spendType !== 'select' && step > 1) {
       setStep((prev) => (prev - 1) as FlowStep);
       return;
@@ -465,7 +467,10 @@ export default function SpendTab() {
               {spendType === 'offchain' ? (
                 <View style={styles.chainTabRow}>
                   <TouchableOpacity
-                    onPress={() => setOffchainMode('BANK')}
+                    onPress={() => {
+                      haptics.tap();
+                      setOffchainMode('BANK');
+                    }}
                     activeOpacity={0.8}
                     style={[
                       styles.chainTab,
@@ -483,7 +488,10 @@ export default function SpendTab() {
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    onPress={() => setOffchainMode('INTERAPP')}
+                    onPress={() => {
+                      haptics.tap();
+                      setOffchainMode('INTERAPP');
+                    }}
                     activeOpacity={0.8}
                     style={[
                       styles.chainTab,
@@ -503,7 +511,10 @@ export default function SpendTab() {
               ) : (
                 <View style={styles.chainTabRow}>
                   <TouchableOpacity
-                    onPress={() => setOnchainChain('solana')}
+                    onPress={() => {
+                      haptics.tap();
+                      setOnchainChain('solana');
+                    }}
                     activeOpacity={0.8}
                     style={[
                       styles.chainTab,
@@ -519,7 +530,10 @@ export default function SpendTab() {
                   </TouchableOpacity>
 
                   <TouchableOpacity
-                    onPress={() => setOnchainChain('monad')}
+                    onPress={() => {
+                      haptics.tap();
+                      setOnchainChain('monad');
+                    }}
                     activeOpacity={0.8}
                     style={[
                       styles.chainTab,

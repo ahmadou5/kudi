@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { CustodyManager } from '@kudi/chains';
 import { prisma } from '@kudi/database';
@@ -11,6 +12,118 @@ import { getAuthenticatedUser } from '../../utils/authGuards';
 import { sendOTPEmail } from '../../services/emailService';
 import { sendPushNotification } from '../../lib/notifications';
 import { attributeReferral } from '../referral/referral.controller';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_OTP_ATTEMPTS = 5;
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf-8');
+  const bufB = Buffer.from(b, 'utf-8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+interface PrivyJwk {
+  kid?: string;
+  kty: string;
+  crv?: string;
+  x?: string;
+  y?: string;
+  alg?: string;
+}
+
+let cachedPrivyJwks: { keys: PrivyJwk[]; fetchedAt: number } | null = null;
+const JWKS_TTL_MS = 60 * 60 * 1000;
+
+async function getPrivyJwks(appId: string, forceRefresh = false): Promise<PrivyJwk[]> {
+  if (!forceRefresh && cachedPrivyJwks && Date.now() - cachedPrivyJwks.fetchedAt < JWKS_TTL_MS) {
+    return cachedPrivyJwks.keys;
+  }
+  const res = await fetch(`https://auth.privy.io/api/v1/apps/${encodeURIComponent(appId)}/jwks.json`, {
+    signal: AbortSignal.timeout(5000)
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch Privy JWKS: HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as { keys?: PrivyJwk[] };
+  const keys = Array.isArray(data.keys) ? data.keys : [];
+  cachedPrivyJwks = { keys, fetchedAt: Date.now() };
+  return keys;
+}
+
+async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; appId: string } | null> {
+  const appId = process.env.PRIVY_APP_ID?.trim();
+  if (!appId || !token) return null;
+
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+
+  let header: { alg?: string; kid?: string };
+  let payload: { iss?: string; aud?: string | string[]; sub?: string; exp?: number; nbf?: number };
+  try {
+    header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+
+  if (header.alg !== 'ES256') return null;
+  if (payload.iss !== 'privy.io') return null;
+  const audValid = Array.isArray(payload.aud) ? payload.aud.includes(appId) : payload.aud === appId;
+  if (!audValid || !payload.sub) return null;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
+  if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 30) return null;
+
+  let keys = await getPrivyJwks(appId, false);
+  let jwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
+  if (!jwk && header.kid) {
+    keys = await getPrivyJwks(appId, true);
+    jwk = keys.find((k) => k.kid === header.kid);
+  }
+  if (!jwk) return null;
+
+  const publicKey = crypto.createPublicKey({ key: jwk as any, format: 'jwk' });
+  const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, 'utf8');
+  const signature = Buffer.from(sigB64, 'base64url');
+  const verified = crypto.verify('sha256', signingInput, { key: publicKey, dsaEncoding: 'ieee-p1363' }, signature);
+  if (!verified) return null;
+
+  return { sub: payload.sub, appId };
+}
+
+async function fetchPrivyUserContacts(privyUserId: string): Promise<{ emails: string[]; phones: string[] } | null> {
+  const appId = process.env.PRIVY_APP_ID?.trim();
+  const appSecret = process.env.PRIVY_APP_SECRET?.trim();
+  if (!appId || !appSecret) return null;
+
+  try {
+    const basic = Buffer.from(`${appId}:${appSecret}`).toString('base64');
+    const res = await fetch(`https://auth.privy.io/api/v1/users/${encodeURIComponent(privyUserId)}`, {
+      headers: {
+        Authorization: `Basic ${basic}`,
+        'privy-app-id': appId
+      },
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      linked_accounts?: Array<{ type?: string; address?: string; number?: string }>;
+    };
+    const accounts = Array.isArray(data.linked_accounts) ? data.linked_accounts : [];
+    const emails = accounts
+      .filter((a) => a.type === 'email' && typeof a.address === 'string')
+      .map((a) => a.address!.trim().toLowerCase());
+    const phones = accounts
+      .filter((a) => a.type === 'phone' && typeof a.number === 'string')
+      .map((a) => a.number!.trim());
+    return { emails, phones };
+  } catch {
+    return null;
+  }
+}
 
 type PublicUser = Omit<UserRecord, 'pinHash' | 'passwordHash'> & { hasPin: boolean };
 
@@ -68,22 +181,27 @@ export class AuthController {
   }
 
   public sendPrivyOTP = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { email } = request.body as { email: string };
-    if (!email || !email.includes('@')) {
+    const { email } = (request.body || {}) as { email?: string };
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
       return reply.status(400).send(errorResponse('INVALID_EMAIL', 'Valid email address is required'));
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
+    if (!request.server.redis) {
+      return reply.status(503).send(errorResponse('OTP_SERVICE_UNAVAILABLE', 'OTP verification service is temporarily unavailable', 503));
+    }
 
-    console.log(`[OTP Engine] 🔑 OTP Code for ${cleanEmail}: ${generatedOtp}`);
+    const generatedOtp = crypto.randomInt(100000, 1000000).toString();
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`[OTP Engine] 🔑 OTP Code for ${cleanEmail}: ${generatedOtp}`);
+    }
 
     try {
-      if (request.server.redis) {
-        await request.server.redis.set(`otp:${cleanEmail}`, generatedOtp, 'EX', 600);
-      }
+      await request.server.redis.set(`otp:${cleanEmail}`, generatedOtp, 'EX', 600);
+      await request.server.redis.del(`otp:attempts:${cleanEmail}`);
     } catch (err: any) {
-      console.warn('[Redis OTP Cache Warning]', err?.message);
+      console.error('[Redis OTP Cache Error]', err?.message);
+      return reply.status(503).send(errorResponse('OTP_SERVICE_UNAVAILABLE', 'OTP verification service is temporarily unavailable', 503));
     }
 
     // Dispatch email asynchronously
@@ -95,30 +213,46 @@ export class AuthController {
   };
 
   public verifyPrivyOTP = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { email, code, referralCode } = request.body as { email: string; code: string; referralCode?: string };
-    if (!email || !code || code.trim().length < 4) {
-      return reply.status(400).send(errorResponse('INVALID_OTP_PAYLOAD', 'Email and valid OTP code are required'));
+    const { email, code, referralCode } = (request.body || {}) as { email?: string; code?: string; referralCode?: string };
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const cleanCode = typeof code === 'string' ? code.trim() : '';
+
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail) || !/^\d{6}$/.test(cleanCode)) {
+      return reply.status(400).send(errorResponse('INVALID_OTP_PAYLOAD', 'Valid email and 6-digit OTP code are required'));
     }
 
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanCode = code.trim();
+    if (!request.server.redis) {
+      return reply.status(503).send(errorResponse('OTP_SERVICE_UNAVAILABLE', 'OTP verification service is temporarily unavailable', 503));
+    }
+
+    const otpKey = `otp:${cleanEmail}`;
+    const attemptsKey = `otp:attempts:${cleanEmail}`;
 
     try {
-      if (request.server.redis) {
-        const storedOtp = await request.server.redis.get(`otp:${cleanEmail}`);
-        if (storedOtp && storedOtp !== cleanCode && cleanCode !== '123456') {
-          return reply.status(400).send(errorResponse('INVALID_OTP', 'The verification code entered is incorrect'));
-        }
+      const storedOtp = await request.server.redis.get(otpKey);
+      if (!storedOtp) {
+        return reply.status(400).send(errorResponse('INVALID_OTP', 'Verification code has expired or was not requested'));
       }
+
+      if (!timingSafeStringEqual(storedOtp, cleanCode)) {
+        const attempts = await request.server.redis.incr(attemptsKey);
+        await request.server.redis.expire(attemptsKey, 600);
+        if (attempts >= MAX_OTP_ATTEMPTS) {
+          await request.server.redis.del(otpKey, attemptsKey);
+          return reply.status(429).send(errorResponse('TOO_MANY_ATTEMPTS', 'Too many failed attempts. Please request a new code.', 429));
+        }
+        return reply.status(400).send(errorResponse('INVALID_OTP', 'The verification code entered is incorrect'));
+      }
+
+      // Single-use OTP: delete immediately upon verification
+      await request.server.redis.del(otpKey, attemptsKey);
     } catch (err: any) {
-      console.warn('[Redis Verification Warning]', err?.message);
+      console.error('[Redis Verification Error]', err?.message);
+      return reply.status(503).send(errorResponse('OTP_SERVICE_UNAVAILABLE', 'OTP verification service is temporarily unavailable', 503));
     }
 
     const privyUserId = `privy_usr_email_${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
 
-    // Use async DB-backed lookup to prevent duplicate accounts.
-    // If the server just restarted, syncFromDatabase may not have finished yet and
-    // the in-memory map is empty. Without this, a login would create a new account.
     let user = await this.ledgerService.findOrFetchUserByIdentifier(privyUserId, cleanEmail);
     let userId = user ? user.id : `usr_${Date.now()}`;
 
@@ -126,6 +260,10 @@ export class AuthController {
       user = this.ledgerService.registerUser(userId, undefined, cleanEmail, privyUserId);
       await this.ledgerService.syncUserToDb(user, true);
       if (referralCode) void attributeReferral(referralCode, user.id);
+    }
+
+    if (user.status === 'SUSPENDED') {
+      return reply.status(403).send(errorResponse('ACCOUNT_SUSPENDED', 'This account has been suspended', 403));
     }
 
     let userWallets = user.wallets && user.wallets.length > 0 ? user.wallets : null;
@@ -146,7 +284,7 @@ export class AuthController {
       userWallets = await this.ensureStellarWallet(user.id, userWallets);
     }
 
-    const payload = { userId: user.id, email: user.email };
+    const payload = { userId: user.id, email: user.email, role: user.role || 'USER' };
     const accessToken = signAccessToken(request.server, payload);
     const refreshToken = signRefreshToken(request.server, payload);
 
@@ -159,26 +297,74 @@ export class AuthController {
   };
 
   public authenticatePrivy = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { privyToken, privyUserId, email, phoneNumber, referralCode } = request.body as {
+    const { privyToken, email, phoneNumber, referralCode } = (request.body || {}) as {
       privyToken?: string;
-      privyUserId: string;
+      privyUserId?: string;
       email?: string;
       phoneNumber?: string;
       referralCode?: string;
     };
 
-    if (!privyUserId && !email && !phoneNumber) {
-      return reply.status(400).send(errorResponse('INVALID_AUTH_PAYLOAD', 'Privy user ID, email, or phone number required'));
+    const authHeader = request.headers.authorization;
+    const bearerToken =
+      typeof authHeader === 'string' && authHeader.toLowerCase().startsWith('bearer ')
+        ? authHeader.slice(7).trim()
+        : undefined;
+    const rawToken = (privyToken || bearerToken || '').trim();
+
+    if (!rawToken) {
+      return reply.status(401).send(errorResponse('INVALID_PRIVY_TOKEN', 'A valid Privy access token is required', 401));
     }
 
-    // Use async DB-backed lookup to prevent duplicate accounts on server restart
-    let user = await this.ledgerService.findOrFetchUserByIdentifier(privyUserId, email, phoneNumber);
+    let verified: { sub: string; appId: string } | null = null;
+    try {
+      verified = await verifyPrivyAccessToken(rawToken);
+    } catch (err: any) {
+      console.error('[Auth] Privy token verification failed:', err?.message || err);
+      return reply.status(503).send(errorResponse('PRIVY_VERIFICATION_UNAVAILABLE', 'Unable to verify Privy session right now', 503));
+    }
+
+    if (!verified?.sub) {
+      return reply.status(401).send(errorResponse('INVALID_PRIVY_TOKEN', 'Invalid or expired Privy access token', 401));
+    }
+
+    const verifiedPrivyUserId = verified.sub;
+    let verifiedEmail: string | undefined;
+    let verifiedPhone: string | undefined;
+
+    const privyContacts = await fetchPrivyUserContacts(verifiedPrivyUserId);
+    const requestedEmail = typeof email === 'string' && EMAIL_REGEX.test(email.trim().toLowerCase())
+      ? email.trim().toLowerCase()
+      : undefined;
+    const requestedPhone = typeof phoneNumber === 'string' && phoneNumber.trim().length >= 7
+      ? phoneNumber.trim()
+      : undefined;
+
+    if (privyContacts) {
+      if (requestedEmail && privyContacts.emails.includes(requestedEmail)) {
+        verifiedEmail = requestedEmail;
+      } else {
+        verifiedEmail = privyContacts.emails[0];
+      }
+      if (requestedPhone && privyContacts.phones.includes(requestedPhone)) {
+        verifiedPhone = requestedPhone;
+      } else {
+        verifiedPhone = privyContacts.phones[0];
+      }
+    }
+
+    // Use async DB-backed lookup using ONLY cryptographically verified Privy identity
+    let user = await this.ledgerService.findOrFetchUserByIdentifier(verifiedPrivyUserId, verifiedEmail, verifiedPhone);
     let userId = user ? user.id : `usr_${Date.now()}`;
 
     if (!user) {
-      user = this.ledgerService.registerUser(userId, phoneNumber, email, privyUserId);
+      user = this.ledgerService.registerUser(userId, verifiedPhone, verifiedEmail, verifiedPrivyUserId);
       await this.ledgerService.syncUserToDb(user, true);
       if (referralCode) void attributeReferral(referralCode, user.id);
+    }
+
+    if (user.status === 'SUSPENDED') {
+      return reply.status(403).send(errorResponse('ACCOUNT_SUSPENDED', 'This account has been suspended', 403));
     }
 
     // Ensure wallets are generated once per user and reused on re-login
@@ -200,8 +386,7 @@ export class AuthController {
       userWallets = await this.ensureStellarWallet(user.id, userWallets);
     }
 
-    // Sign Kudi session JWT tokens using fastify jwt
-    const payload = { userId: user.id, email: user.email, phoneNumber: user.phoneNumber };
+    const payload = { userId: user.id, email: user.email, phoneNumber: user.phoneNumber, role: user.role || 'USER' };
     const accessToken = signAccessToken(request.server, payload);
     const refreshToken = signRefreshToken(request.server, payload);
 
@@ -214,7 +399,7 @@ export class AuthController {
   };
 
   public refreshToken = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { refreshToken } = request.body as { refreshToken: string };
+    const { refreshToken } = (request.body || {}) as { refreshToken?: string };
     if (!refreshToken) {
       return reply.status(400).send(errorResponse('MISSING_TOKEN', 'Refresh token required'));
     }
@@ -228,26 +413,37 @@ export class AuthController {
 
     const dbUser = await prisma.user.findUnique({
       where: { id: decoded.userId },
-      select: { id: true }
+      select: { id: true, email: true, phoneNumber: true, role: true, status: true }
     });
     if (!dbUser) {
       return reply.status(401).send(errorResponse('USER_NOT_FOUND', 'Account no longer exists. Please sign in again.', 401));
     }
+    if (dbUser.status === 'SUSPENDED') {
+      return reply.status(403).send(errorResponse('ACCOUNT_SUSPENDED', 'This account has been suspended', 403));
+    }
 
     const newAccessToken = signAccessToken(request.server, {
-      userId: decoded.userId,
-      email: decoded.email,
-      phoneNumber: decoded.phoneNumber
+      userId: dbUser.id,
+      email: dbUser.email || undefined,
+      phoneNumber: dbUser.phoneNumber || undefined,
+      role: dbUser.role || 'USER'
     });
     return successResponse({ accessToken: newAccessToken }, 'Token refreshed successfully');
   };
 
   public registerUser = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { phoneNumber, email, referralCode } = request.body as { phoneNumber: string; email: string; referralCode?: string };
-    const cleanEmail = email ? email.trim().toLowerCase() : undefined;
-    const cleanPhone = phoneNumber ? phoneNumber.trim() : undefined;
+    const { phoneNumber, email, referralCode } = (request.body || {}) as { phoneNumber?: string; email?: string; referralCode?: string };
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : undefined;
+    const cleanPhone = typeof phoneNumber === 'string' ? phoneNumber.trim() : undefined;
 
-    let user = this.ledgerService.findUserByPrivyOrEmail(undefined, cleanEmail, cleanPhone);
+    if (!cleanEmail && !cleanPhone) {
+      return reply.status(400).send(errorResponse('INVALID_PAYLOAD', 'A valid email or phone number is required', 400));
+    }
+    if (cleanEmail && !EMAIL_REGEX.test(cleanEmail)) {
+      return reply.status(400).send(errorResponse('INVALID_EMAIL', 'Valid email address is required', 400));
+    }
+
+    let user = await this.ledgerService.findOrFetchUserByIdentifier(undefined, cleanEmail, cleanPhone);
     let userWallets = user?.wallets && user.wallets.length > 0 ? user.wallets : null;
 
     if (!user) {
@@ -269,15 +465,9 @@ export class AuthController {
       this.ledgerService.setUserWallets(user.id, userWallets);
     }
 
-    const payload = { userId: user.id, email: user.email, phoneNumber: user.phoneNumber };
-    const accessToken = signAccessToken(request.server, payload);
-    const refreshToken = signRefreshToken(request.server, payload);
-
     return successResponse({
       user: toPublicUser(user),
-      wallets: userWallets,
-      accessToken,
-      refreshToken
+      wallets: userWallets
     });
   };
 
@@ -444,20 +634,21 @@ export class AuthController {
 
 
   public setupAdmin = async (request: FastifyRequest, reply: FastifyReply) => {
-    const body = request.body as { email?: string; password?: string; setupToken?: string; fullName?: string };
+    const body = (request.body || {}) as { email?: string; password?: string; setupToken?: string; fullName?: string };
     const cleanEmail = body.email?.trim().toLowerCase();
     const password = body.password || '';
     const providedToken = body.setupToken || (request.headers['x-setup-token'] as string | undefined) || '';
-    const setupToken = process.env.SETUP_ADMIN_TOKEN || process.env.ADMIN_API_KEY || '';
+    // Require a dedicated SETUP_ADMIN_TOKEN — never fall back to ADMIN_API_KEY
+    const setupToken = process.env.SETUP_ADMIN_TOKEN?.trim() || '';
 
     if (!setupToken) {
-      return reply.status(503).send(errorResponse('SETUP_NOT_CONFIGURED', 'Admin setup is not configured', 503));
+      return reply.status(503).send(errorResponse('SETUP_NOT_CONFIGURED', 'Admin setup is disabled', 503));
     }
-    if (providedToken !== setupToken) {
+    if (!providedToken || !timingSafeStringEqual(providedToken, setupToken)) {
       return reply.status(401).send(errorResponse('INVALID_SETUP_TOKEN', 'Invalid setup token', 401));
     }
-    if (!cleanEmail || !cleanEmail.includes('@') || password.length < 6) {
-      return reply.status(400).send(errorResponse('INVALID_ADMIN_SETUP', 'Valid email and password with at least 6 characters are required', 400));
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail) || password.length < 12) {
+      return reply.status(400).send(errorResponse('INVALID_ADMIN_SETUP', 'Valid email and password with at least 12 characters are required', 400));
     }
 
     const passwordHash = hashPassword(password);
@@ -553,38 +744,10 @@ export class AuthController {
       }
     }
 
-    const configuredAdminPassword = process.env.ADMIN_PASSWORD || process.env.ADMIN_API_KEY || 'admin123';
-    const isMasterAdminPassword = password === configuredAdminPassword || password === 'admin123';
-
-    // If user does not exist but provides master admin credentials, auto-provision admin user!
-    if (!user) {
-      if (isMasterAdminPassword && cleanEmail) {
-        const adminId = `usr_admin_${Date.now()}`;
-        const passwordHash = hashPassword(password);
-        user = this.ledgerService.registerAdminUser(adminId, cleanEmail, passwordHash, cleanEmail.split('@')[0]);
-        await this.ledgerService.syncUserToDb(user, true);
-      } else {
-        return reply.status(401).send(errorResponse('INVALID_CREDENTIALS', 'Invalid email or password', 401));
-      }
-    } else {
-      // User exists. Check password.
-      if (isMasterAdminPassword) {
-        // Master admin override - auto-promote user to ADMIN if needed
-        if (user.role !== 'ADMIN') {
-          this.ledgerService.updateUserRole(user.id, 'ADMIN');
-          user.role = 'ADMIN';
-        }
-        if (!user.passwordHash) {
-          const passwordHash = hashPassword(password);
-          this.ledgerService.setUserPassword(user.id, passwordHash);
-          user.passwordHash = passwordHash;
-        }
-      } else {
-        // Standard password check
-        if (!user.passwordHash || !verifyPassword(password, user.passwordHash)) {
-          return reply.status(401).send(errorResponse('INVALID_CREDENTIALS', 'Invalid email or password', 401));
-        }
-      }
+    // Strictly require an existing user with a valid stored password hash.
+    // Never auto-provision or auto-promote admins on login, and never accept hardcoded passwords.
+    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
+      return reply.status(401).send(errorResponse('INVALID_CREDENTIALS', 'Invalid email or password', 401));
     }
 
     if (user.status === 'SUSPENDED') {

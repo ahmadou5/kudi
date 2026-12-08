@@ -78,6 +78,81 @@ export interface PaymentProvider {
 }
 
 // ==========================================
+// 2B. Global Fiat BaaS Provider Types (USD / GBP / EUR)
+// ==========================================
+
+export type GlobalFiatCurrency = 'USD' | 'GBP' | 'EUR';
+
+export type WalletAssetCode = 'USDC' | 'NGN' | 'USD' | 'GBP' | 'EUR';
+
+export type MultiCurrencyBalances = Record<WalletAssetCode, number>;
+
+export enum GlobalFiatProviderId {
+  BRIDGE = 'bridge',
+  BVNK = 'bvnk',
+  CLEAR_JUNCTION = 'clear_junction'
+}
+
+export interface GlobalVirtualAccountRequest {
+  userId: string;
+  currency: GlobalFiatCurrency;
+  fullName: string;
+  email: string;
+  country?: string;
+}
+
+export interface GlobalVirtualAccountDetails {
+  provider: GlobalFiatProviderId;
+  currency: GlobalFiatCurrency;
+  accountNumber: string;
+  accountName: string;
+  bankName: string;
+  bankCode: string;
+  railLabel: string;
+  routingNumber?: string;
+  iban?: string;
+  bic?: string;
+  sortCode?: string;
+  externalAccountId?: string;
+}
+
+export interface GlobalPayoutRequest {
+  reference: string;
+  currency: GlobalFiatCurrency;
+  amount: number;
+  recipientName: string;
+  /** USD ACH / Wire */
+  routingNumber?: string;
+  accountNumber?: string;
+  accountType?: 'checking' | 'savings';
+  bankName?: string;
+  /** GBP Faster Payments */
+  sortCode?: string;
+  /** EUR SEPA */
+  iban?: string;
+  bic?: string;
+  narration?: string;
+}
+
+export interface GlobalPayoutResponse {
+  reference: string;
+  status: 'pending' | 'success' | 'failed';
+  provider: GlobalFiatProviderId;
+  providerReference?: string;
+  message?: string;
+}
+
+export interface GlobalFiatProvider {
+  id: GlobalFiatProviderId;
+  name: string;
+  supportedCurrencies: GlobalFiatCurrency[];
+  isConfigured(): boolean;
+  provisionVirtualAccount(request: GlobalVirtualAccountRequest): Promise<GlobalVirtualAccountDetails>;
+  initiatePayout(request: GlobalPayoutRequest): Promise<GlobalPayoutResponse>;
+  checkPayoutStatus(reference: string): Promise<GlobalPayoutResponse>;
+}
+
+// ==========================================
 // 3. Chain & Network Config Types
 // ==========================================
 
