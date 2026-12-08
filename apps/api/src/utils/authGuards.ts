@@ -1,7 +1,15 @@
+import crypto from 'crypto';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { apiConfig } from '@kudi/config';
 import { prisma } from '@kudi/database';
 import { errorResponse } from './response';
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf-8');
+  const bufB = Buffer.from(b, 'utf-8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
 
 interface AuthenticatedUser {
   userId: string;
@@ -33,10 +41,15 @@ export async function requireAuth(request: FastifyRequest, reply: FastifyReply):
   try {
     const dbUser = await prisma.user.findUnique({
       where: { id: authUser.userId },
-      select: { id: true }
+      select: { id: true, status: true }
     });
     if (!dbUser) {
       void reply.status(401).send(errorResponse('USER_NOT_FOUND', 'Account no longer exists. Please sign in again.', 401));
+      return;
+    }
+    if (dbUser.status === 'SUSPENDED') {
+      void reply.status(403).send(errorResponse('ACCOUNT_SUSPENDED', 'This account has been suspended', 403));
+      return;
     }
   } catch (err: any) {
     console.warn('[authGuards] User existence check failed:', err?.message || err);
@@ -62,22 +75,22 @@ export async function requireAdmin(request: FastifyRequest, reply: FastifyReply)
   const adminKey = request.headers['x-admin-key'];
   const configuredKey = apiConfig.ADMIN_API_KEY;
 
-  // Real admin auth is required in ALL environments. There is no dev-key
-  // bypass: fund-operation endpoints (deposits rescan/balance/treasury, sweep
-  // config, sweep requeue/recheck) must never be reachable without credentials.
-  //
-  // Local-dev story (explicit, not silent): either
-  //   1. set ADMIN_API_KEY in your local .env (see .env.example) and send it
-  //      as the `x-admin-key` header, or
-  //   2. sign in as a user whose JWT carries role ADMIN.
-  if (configuredKey && typeof adminKey === 'string' && adminKey === configuredKey) {
+  if (configuredKey && typeof adminKey === 'string' && timingSafeStringEqual(adminKey, configuredKey)) {
     return;
   }
 
   try {
     await request.jwtVerify();
     const authUser = getAuthenticatedUser(request);
-    if (authUser?.role?.toUpperCase() === 'ADMIN') return;
+    if (authUser?.userId && authUser?.role?.toUpperCase() === 'ADMIN') {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: authUser.userId },
+        select: { id: true, role: true, status: true }
+      });
+      if (dbUser && dbUser.status !== 'SUSPENDED' && dbUser.role.toUpperCase() === 'ADMIN') {
+        return;
+      }
+    }
   } catch {
     // Fall through to the forbidden response below.
   }

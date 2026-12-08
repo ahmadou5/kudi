@@ -156,7 +156,7 @@ export default function WelcomeScreen() {
   const isUnlocked = useAuthStore((s: AuthState) => s.isUnlocked);
 
   const privyLogin = useLoginWithEmail();
-  const { user: privyUser, logout: privyLogout } = usePrivy();
+  const { user: privyUser, logout: privyLogout, getAccessToken } = usePrivy();
   const { showAlert } = useGlobalAlert();
 
   const [step, setStep] = useState<'email' | 'otp'>('email');
@@ -345,8 +345,10 @@ export default function WelcomeScreen() {
       if (privyLogin?.loginWithCode) {
         const user = await privyLogin.loginWithCode({ code, email: targetEmail });
         const privyUserId = user?.id || `privy_usr_${targetEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+        const privyToken = (await getAccessToken().catch(() => null)) ?? undefined;
 
         const authRes = await loginWithPrivy({
+          privyToken,
           privyUserId,
           email: targetEmail,
           referralCode: referralCode || undefined
@@ -366,7 +368,9 @@ export default function WelcomeScreen() {
       console.warn('[Privy SDK Verification Warning]', msg);
       // If Privy still reports already logged in, exchange the existing Privy session with our backend
       if (msg.toLowerCase().includes('already logged in') && privyUser?.id) {
+        const privyToken = (await getAccessToken().catch(() => null)) ?? undefined;
         const authRes = await loginWithPrivy({
+          privyToken,
           privyUserId: privyUser.id,
           email: email.trim().toLowerCase(),
           referralCode: referralCode || undefined

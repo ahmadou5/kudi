@@ -16,8 +16,8 @@ export async function authRoutes(
   server.post(apiRoutes.auth.privyVerifyOtp, controller.verifyPrivyOTP);
   server.post(apiRoutes.auth.refresh, controller.refreshToken);
   server.post(apiRoutes.auth.verifyPin, { preHandler: requireAuth }, controller.verifyPin);
-  server.post(apiRoutes.users.register, controller.registerUser);
-  server.post('/api/users/register', controller.registerUser);
+  server.post(apiRoutes.users.register, { preHandler: requireAdmin }, controller.registerUser);
+  server.post('/api/users/register', { preHandler: requireAdmin }, controller.registerUser);
   server.post(apiRoutes.users.setPin, { preHandler: requireAuth }, controller.setPin);
   server.post('/api/users/set-pin', { preHandler: requireAuth }, controller.setPin);
   server.get(apiRoutes.users.byId(), { preHandler: requireSelfParam('userId') }, controller.getUserProfile);

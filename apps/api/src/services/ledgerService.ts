@@ -372,8 +372,9 @@ export class LedgerService {
     const cleanPhone = phoneNumber?.trim();
     const cleanPrivy = privyUserId?.trim();
 
-    // Check if user already exists
-    const existing = this.findUserByPrivyOrEmail(cleanPrivy, cleanEmail, cleanPhone);
+    // Check if user already exists (by ID first, then by identifier)
+    // Never overwrite existing status, role, email, or phoneNumber.
+    const existing = this.users.get(userId) || this.findUserByPrivyOrEmail(cleanPrivy, cleanEmail, cleanPhone);
     if (existing) {
       if (cleanEmail && !existing.email) existing.email = cleanEmail;
       if (cleanPrivy && !existing.privyUserId) existing.privyUserId = cleanPrivy;
