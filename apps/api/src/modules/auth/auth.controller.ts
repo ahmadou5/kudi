@@ -52,11 +52,17 @@ async function getPrivyJwks(appId: string, forceRefresh = false): Promise<PrivyJ
 }
 
 async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; appId: string } | null> {
-  const appId = process.env.PRIVY_APP_ID?.trim();
-  if (!appId || !token) return null;
+  const appId = process.env.PRIVY_APP_ID?.trim().replace(/^['"]|['"]$/g, '');
+  if (!appId || !token) {
+    console.warn(`[Auth] Privy token rejected: ${!appId ? 'missing_privy_app_id' : 'missing_token'}`);
+    return null;
+  }
 
   const parts = token.split('.');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) {
+    console.warn(`[Auth] Privy token rejected: malformed_jwt (parts=${parts.length})`);
+    return null;
+  }
   const [headerB64, payloadB64, sigB64] = parts;
 
   let header: { alg?: string; kid?: string };
@@ -65,17 +71,33 @@ async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; app
     header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
     payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
   } catch {
+    console.warn('[Auth] Privy token rejected: json_decode_failed');
     return null;
   }
 
-  if (header.alg !== 'ES256') return null;
-  if (payload.iss !== 'privy.io') return null;
+  if (header.alg !== 'ES256') {
+    console.warn(`[Auth] Privy token rejected: unsupported_alg (${header.alg})`);
+    return null;
+  }
+  if (payload.iss !== 'privy.io') {
+    console.warn(`[Auth] Privy token rejected: invalid_iss (${payload.iss})`);
+    return null;
+  }
   const audValid = Array.isArray(payload.aud) ? payload.aud.includes(appId) : payload.aud === appId;
-  if (!audValid || !payload.sub) return null;
+  if (!audValid || !payload.sub) {
+    console.warn(`[Auth] Privy token rejected: aud_or_sub_mismatch (tokenAud=${JSON.stringify(payload.aud)}, serverAppId=${appId}, hasSub=${Boolean(payload.sub)})`);
+    return null;
+  }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
-  if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 30) return null;
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+    console.warn(`[Auth] Privy token rejected: expired (exp=${payload.exp}, now=${nowSec}, diffSec=${typeof payload.exp === 'number' ? payload.exp - nowSec : 'nan'})`);
+    return null;
+  }
+  if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 30) {
+    console.warn(`[Auth] Privy token rejected: not_yet_valid (nbf=${payload.nbf}, now=${nowSec})`);
+    return null;
+  }
 
   let keys = await getPrivyJwks(appId, false);
   let jwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
@@ -83,13 +105,19 @@ async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; app
     keys = await getPrivyJwks(appId, true);
     jwk = keys.find((k) => k.kid === header.kid);
   }
-  if (!jwk) return null;
+  if (!jwk) {
+    console.warn(`[Auth] Privy token rejected: kid_not_found (kid=${header.kid}, availableKids=${keys.map((k) => k.kid).join(',')})`);
+    return null;
+  }
 
   const publicKey = crypto.createPublicKey({ key: jwk as any, format: 'jwk' });
   const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, 'utf8');
   const signature = Buffer.from(sigB64, 'base64url');
   const verified = crypto.verify('sha256', signingInput, { key: publicKey, dsaEncoding: 'ieee-p1363' }, signature);
-  if (!verified) return null;
+  if (!verified) {
+    console.warn(`[Auth] Privy token rejected: signature_invalid (kid=${header.kid})`);
+    return null;
+  }
 
   return { sub: payload.sub, appId };
 }
