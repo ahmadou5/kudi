@@ -253,7 +253,7 @@ export default function QRScannerScreen() {
                 <ZapOff size={22} color="#FFFFFF" />
               )}
             </View>
-            <Text style={[Typography.subhead, styles.actionLabel, torchOn && { color: '#10B981', fontWeight: '700' }]}>
+            <Text style={[Typography.subhead, styles.actionLabel, torchOn && { color: '#10B981' }]}>
               {torchOn ? 'Flash On' : 'Flashlight'}
             </Text>
           </TouchableOpacity>
@@ -354,8 +354,8 @@ const styles = StyleSheet.create({
   },
   grantBtnText: {
     color: '#FFFFFF',
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 16,
-    fontWeight: '700',
   },
   viewfinderWrapper: {
     alignItems: 'center',

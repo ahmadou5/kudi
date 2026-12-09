@@ -141,7 +141,6 @@ function TabItem({
                             Typography.footnote,
                             {
                                 color: iconColor,
-                                fontWeight: isFocused ? '700' : '400',
                                 letterSpacing: isFocused ? 0.1 : 0,
                                 marginTop: 1
                             }

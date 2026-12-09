@@ -474,8 +474,8 @@ const styles = StyleSheet.create({
     borderRadius: 999
   },
   badgeText: {
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 10,
-    fontWeight: '800',
     letterSpacing: 0.3
   },
   logoutRow: {

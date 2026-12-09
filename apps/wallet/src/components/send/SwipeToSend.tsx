@@ -137,8 +137,8 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     textAlign: 'center',
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 16,
-    fontWeight: '600',
     paddingLeft: 24,
   },
   chevrons: {

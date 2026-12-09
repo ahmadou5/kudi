@@ -278,7 +278,7 @@ export default function SettingsTransactionsScreen() {
           </Text>
           {filtersActive && (
             <Pressable onPress={clearFilters} hitSlop={8}>
-              <Text style={[Typography.footnote, { color: palette.text, fontWeight: '700' }]}>
+              <Text style={[Typography.footnote, { color: palette.text }]}>
                 Clear
               </Text>
             </Pressable>

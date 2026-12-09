@@ -54,12 +54,15 @@ export const darkTheme: ThemeColors = {
   shadow: '0 8px 32px 0 rgba(0, 0, 0, 0.45)'
 };
 
+const SPACE_MONO_STACK =
+  "var(--font-space-mono), 'Space Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
 export const typography = {
-  fontDisplay: "'Smooch Sans', sans-serif",
-  fontMono: "'Share Tech Mono', monospace",
-  fontSans: "'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+  fontDisplay: SPACE_MONO_STACK,
+  fontMono: SPACE_MONO_STACK,
+  fontSans: SPACE_MONO_STACK
 };
 
 export const fontGoogleImports = `
-@import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Smooch+Sans:wght@300;400;600;700;800;900&family=Inter:wght@300;400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap');
 `;

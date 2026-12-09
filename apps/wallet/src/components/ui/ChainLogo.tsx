@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, Image, StyleSheet } from 'react-native';
 import Svg, { Circle, Path, Text as SvgText } from 'react-native-svg';
 import { useChainsStore, findChain } from '../../store/chains.store';
+import { Typography } from '../../constants/typography';
 
 interface ChainLogoProps {
   chain: string;
@@ -179,7 +180,7 @@ const styles = StyleSheet.create({
   },
   monogramText: {
     color: '#FFFFFF',
-    fontWeight: '800',
+    fontFamily: Typography.title3.fontFamily,
     letterSpacing: 0.2,
   },
 });

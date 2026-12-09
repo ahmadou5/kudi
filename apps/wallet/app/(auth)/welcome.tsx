@@ -657,7 +657,7 @@ export default function WelcomeScreen() {
         ) : (
           <View style={{ gap: 14 }}>
             <Text style={[Typography.caption, { color: palette.textSecondary, textAlign: 'center' }]}>
-              Enter the 6-digit code sent to <Text style={{ color: palette.text, fontWeight: '700' }}>{email}</Text>
+              Enter the 6-digit code sent to <Text style={{ color: palette.text, fontFamily: Typography.title3.fontFamily }}>{email}</Text>
             </Text>
 
             {/* Segmented 6-Digit OTP Box UI */}
@@ -683,7 +683,7 @@ export default function WelcomeScreen() {
                       }
                     ]}
                   >
-                    <Text style={[Typography.title2, { color: palette.text, fontSize: 22, fontWeight: '700' }]}>
+                    <Text style={[Typography.title2, { color: palette.text, fontSize: 22 }]}>
                       {digit}
                     </Text>
                   </View>
@@ -732,11 +732,11 @@ export default function WelcomeScreen() {
             <View style={styles.footerRow}>
               {resendTimer > 0 ? (
                 <Text style={[Typography.caption, { color: palette.textSecondary }]}>
-                  Resend code in <Text style={{ color: palette.text, fontWeight: '700' }}>{resendTimer}s</Text>
+                  Resend code in <Text style={{ color: palette.text, fontFamily: Typography.title3.fontFamily }}>{resendTimer}s</Text>
                 </Text>
               ) : (
                 <TouchableOpacity onPress={handleSendOTP} disabled={isLoading}>
-                  <Text style={[Typography.caption, { color: palette.text, textDecorationLine: 'underline', fontWeight: '600' }]}>
+                  <Text style={[Typography.caption, { color: palette.text, textDecorationLine: 'underline' }]}>
                     Resend code
                   </Text>
                 </TouchableOpacity>
@@ -928,31 +928,27 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end'
   },
   silverCardNumber: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 14,
     color: '#1E293B',
-    fontWeight: '600',
     letterSpacing: 1
   },
   blackCardNumber: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 14,
     color: '#94A3B8',
-    fontWeight: '600',
     letterSpacing: 1
   },
   visaTextLight: {
-    fontFamily: Typography.family.sans,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 22,
-    fontWeight: '900',
     fontStyle: 'italic',
     color: '#0F172A',
     letterSpacing: 1
   },
   visaTextDark: {
-    fontFamily: Typography.family.sans,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 22,
-    fontWeight: '900',
     fontStyle: 'italic',
     color: '#FFFFFF',
     letterSpacing: 1

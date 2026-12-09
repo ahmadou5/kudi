@@ -169,8 +169,8 @@ const styles = StyleSheet.create({
     zIndex: 1
   },
   badgeText: {
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 10,
-    fontWeight: '800',
     letterSpacing: 0.2
   },
   rightActions: {
