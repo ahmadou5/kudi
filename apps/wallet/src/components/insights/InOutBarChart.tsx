@@ -198,8 +198,7 @@ export function InOutBarChart({ data, currency = 'NGN', showLabels = true }: InO
                 {
                   width: slot,
                   color:
-                    activeIdx === i ? palette.text : hexToRgba(palette.text, 0.35),
-                  fontWeight: activeIdx === i ? '700' : '400'
+                    activeIdx === i ? palette.text : hexToRgba(palette.text, 0.35)
                 }
               ]}
               numberOfLines={1}

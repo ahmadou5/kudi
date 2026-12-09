@@ -64,9 +64,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   keyText: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 26,
-    fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
 });

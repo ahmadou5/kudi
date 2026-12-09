@@ -72,5 +72,5 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 40,
   },
-  title: { fontWeight: '600' },
+  title: { fontFamily: Typography.title3.fontFamily },
 });

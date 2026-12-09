@@ -157,7 +157,7 @@ function ChainSelector({
                 numberOfLines={1}
                 style={[
                   Typography.footnote,
-                  { fontWeight: '700', color: selected ? palette.bg : palette.textSecondary },
+                  { color: selected ? palette.bg : palette.textSecondary },
                 ]}
               >
                 {c.shortName}
@@ -835,7 +835,7 @@ export default function SendOnchainScreen() {
                       shortName={activeChain.shortName}
                       size={18}
                     />
-                    <Text style={[Typography.footnote, { fontWeight: '700', color: palette.text }]}>
+                    <Text style={[Typography.footnote, { color: palette.text }]}>
                       {activeChain.shortName}
                     </Text>
                     <Text
@@ -899,7 +899,7 @@ export default function SendOnchainScreen() {
                             numberOfLines={1}
                             style={[
                               Typography.footnote,
-                              { fontWeight: '700', color: selected ? palette.bg : palette.textSecondary },
+                              { color: selected ? palette.bg : palette.textSecondary },
                             ]}
                           >
                             {c.shortName}
@@ -1324,9 +1324,8 @@ const styles = StyleSheet.create({
   },
   addressValue: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   addressValueText: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 14,
-    fontWeight: '600',
   },
   toggleRow: {
     flexDirection: 'row',

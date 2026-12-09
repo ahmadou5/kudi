@@ -1,30 +1,20 @@
 import { Platform } from 'react-native';
 
 /**
- * Brand Font Families:
- * 1. Smooch Sans: Brand Display & Main Headings
- * 2. Share Tech Mono: Financial Values, USDC/NGN Amounts, Monospace Codes
- * 3. Inter: Body Text, Labels, and UI Components
+ * Unified Brand Font Family (Space Mono — matches Typography.title3.fontFamily)
+ * Applied consistently across display headings, body copy, labels, and amounts.
  */
+const SPACE_MONO_FONT = Platform.select({
+  web: 'SpaceMono_400Regular, "Space Mono", monospace',
+  ios: 'SpaceMono_400Regular',
+  android: 'SpaceMono_400Regular',
+  default: 'SpaceMono_400Regular'
+});
+
 const FONT_FAMILY = {
-  display: Platform.select({
-    web: 'SpaceMono_400Regular, "Space Mono", monospace',
-    ios: 'SpaceMono_400Regular',
-    android: 'SpaceMono_400Regular',
-    default: 'SpaceMono_400Regular'
-  }),
-  mono: Platform.select({
-    web: 'SpaceMono_400Regular, "Space Mono", monospace',
-    ios: 'SpaceMono_400Regular',
-    android: 'SpaceMono_400Regular',
-    default: 'SpaceMono_400Regular'
-  }),
-  sans: Platform.select({
-    web: 'Nunito_700Bold, "Nunito", sans-serif',
-    ios: 'Nunito_700Bold',
-    android: 'Nunito_700Bold',
-    default: 'Nunito_700Bold'
-  })
+  display: SPACE_MONO_FONT,
+  mono: SPACE_MONO_FONT,
+  sans: SPACE_MONO_FONT,
 };
 
 /**

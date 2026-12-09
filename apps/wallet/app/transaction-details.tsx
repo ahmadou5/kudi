@@ -5,7 +5,6 @@ import {
   View,
   TouchableOpacity,
   Linking,
-  Alert,
   Pressable,
   ScrollView,
 } from 'react-native';
@@ -36,6 +35,7 @@ import { useChainsStore, findChain } from '../src/store/chains.store';
 import { BankLogo } from '../src/components/wallet/BankPickerModal';
 import { NIGERIAN_BANKS } from '../src/constants/banks';
 import { CardBackgroundPattern } from '../src/components/ui/CardBackgroundPattern';
+import { useGlobalAlert } from '../src/components/ui/AppModal';
 import { TransactionTrack } from '../src/components/ui/TransactionTrack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { haptics } from '../src/lib/haptics';
@@ -73,6 +73,7 @@ export default function TransactionDetailsScreen() {
   const palette = useAppPalette();
   const insets = useSafeAreaInsets();
   const isDark = palette.scheme === 'dark';
+  const { showAlert } = useGlobalAlert();
   const params = useLocalSearchParams<TransactionDetailsParams>();
   const chains = useChainsStore((s) => s.chains);
 
@@ -215,7 +216,11 @@ export default function TransactionDetailsScreen() {
     if (!explorerUrl) return;
     haptics.tap();
     Linking.openURL(explorerUrl).catch(() => {
-      Alert.alert('Unable to open link', 'Please check your connection and try again.');
+      showAlert({
+        title: 'Unable to open link',
+        description: 'Please check your connection and try again.',
+        type: 'error',
+      });
     });
   };
 

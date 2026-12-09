@@ -12,6 +12,7 @@ import {
   VaProvisioningError
 } from '../../lib/identityVerification';
 import { isSumsubConfigured, ensureApplicant } from '../../lib/sumsub';
+import { BachsCapabilityPendingError } from '../../lib/bachs';
 import {
   buildDojahWidgetUrl,
   createSumsubWebSdkSession,
@@ -84,6 +85,20 @@ export class KYCController {
       const assignedTier = KYCTier.TIER_1;
       this.ledgerService.updateUserKYC(userId, KYCStatus.VERIFIED, assignedTier, idType);
 
+      // Sync NIBSS/NIMC-verified legal name & DOB back to the user profile (in-memory + DB)
+      // so future virtual account / payout checks always match their legal record.
+      if (verification.name) {
+        const verifiedName = verification.name.trim();
+        const nameParts = verifiedName.split(/\s+/).filter(Boolean);
+        this.ledgerService.updateUserProfile(userId, {
+          fullName: verifiedName,
+          ...(nameParts[0] ? { firstName: nameParts[0] } : {}),
+          ...(nameParts.length > 1 ? { lastName: nameParts.slice(1).join(' ') } : {}),
+          ...(verification.dob ? { dob: verification.dob } : {}),
+          profileCompleted: true,
+        });
+      }
+
       if (verification.virtualAccount) {
         try {
           await this.ledgerService.addVirtualAccount(userId, {
@@ -107,8 +122,13 @@ export class KYCController {
         dob: verification.dob,
         photo: verification.photo,
         provider: verification.provider,
-        message: verification.message ?? 'KYC Approved & Virtual Account Active',
-        virtualAccount: verification.virtualAccount,
+        vaPending: Boolean(verification.vaPending),
+        message:
+          verification.message ??
+          (verification.vaPending
+            ? 'Identity verified! Your Naira virtual account is activating and will appear shortly.'
+            : 'KYC Approved & Virtual Account Active'),
+        virtualAccount: verification.virtualAccount ?? null,
       });
     } catch (err) {
       if (err instanceof VaProvisioningError) {
@@ -170,6 +190,10 @@ export class KYCController {
       const accounts = await this.ledgerService.getUserVirtualAccountsAsync(userId);
       return successResponse({ accounts, virtualAccount });
     } catch (err) {
+      if (err instanceof BachsCapabilityPendingError) {
+        const accounts = await this.ledgerService.getUserVirtualAccountsAsync(userId);
+        return successResponse({ accounts, virtualAccount: null, pending: true }, err.message);
+      }
       if (err instanceof VaProvisioningError) {
         return reply.status(502).send(errorResponse('VA_PROVISIONING_FAILED', err.message, 502));
       }

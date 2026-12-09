@@ -2,7 +2,7 @@ import axios from 'axios';
 import { apiConfig } from '@kudi/config';
 import { prisma } from '@kudi/database';
 import { createSquadVirtualAccount } from './squad';
-import { createBachsVirtualAccount, isBachsConfigured } from './bachs';
+import { createBachsVirtualAccount, isBachsConfigured, BachsCapabilityPendingError } from './bachs';
 import { isSumsubConfigured, verifyViaSumsub } from './sumsub';
 import { isRealCredential } from './placeholders';
 
@@ -26,6 +26,8 @@ type VerificationResult = {
   message?: string;
   /** Which provider produced this result (SIMULATED = dev-only fake pass). */
   provider?: IdentityProviderName | 'SIMULATED';
+  /** True when KYC passed and the banking partner is still activating the virtual account asynchronously. */
+  vaPending?: boolean;
   virtualAccount?: {
     accountNumber: string;
     accountName: string;
@@ -369,7 +371,7 @@ async function provisionVirtualAccount(params: {
 
     throw new VaProvisioningError(`Unsupported ACTIVE_PAYMENT_PROVIDER: ${preferredProvider}`);
   } catch (err) {
-    if (err instanceof VaProvisioningError) throw err;
+    if (err instanceof VaProvisioningError || err instanceof BachsCapabilityPendingError) throw err;
     const message = err instanceof Error ? err.message : String(err);
     throw new VaProvisioningError(`Virtual account provisioning failed: ${message}`);
   }
@@ -420,8 +422,14 @@ export async function verifyIdentityAndProvisionVirtualAccount(params: {
   }
 
   const fullName = verificationResult.name || `${params.firstName ?? ''} ${params.lastName ?? ''}`.trim() || 'Kudi User';
+  // Prefer the NIBSS/NIMC-verified legal name & DOB over user-typed values so
+  // Bachs and Squad never reject virtual account creation for name/DOB mismatch.
+  const verifiedParts = fullName.trim().split(/\s+/).filter(Boolean);
+  const verifiedFirstName = verifiedParts[0] || params.firstName;
+  const verifiedLastName = verifiedParts.slice(1).join(' ') || params.lastName;
+  const verifiedDob = verificationResult.dob || params.dob;
 
-  // 3. Provision a real virtual account — failure aborts the whole request
+  // 3. Provision a real virtual account — failure aborts unless activation is async/pending
   if (!hasConfiguredProvider() && isSimulatedAllowed()) {
     // Explicit dev sandbox: no payment provider keys at all
     verificationResult.virtualAccount = simulatedVirtualAccount(fullName);
@@ -429,17 +437,26 @@ export async function verifyIdentityAndProvisionVirtualAccount(params: {
     return verificationResult;
   }
 
-  verificationResult.virtualAccount = await provisionVirtualAccount({
-    userId: params.userId,
-    email: params.email,
-    phone: params.phone,
-    checkType: params.checkType,
-    idNumber: params.idNumber,
-    fullName,
-    firstName: params.firstName,
-    lastName: params.lastName,
-    dob: params.dob
-  });
+  try {
+    verificationResult.virtualAccount = await provisionVirtualAccount({
+      userId: params.userId,
+      email: params.email,
+      phone: params.phone,
+      checkType: params.checkType,
+      idNumber: params.idNumber,
+      fullName,
+      firstName: verifiedFirstName,
+      lastName: verifiedLastName,
+      dob: verifiedDob
+    });
+  } catch (err) {
+    if (err instanceof BachsCapabilityPendingError) {
+      verificationResult.vaPending = true;
+      verificationResult.message = err.message;
+      return verificationResult;
+    }
+    throw err;
+  }
 
   return verificationResult;
 }

@@ -275,7 +275,7 @@ export default function DepositTab() {
           justifyContent: 'center',
         }}
       >
-        <Text style={{ color: '#FFF', fontWeight: '800', fontSize: Math.max(9, Math.round(size * 0.4)) }}>
+        <Text style={{ color: '#FFF', fontFamily: Typography.title3.fontFamily, fontSize: Math.max(9, Math.round(size * 0.4)) }}>
           {token.id.slice(0, 2)}
         </Text>
       </View>
@@ -325,7 +325,7 @@ export default function DepositTab() {
                         style={[styles.chainPill, { backgroundColor: pillColor + '22', borderColor: pillColor + '55' }]}
                       >
                         <ChainLogo chain={c.id} logoUrl={c.logoUrl} color={c.color} shortName={c.shortName} size={11} />
-                        <Text style={[Typography.caption, { color: pillColor, fontWeight: '700', fontSize: 10 }]}>
+                        <Text style={[Typography.caption, { color: pillColor, fontSize: 10 }]}>
                           {c.shortName}
                         </Text>
                       </View>
@@ -401,7 +401,7 @@ export default function DepositTab() {
                         ]}
                       >
                         <ChainLogo chain={chain.id} logoUrl={chain.logoUrl} color={chain.color} shortName={chain.shortName} size={16} />
-                        <Text style={[Typography.footnote, { color: active ? palette.bg : palette.textSecondary, fontWeight: active ? '700' : '500' }]}>
+                        <Text style={[Typography.footnote, { color: active ? palette.bg : palette.textSecondary }]}>
                           {chain.shortName}
                         </Text>
                         {active && (
@@ -437,7 +437,7 @@ export default function DepositTab() {
                         ]}
                       >
                         <ChainLogo chain={chain.id} logoUrl={chain.logoUrl} color={chain.color} shortName={chain.shortName} size={16} />
-                        <Text style={[Typography.footnote, { color: active ? palette.bg : palette.textSecondary, fontWeight: active ? '700' : '500' }]}>
+                        <Text style={[Typography.footnote, { color: active ? palette.bg : palette.textSecondary }]}>
                           {chain.shortName}
                         </Text>
                         {active && (
@@ -555,7 +555,7 @@ export default function DepositTab() {
           <View style={[styles.warningBanner, { backgroundColor: hexToRgba(palette.warning, 0.1), borderColor: hexToRgba(palette.warning, 0.3) }]}>
             <AlertTriangle size={18} color={palette.warning} />
             <Text style={[Typography.footnote, { color: palette.text, flex: 1, lineHeight: 18 }]}>
-              Only send <Text style={{ fontWeight: '700', color: tokenDef.color }}>{tokenDef.id}</Text> to this address on {chainDef.name}. Sending any other token will result in permanent loss of funds.
+              Only send <Text style={{ fontFamily: Typography.title3.fontFamily, color: tokenDef.color }}>{tokenDef.id}</Text> to this address on {chainDef.name}. Sending any other token will result in permanent loss of funds.
             </Text>
           </View>
         </EnterSection>
@@ -591,7 +591,7 @@ export default function DepositTab() {
                 <Text style={[Typography.bodyBold, { color: active ? acc.accentColor : palette.textSecondary }]}>
                   {acc.id === 'ngn' ? '₦' : '$'}
                 </Text>
-                <Text style={[Typography.footnote, { color: active ? '#FFF' : palette.textSecondary, fontWeight: active ? '700' : '500' }]}>
+                <Text style={[Typography.footnote, { color: active ? '#FFF' : palette.textSecondary }]}>
                   {acc.currency} Account
                 </Text>
               </TouchableOpacity>
@@ -606,9 +606,9 @@ export default function DepositTab() {
           {renderBgPattern(currentVA.accentColor)}
 
           <View style={styles.vaHeaderRow}>
-            <Text style={[Typography.caption, { color: currentVA.accentColor, fontWeight: '800' }]}>{currentVA.type}</Text>
+            <Text style={[Typography.caption, { color: currentVA.accentColor }]}>{currentVA.type}</Text>
             <View style={[styles.currencyPill, { backgroundColor: currentVA.accentColor + '22' }]}>
-              <Text style={[Typography.caption, { color: currentVA.accentColor, fontWeight: '800' }]}>{currentVA.currency}</Text>
+              <Text style={[Typography.caption, { color: currentVA.accentColor }]}>{currentVA.currency}</Text>
             </View>
           </View>
 
@@ -678,7 +678,7 @@ export default function DepositTab() {
                     style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, isDark ? 0.08 : 0.06) }]}
                   >
                     {renderTokenIcon(token, 16)}
-                    <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>{token.id}</Text>
+                    <Text style={[Typography.caption, { color: palette.text }]}>{token.id}</Text>
                   </View>
                 ))}
               </View>
@@ -796,7 +796,7 @@ const styles = StyleSheet.create({
   qrFrame: { width: 168, height: 168, borderRadius: 22, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center', marginVertical: 8, position: 'relative' },
   qrBadge: { position: 'absolute', width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', borderWidth: 2.5, borderColor: '#FFF' },
   addrBox: { width: '100%', padding: 14, borderRadius: 16, borderWidth: 1, marginBottom: 14 },
-  addrText: { textAlign: 'center', fontSize: 12, lineHeight: 19, fontFamily: 'monospace' },
+  addrText: { textAlign: 'center', fontSize: 12, lineHeight: 19, fontFamily: Typography.title3.fontFamily },
   copyBtn: { width: '100%', height: 48, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
 
   // Info row

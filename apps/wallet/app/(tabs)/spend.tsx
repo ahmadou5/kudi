@@ -481,7 +481,7 @@ export default function SpendTab() {
                     ]}
                   >
                     <Building2 size={16} color={offchainMode === 'BANK' ? palette.primary : palette.textSecondary} />
-                    <Text style={[Typography.footnote, { color: offchainMode === 'BANK' ? '#FFF' : palette.textSecondary, fontWeight: offchainMode === 'BANK' ? '700' : '500' }]}>
+                    <Text style={[Typography.footnote, { color: offchainMode === 'BANK' ? '#FFF' : palette.textSecondary }]}>
                       Bank Transfer (NGN)
                     </Text>
                     {offchainMode === 'BANK' && <View style={[styles.activeDot, { backgroundColor: palette.primary }]} />}
@@ -502,7 +502,7 @@ export default function SpendTab() {
                     ]}
                   >
                     <Smartphone size={16} color={offchainMode === 'INTERAPP' ? palette.primary : palette.textSecondary} />
-                    <Text style={[Typography.footnote, { color: offchainMode === 'INTERAPP' ? '#FFF' : palette.textSecondary, fontWeight: offchainMode === 'INTERAPP' ? '700' : '500' }]}>
+                    <Text style={[Typography.footnote, { color: offchainMode === 'INTERAPP' ? '#FFF' : palette.textSecondary }]}>
                       Inter-App
                     </Text>
                     {offchainMode === 'INTERAPP' && <View style={[styles.activeDot, { backgroundColor: palette.primary }]} />}

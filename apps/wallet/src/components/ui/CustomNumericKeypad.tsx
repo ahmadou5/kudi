@@ -110,7 +110,6 @@ const styles = StyleSheet.create({
   },
   digitText: {
     fontSize: 24,
-    fontWeight: '700',
-    fontFamily: 'monospace'
+    fontFamily: Typography.title3.fontFamily
   }
 });

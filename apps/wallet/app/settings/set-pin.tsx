@@ -315,8 +315,8 @@ const styles = StyleSheet.create({
     borderWidth: 2
   },
   errorText: {
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 13,
-    fontWeight: '600',
     textAlign: 'center',
     marginBottom: 8
   },

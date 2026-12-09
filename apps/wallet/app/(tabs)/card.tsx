@@ -116,7 +116,7 @@ function AnimatedStackedCards({ activeTab }: { activeTab: 0 | 1 }) {
         <View style={styles.cardPatternCircle2} />
         <View style={styles.cardHeader}>
           <View style={styles.cardHeaderLeft}>
-            <Text style={[Typography.bodyBold, { color: '#FFFFFF', fontWeight: '800' }]}>KUDI</Text>
+            <Text style={[Typography.bodyBold, { color: '#FFFFFF' }]}>KUDI</Text>
             <View style={[styles.emvChip, styles.silverChip, { marginLeft: 10 }]} />
           </View>
           <Wifi size={18} color="#64748B" style={{ transform: [{ rotate: '90deg' }] }} />
@@ -152,7 +152,7 @@ function AnimatedStackedCards({ activeTab }: { activeTab: 0 | 1 }) {
         <View style={styles.silverPatternCircle2} />
         <View style={styles.cardHeader}>
           <View style={styles.cardHeaderLeft}>
-            <Text style={[Typography.bodyBold, { color: '#0F172A', fontWeight: '800' }]}>KUDI</Text>
+            <Text style={[Typography.bodyBold, { color: '#0F172A' }]}>KUDI</Text>
             <View style={[styles.emvChip, styles.silverChip, { marginLeft: 10 }]} />
           </View>
           <Wifi size={18} color="#475569" style={{ transform: [{ rotate: '90deg' }] }} />
@@ -221,8 +221,7 @@ export default function CardTab() {
                 style={[
                   Typography.footnote,
                   {
-                    color: selectedCard === idx ? palette.text : palette.textSecondary,
-                    fontWeight: selectedCard === idx ? '700' : '500'
+                    color: selectedCard === idx ? palette.text : palette.textSecondary
                   }
                 ]}
               >
@@ -402,31 +401,27 @@ const styles = StyleSheet.create({
     alignItems: 'flex-end'
   },
   silverCardNumber: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 14,
     color: '#1E293B',
-    fontWeight: '600',
     letterSpacing: 1
   },
   blackCardNumber: {
-    fontFamily: Typography.family.mono,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 14,
     color: '#94A3B8',
-    fontWeight: '600',
     letterSpacing: 1
   },
   visaTextLight: {
-    fontFamily: Typography.family.sans,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 20,
-    fontWeight: '900',
     fontStyle: 'italic',
     color: '#0F172A',
     letterSpacing: 1
   },
   visaTextDark: {
-    fontFamily: Typography.family.sans,
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 16,
-    fontWeight: '900',
     fontStyle: 'italic',
     color: '#FFFFFF',
     letterSpacing: 1

@@ -12,7 +12,6 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
   Share,
-  Alert,
   ActivityIndicator
 } from 'react-native';
 import { router } from 'expo-router';
@@ -40,6 +39,7 @@ import { sdk, API_BASE_URL } from '../lib/sdk';
 import { socket } from '../lib/socket';
 import { haptics } from '../lib/haptics';
 import { CardBackgroundPattern } from './ui/CardBackgroundPattern';
+import { useGlobalAlert } from './ui/AppModal';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const CONTAINER_PADDING = 14;
@@ -75,6 +75,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
 }) => {
   const palette = useAppPalette();
   const isDark = !isLight(palette.bg);
+  const { showAlert } = useGlobalAlert();
   const user = useAuthStore(s => s.user);
   const wallets = useAuthStore(s => s.wallets);
   const { data: virtualAccounts = [] } = useVirtualAccounts();
@@ -120,7 +121,11 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
       return;
     }
     if (!user?.id) {
-      Alert.alert('Sign in required', 'Please sign in again and retry.');
+      showAlert({
+        title: 'Sign in required',
+        description: 'Please sign in again and retry.',
+        type: 'warning',
+      });
       return;
     }
     haptics.tap();
@@ -138,17 +143,26 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
         setProvisioningMap((prev) => ({ ...prev, [currency]: false }));
-        Alert.alert('Account Setup', json?.message || `Could not start ${currency} account setup.`);
+        showAlert({
+          title: 'Account Setup',
+          description: json?.message || `Could not start ${currency} account setup.`,
+          type: 'error',
+        });
         return;
       }
       haptics.notify('success');
-      Alert.alert(
-        `Setting up your ${currency} account`,
-        `We're generating your ${currency} virtual account in the background. You can keep using Kudi — we'll send you a push notification as soon as it's ready.`
-      );
+      showAlert({
+        title: `Setting up your ${currency} account`,
+        description: `We're generating your ${currency} virtual account in the background. You can keep using Kudi — we'll send you a push notification as soon as it's ready.`,
+        type: 'info',
+      });
     } catch {
       setProvisioningMap((prev) => ({ ...prev, [currency]: false }));
-      Alert.alert('Connection Error', 'Please check your internet connection and try again.');
+      showAlert({
+        title: 'Connection Error',
+        description: 'Please check your internet connection and try again.',
+        type: 'error',
+      });
     }
   };
 
@@ -260,19 +274,31 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
       return;
     }
     if (!user?.id) {
-      Alert.alert('Sign in required', 'Please sign in again and retry.');
+      showAlert({
+        title: 'Sign in required',
+        description: 'Please sign in again and retry.',
+        type: 'warning',
+      });
       return;
     }
     provisionAccount.mutate(undefined, {
       onSuccess: (accounts) => {
         haptics.notify('success');
         if (accounts.length === 0) {
-          Alert.alert('Request received', 'Your account is being prepared and should appear shortly.');
+          showAlert({
+            title: 'Request received',
+            description: 'Your account is being prepared and should appear shortly.',
+            type: 'info',
+          });
         }
       },
       onError: (err) => {
         haptics.notify('error');
-        Alert.alert('Could not generate account', err?.message || 'Please try again shortly.');
+        showAlert({
+          title: 'Could not generate account',
+          description: err?.message || 'Please try again shortly.',
+          type: 'error',
+        });
       }
     });
   };
@@ -920,7 +946,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                     shortName={activeCryptoChain?.shortName}
                     size={16}
                   />
-                  <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>
+                  <Text style={[Typography.caption, { color: palette.text }]}>
                     {activeCryptoChain?.shortName || 'Solana'}
                   </Text>
                 </View>
@@ -1471,8 +1497,8 @@ const styles = StyleSheet.create({
     marginVertical: 4
   },
   accountNumText: {
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 22,
-    fontWeight: '800',
     letterSpacing: 1
   },
   copyBtn: {

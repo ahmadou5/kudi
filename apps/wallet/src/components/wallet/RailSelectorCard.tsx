@@ -67,15 +67,15 @@ export const RailSelectorCard: React.FC<RailSelectorCardProps> = ({
           <View style={styles.choiceBadgesRow}>
             <View style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, 0.08) }]}>
               <Image source={require('../../../assets/logos/usdc.png')} style={styles.miniLogo} />
-              <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>USDC</Text>
+              <Text style={[Typography.caption, { color: palette.text }]}>USDC</Text>
             </View>
             <View style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, 0.08) }]}>
               <Image source={require('../../../assets/logos/ausd.png')} style={styles.miniLogo} />
-              <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>AUSD</Text>
+              <Text style={[Typography.caption, { color: palette.text }]}>AUSD</Text>
             </View>
             <View style={[styles.assetBadge, { backgroundColor: hexToRgba(palette.text, 0.08) }]}>
               <Image source={require('../../../assets/logos/ngnc.png')} style={styles.miniLogo} />
-              <Text style={[Typography.caption, { color: palette.text, fontWeight: '700' }]}>NGNC</Text>
+              <Text style={[Typography.caption, { color: palette.text }]}>NGNC</Text>
             </View>
           </View>
           <ChevronRight size={20} color={palette.textSecondary} />

@@ -46,15 +46,37 @@ function authHeaders(accountId?: string): Record<string, string> {
   return headers;
 }
 
+export class BachsCapabilityPendingError extends Error {
+  readonly code = 'BACHS_CAPABILITY_PENDING';
+  readonly bachsAccountId: string;
+
+  constructor(bachsAccountId: string, message = 'Your Naira virtual account is still activating with our banking partner. It will be ready shortly.') {
+    super(message);
+    this.name = 'BachsCapabilityPendingError';
+    this.bachsAccountId = bachsAccountId;
+  }
+}
+
+function isCapabilityPendingError(err: unknown): boolean {
+  if (!(err instanceof AxiosError)) return false;
+  const status = err.response?.status;
+  const body = err.response?.data as BachsErrorBody | undefined;
+  const detail = `${body?.detail || ''} ${body?.message || ''} ${body?.error_code || ''}`.toLowerCase();
+  return (
+    status === 403 &&
+    (detail.includes('cannot create a virtual account yet') ||
+      detail.includes('forbidden') ||
+      detail.includes('capability'))
+  );
+}
+
 /**
  * Creates (or reuses) a Bachs connected account for the user, then provisions
  * a fixed NGN virtual account number for it.
  *
- * Docs: https://docs.bachs.io/api-reference/virtual-accounts/create-a-virtual-account
- *   POST /v1/virtual-accounts  { "currency": "NGN" }  (+ X-Account-Id header)
- *
- * Throws on any failure — callers must never fall back to a fabricated number.
- * Creating twice is idempotent on Bachs' side (same number returned).
+ * Uses `configuration.recipient` (not `merchant`) so Bachs auto-activates the
+ * `virtual_accounts` capability once BVN verification clears instead of
+ * queuing for manual merchant review.
  */
 export async function createBachsVirtualAccount(params: {
   userId: string;
@@ -74,7 +96,7 @@ export async function createBachsVirtualAccount(params: {
   const firstName = params.firstName || nameParts[0] || 'Kudi';
   const lastName = params.lastName || nameParts.slice(1).join(' ') || 'User';
 
-  // 1. Connected account per user (holds the user's own virtual account)
+  // 1. Connected recipient account per user (auto-activates virtual_accounts once BVN clears)
   let accountId: string;
   try {
     const accountRes = await bachs.post(
@@ -87,7 +109,7 @@ export async function createBachsVirtualAccount(params: {
         country: 'NG',
         entity_type: 'individual',
         configuration: {
-          merchant: {
+          recipient: {
             capabilities: {
               virtual_accounts: { requested: true }
             }
@@ -125,35 +147,14 @@ export async function createBachsVirtualAccount(params: {
     }
   }
 
-  // 2. Fixed NGN virtual account for that connected account
-  try {
-    const vaRes = await bachs.post(
-      '/v1/virtual-accounts',
-      { currency: 'NGN' },
-      { headers: authHeaders(accountId) }
-    );
-    const data = vaRes.data as {
-      id?: string;
-      account_number?: string;
-      account_name?: string | null;
-      bank_name?: string;
-      bank_code?: string | null;
-      status?: string;
-    };
-    if (!data?.account_number) {
-      throw new Error('Bachs virtual account creation returned no account number');
+  // 2. Fixed NGN virtual account for that connected account (retry briefly while BVN capability activates)
+  const retryDelaysMs = [0, 1500, 3000];
+  let lastErr: unknown;
+
+  for (const delay of retryDelaysMs) {
+    if (delay > 0) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
-    return {
-      accountNumber: data.account_number,
-      accountName: data.account_name || params.fullName,
-      bankName: data.bank_name || 'Bachs Bank',
-      bankCode: data.bank_code || '000',
-      provider: 'BACHS',
-      bachsAccountId: accountId,
-      status: data.status || 'active'
-    };
-  } catch (err) {
-    await new Promise((resolve) => setTimeout(resolve, 3000));
     try {
       const vaRes = await bachs.post(
         '/v1/virtual-accounts',
@@ -180,8 +181,16 @@ export async function createBachsVirtualAccount(params: {
         bachsAccountId: accountId,
         status: data.status || 'active'
       };
-    } catch (err2) {
-      throw bachsError(err2, 'Failed to create virtual account');
+    } catch (err) {
+      lastErr = err;
+      if (!isCapabilityPendingError(err)) {
+        throw bachsError(err, 'Failed to create virtual account');
+      }
     }
   }
+
+  if (isCapabilityPendingError(lastErr)) {
+    throw new BachsCapabilityPendingError(accountId);
+  }
+  throw bachsError(lastErr, 'Failed to create virtual account');
 }
