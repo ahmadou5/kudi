@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Easing,
+  KeyboardAvoidingView,
   Linking,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -877,232 +879,240 @@ export default function KYCScreen() {
   const canSubmitTier2 = consent && !startingSession;
 
   return (
-    <ScrollView
+    <KeyboardAvoidingView
       style={[styles.screen, { backgroundColor: palette.bg }]}
-      contentContainerStyle={[styles.compactContent, { paddingBottom: 32 + insets.bottom }]}
-      showsVerticalScrollIndicator={false}
-      keyboardShouldPersistTaps="handled"
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      {/* Header */}
-      <View style={styles.headerRow}>
-        <Pressable
-          style={[styles.backButton, { backgroundColor: palette.card, borderColor: palette.border }]}
-          onPress={() => { haptics.tap(); router.back(); }}
-        >
-          <ArrowLeft size={20} color={palette.text} />
-        </Pressable>
-        <Text style={[styles.headerTitle, { color: palette.text }]}>Verification</Text>
-        <View style={styles.headerSpacer} />
-      </View>
-
-      {verificationRejected && (
-        <View style={[styles.errorCard, { backgroundColor: hexToRgba(palette.error, 0.12), borderColor: palette.error }]}>
-          <AlertCircle size={18} color={palette.error} />
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.errorTitle, { color: palette.error }]}>Verification failed</Text>
-            <Text style={[styles.errorSub, { color: palette.text }]}>
-              Double-check your details and try again.
-            </Text>
-          </View>
+      <ScrollView
+        style={{ flex: 1 }}
+        contentContainerStyle={styles.compactContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* Header */}
+        <View style={styles.headerRow}>
+          <Pressable
+            style={[styles.backButton, { backgroundColor: palette.card, borderColor: palette.border }]}
+            onPress={() => { haptics.tap(); router.back(); }}
+          >
+            <ArrowLeft size={20} color={palette.text} />
+          </Pressable>
+          <Text style={[styles.headerTitle, { color: palette.text }]}>Verification</Text>
+          <View style={styles.headerSpacer} />
         </View>
-      )}
 
-      {/* Segmented Tier Switcher */}
-      <EnterSection index={0}>
-        <View style={[styles.tierSwitcher, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          {(
-            [
-              { id: 'tier1', label: 'Tier 1 · BVN' },
-              { id: 'tier2', label: 'Tier 2 · Full ID' },
-            ] as const
-          ).map((tab) => {
-            const active = selectedTier === tab.id;
-            return (
-              <Pressable
-                key={tab.id}
-                onPress={() => {
-                  haptics.tap();
-                  setSelectedTier(tab.id);
-                }}
-                style={[
-                  styles.tierTab,
-                  active && { backgroundColor: palette.text },
-                ]}
-              >
-                <Text
+        {verificationRejected && (
+          <View style={[styles.errorCard, { backgroundColor: hexToRgba(palette.error, 0.12), borderColor: palette.error }]}>
+            <AlertCircle size={18} color={palette.error} />
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.errorTitle, { color: palette.error }]}>Verification failed</Text>
+              <Text style={[styles.errorSub, { color: palette.text }]}>
+                Double-check your details and try again.
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {/* Segmented Tier Switcher */}
+        <EnterSection index={0}>
+          <View style={[styles.tierSwitcher, { backgroundColor: palette.card, borderColor: palette.border }]}>
+            {(
+              [
+                { id: 'tier1', label: 'Tier 1 · BVN' },
+                { id: 'tier2', label: 'Tier 2 · Full ID' },
+              ] as const
+            ).map((tab) => {
+              const active = selectedTier === tab.id;
+              return (
+                <Pressable
+                  key={tab.id}
+                  onPress={() => {
+                    haptics.tap();
+                    setSelectedTier(tab.id);
+                  }}
                   style={[
-                    styles.tierTabText,
-                    { color: active ? palette.bg : palette.textSecondary },
+                    styles.tierTab,
+                    active && { backgroundColor: palette.text },
                   ]}
                 >
-                  {tab.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </EnterSection>
-
-      {selectedTier === 'tier1' ? (
-        <EnterSection index={1}>
-          <View style={styles.compactSection}>
-            <View style={{ gap: 4 }}>
-              <Text style={[styles.compactTitle, { color: palette.text }]}>Enter your BVN</Text>
-              <Text style={[styles.introSub, { color: palette.textSecondary }]}>
-                Unlocks your NGN virtual account & bank transfers.
-              </Text>
-            </View>
-
-            <View style={{ gap: 8 }}>
-              <View style={styles.inputLabelRow}>
-                <Text style={[Typography.caption, { color: palette.textSecondary }]}>
-                  11-digit BVN {cleanBvn.length > 0 ? `(${cleanBvn.length}/11)` : ''}
-                </Text>
-                <Pressable onPress={handleDialBvnUssd} hitSlop={8} style={styles.inlineUssd}>
-                  <Phone size={12} color={palette.primary} />
-                  <Text style={[styles.inlineUssdText, { color: palette.primary }]}>Dial *565*0#</Text>
+                  <Text
+                    style={[
+                      styles.tierTabText,
+                      { color: active ? palette.bg : palette.textSecondary },
+                    ]}
+                  >
+                    {tab.label}
+                  </Text>
                 </Pressable>
-              </View>
+              );
+            })}
+          </View>
+        </EnterSection>
 
-              <TextInput
-                value={formatBvnDisplay(cleanBvn)}
-                onChangeText={(t) => setQuickIdNumber(t.replace(/\D/g, '').slice(0, 11))}
-                placeholder="1234 567 8901"
-                placeholderTextColor={palette.textSecondary}
-                keyboardType="number-pad"
-                maxLength={13}
-                style={[
-                  styles.input,
-                  {
-                    backgroundColor: palette.card,
-                    color: palette.text,
-                    borderColor: bvnReady ? palette.success : palette.border,
-                    letterSpacing: 1.2,
-                  },
-                ]}
-              />
-
-              <View style={styles.inlineReassurance}>
-                <Lock size={13} color={palette.textSecondary} style={{ marginTop: 2 }} />
-                <Text style={[styles.inlineReassuranceText, { color: palette.textSecondary }]}>
-                  Read-only NIBSS check. Kudi cannot view your bank balance or debit your account.
+        {selectedTier === 'tier1' ? (
+          <EnterSection index={1}>
+            <View style={styles.compactSection}>
+              <View style={{ gap: 4 }}>
+                <Text style={[styles.compactTitle, { color: palette.text }]}>Enter your BVN</Text>
+                <Text style={[styles.introSub, { color: palette.textSecondary }]}>
+                  Unlocks your NGN virtual account & bank transfers.
                 </Text>
               </View>
-            </View>
-          </View>
-        </EnterSection>
-      ) : (
-        <EnterSection index={1}>
-          <View style={styles.compactSection}>
-            <View style={{ gap: 4 }}>
-              <Text style={[styles.compactTitle, { color: palette.text }]}>Full verification</Text>
-              <Text style={[styles.introSub, { color: palette.textSecondary }]}>
-                Unlocks ₦5,000,000/day & USD, EUR, GBP accounts.
-              </Text>
-            </View>
 
-            <View style={[styles.compactChecklist, { backgroundColor: palette.card, borderColor: palette.border }]}>
-              <View style={styles.checkItem}>
-                <ShieldCheck size={16} color={palette.primary} />
-                <Text style={[styles.checkItemText, { color: palette.text }]}>Government ID (NIN, Passport, or Driver's License)</Text>
-              </View>
-              <View style={[styles.checkDivider, { backgroundColor: palette.border }]} />
-              <View style={styles.checkItem}>
-                <Zap size={16} color={palette.primary} />
-                <Text style={[styles.checkItemText, { color: palette.text }]}>Quick selfie check (~2 minutes)</Text>
+              <View style={{ gap: 8 }}>
+                <View style={styles.inputLabelRow}>
+                  <Text style={[Typography.caption, { color: palette.textSecondary }]}>
+                    11-digit BVN {cleanBvn.length > 0 ? `(${cleanBvn.length}/11)` : ''}
+                  </Text>
+                  <Pressable onPress={handleDialBvnUssd} hitSlop={8} style={styles.inlineUssd}>
+                    <Phone size={12} color={palette.primary} />
+                    <Text style={[styles.inlineUssdText, { color: palette.primary }]}>Dial *565*0#</Text>
+                  </Pressable>
+                </View>
+
+                <TextInput
+                  value={formatBvnDisplay(cleanBvn)}
+                  onChangeText={(t) => setQuickIdNumber(t.replace(/\D/g, '').slice(0, 11))}
+                  placeholder="1234 567 8901"
+                  placeholderTextColor={palette.textSecondary}
+                  keyboardType="number-pad"
+                  maxLength={13}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: palette.card,
+                      color: palette.text,
+                      borderColor: bvnReady ? palette.success : palette.border,
+                      letterSpacing: 1.2,
+                    },
+                  ]}
+                />
+
+                <View style={styles.inlineReassurance}>
+                  <Lock size={13} color={palette.textSecondary} style={{ marginTop: 2 }} />
+                  <Text style={[styles.inlineReassuranceText, { color: palette.textSecondary }]}>
+                    Read-only NIBSS check. Kudi cannot view your bank balance or debit your account.
+                  </Text>
+                </View>
               </View>
             </View>
-          </View>
-        </EnterSection>
-      )}
+          </EnterSection>
+        ) : (
+          <EnterSection index={1}>
+            <View style={styles.compactSection}>
+              <View style={{ gap: 4 }}>
+                <Text style={[styles.compactTitle, { color: palette.text }]}>Full verification</Text>
+                <Text style={[styles.introSub, { color: palette.textSecondary }]}>
+                  Unlocks ₦5,000,000/day & USD, EUR, GBP accounts.
+                </Text>
+              </View>
 
-      {/* Compact Consent + Primary CTA */}
-      <EnterSection index={2}>
-        <View style={styles.actionsBlock}>
-          <Pressable
-            onPress={() => { haptics.tap(); setConsent((c) => !c); }}
+              <View style={[styles.compactChecklist, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                <View style={styles.checkItem}>
+                  <ShieldCheck size={16} color={palette.primary} />
+                  <Text style={[styles.checkItemText, { color: palette.text }]}>Government ID (NIN, Passport, or Driver's License)</Text>
+                </View>
+                <View style={[styles.checkDivider, { backgroundColor: palette.border }]} />
+                <View style={styles.checkItem}>
+                  <Zap size={16} color={palette.primary} />
+                  <Text style={[styles.checkItemText, { color: palette.text }]}>Quick selfie check (~2 minutes)</Text>
+                </View>
+              </View>
+            </View>
+          </EnterSection>
+        )}
+      </ScrollView>
+
+      {/* Bottom-pinned Consent + Primary CTA */}
+      <View
+        style={[
+          styles.bottomFooter,
+          { backgroundColor: palette.bg, paddingBottom: Math.max(insets.bottom + 14, 24) },
+        ]}
+      >
+        <Pressable
+          onPress={() => { haptics.tap(); setConsent((c) => !c); }}
+          style={[
+            styles.compactConsentRow,
+            {
+              backgroundColor: consent ? hexToRgba(palette.primary, 0.08) : palette.card,
+              borderColor: consent ? hexToRgba(palette.primary, 0.3) : palette.border,
+            },
+          ]}
+        >
+          <View
             style={[
-              styles.compactConsentRow,
+              styles.checkbox,
               {
-                backgroundColor: consent ? hexToRgba(palette.primary, 0.08) : palette.card,
-                borderColor: consent ? hexToRgba(palette.primary, 0.3) : palette.border,
+                borderColor: consent ? palette.primary : palette.border,
+                backgroundColor: consent ? palette.primary : 'transparent',
               },
             ]}
           >
-            <View
+            {consent ? <Check size={13} color={readableInk(palette.primary)} strokeWidth={3} /> : null}
+          </View>
+          <Text style={[styles.compactConsentText, { color: palette.textSecondary }]}>
+            I consent to CBN-mandated verification under{' '}
+            <Text
+              onPress={showPrivacyDetails}
+              style={{ color: palette.primary, textDecorationLine: 'underline' }}
+            >
+              NDPA 2023
+            </Text>
+            .
+          </Text>
+        </Pressable>
+
+        {selectedTier === 'tier1' ? (
+          <Pressable
+            onPress={() => void handleQuickVerify()}
+            disabled={!canSubmitTier1}
+            style={({ pressed }) => [
+              styles.primaryAction,
+              { backgroundColor: canSubmitTier1 ? palette.primary : palette.border },
+              pressed && canSubmitTier1 ? { opacity: 0.9 } : null,
+            ]}
+          >
+            {quickSubmitting ? (
+              <RefreshCw size={18} color={canSubmitTier1 ? readableInk(palette.primary) : palette.textSecondary} />
+            ) : (
+              <ShieldCheck size={18} color={canSubmitTier1 ? readableInk(palette.primary) : palette.textSecondary} />
+            )}
+            <Text
               style={[
-                styles.checkbox,
-                {
-                  borderColor: consent ? palette.primary : palette.border,
-                  backgroundColor: consent ? palette.primary : 'transparent',
-                },
+                styles.primaryActionText,
+                { color: canSubmitTier1 ? readableInk(palette.primary) : palette.textSecondary },
               ]}
             >
-              {consent ? <Check size={13} color={readableInk(palette.primary)} strokeWidth={3} /> : null}
-            </View>
-            <Text style={[styles.compactConsentText, { color: palette.textSecondary }]}>
-              I consent to CBN-mandated verification under{' '}
-              <Text
-                onPress={showPrivacyDetails}
-                style={{ color: palette.primary, textDecorationLine: 'underline' }}
-              >
-                NDPA 2023
-              </Text>
-              .
+              {quickSubmitting ? 'Verifying…' : 'Verify & Activate'}
             </Text>
           </Pressable>
-
-          {selectedTier === 'tier1' ? (
-            <Pressable
-              onPress={() => void handleQuickVerify()}
-              disabled={!canSubmitTier1}
-              style={({ pressed }) => [
-                styles.primaryAction,
-                { backgroundColor: canSubmitTier1 ? palette.primary : palette.border },
-                pressed && canSubmitTier1 ? { opacity: 0.9 } : null,
+        ) : (
+          <Pressable
+            onPress={() => void startVerification()}
+            disabled={!canSubmitTier2}
+            style={({ pressed }) => [
+              styles.primaryAction,
+              { backgroundColor: canSubmitTier2 ? palette.primary : palette.border },
+              pressed && canSubmitTier2 ? { opacity: 0.9 } : null,
+            ]}
+          >
+            {startingSession ? (
+              <RefreshCw size={18} color={canSubmitTier2 ? readableInk(palette.primary) : palette.textSecondary} />
+            ) : (
+              <ShieldCheck size={18} color={canSubmitTier2 ? readableInk(palette.primary) : palette.textSecondary} />
+            )}
+            <Text
+              style={[
+                styles.primaryActionText,
+                { color: canSubmitTier2 ? readableInk(palette.primary) : palette.textSecondary },
               ]}
             >
-              {quickSubmitting ? (
-                <RefreshCw size={18} color={canSubmitTier1 ? readableInk(palette.primary) : palette.textSecondary} />
-              ) : (
-                <ShieldCheck size={18} color={canSubmitTier1 ? readableInk(palette.primary) : palette.textSecondary} />
-              )}
-              <Text
-                style={[
-                  styles.primaryActionText,
-                  { color: canSubmitTier1 ? readableInk(palette.primary) : palette.textSecondary },
-                ]}
-              >
-                {quickSubmitting ? 'Verifying…' : 'Verify & Activate'}
-              </Text>
-            </Pressable>
-          ) : (
-            <Pressable
-              onPress={() => void startVerification()}
-              disabled={!canSubmitTier2}
-              style={({ pressed }) => [
-                styles.primaryAction,
-                { backgroundColor: canSubmitTier2 ? palette.primary : palette.border },
-                pressed && canSubmitTier2 ? { opacity: 0.9 } : null,
-              ]}
-            >
-              {startingSession ? (
-                <RefreshCw size={18} color={canSubmitTier2 ? readableInk(palette.primary) : palette.textSecondary} />
-              ) : (
-                <ShieldCheck size={18} color={canSubmitTier2 ? readableInk(palette.primary) : palette.textSecondary} />
-              )}
-              <Text
-                style={[
-                  styles.primaryActionText,
-                  { color: canSubmitTier2 ? readableInk(palette.primary) : palette.textSecondary },
-                ]}
-              >
-                {startingSession ? 'Opening…' : 'Continue to Verification'}
-              </Text>
-            </Pressable>
-          )}
-        </View>
-      </EnterSection>
+              {startingSession ? 'Opening…' : 'Continue to Verification'}
+            </Text>
+          </Pressable>
+        )}
+      </View>
 
       {/* Global App Modal */}
       <AppModal config={modal.config} onClose={modal.hide} />
@@ -1213,7 +1223,7 @@ export default function KYCScreen() {
           </View>
         </View>
       </Modal>
-    </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -1259,7 +1269,8 @@ function KycSkeleton({ palette }: { palette: any }) {
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   content: { paddingHorizontal: Spacing.md, paddingTop: 38, gap: Spacing.lg, paddingBottom: 60 },
-  compactContent: { paddingHorizontal: Spacing.md, paddingTop: 38, gap: 18, paddingBottom: 40 },
+  compactContent: { paddingHorizontal: Spacing.md, paddingTop: 38, gap: 18, paddingBottom: 24 },
+  bottomFooter: { paddingHorizontal: Spacing.md, paddingTop: 12, gap: 12 },
   tierSwitcher: { flexDirection: 'row', borderRadius: 14, borderWidth: 1, padding: 4, gap: 4 },
   tierTab: { flex: 1, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   tierTabText: { fontSize: 13, fontFamily: Typography.currencySub.fontFamily },
