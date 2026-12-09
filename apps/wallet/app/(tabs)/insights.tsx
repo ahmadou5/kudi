@@ -4,6 +4,7 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowDownLeft,
+  ArrowLeftRight,
   ArrowUpRight,
   CalendarDays,
   CircleDot,
@@ -29,6 +30,7 @@ import { StatCard } from '../../src/components/insights/StatCard';
 import { BreakdownRow } from '../../src/components/insights/BreakdownRow';
 import { InOutBarChart } from '../../src/components/insights/InOutBarChart';
 import { ChainLogo } from '../../src/components/ui/ChainLogo';
+import { CurrencyLogo } from '../../src/components/ui/CurrencyLogo';
 import { AnimatedSkeleton } from '../../src/components/ui/AnimatedSkeleton';
 import { ActivityEmptyState } from '../../src/components/ActivityEmptyState';
 import { EnterSection } from '../../src/lib/animations';
@@ -37,13 +39,16 @@ import { haptics } from '../../src/lib/haptics';
 const CATEGORY_ICONS = {
   deposit: ArrowDownLeft,
   send: ArrowUpRight,
-  payout: Landmark
+  payout: Landmark,
+  convert: ArrowLeftRight
 } as const;
 
-const NGN_COIN_LOGO = require('../../assets/logos/ngnc-coin.png');
-
 const CHAIN_COLORS: Record<string, string> = {
+  convert: '#38BDF8',
   bank: '#02824F',
+  usd_bank: '#3B82F6',
+  gbp_bank: '#EC4899',
+  eur_bank: '#8B5CF6',
   solana: '#9945FF',
   stellar: '#14B6E7',
   monad: '#836EF9',
@@ -313,9 +318,11 @@ export default function InsightsTab() {
                       color={
                         row.key === 'deposit'
                           ? palette.success
-                          : row.key === 'send'
-                            ? palette.primary
-                            : palette.error
+                          : row.key === 'convert'
+                            ? '#38BDF8'
+                            : row.key === 'send'
+                              ? palette.primary
+                              : palette.error
                       }
                       icon={CATEGORY_ICONS[row.key as keyof typeof CATEGORY_ICONS] || ArrowDownLeft}
                     />
@@ -340,16 +347,18 @@ export default function InsightsTab() {
                       color={CHAIN_COLORS[row.key] || palette.accent}
                       leading={
                         row.key === 'bank' ? (
-                          <Image
-                            source={NGN_COIN_LOGO}
-                            style={{ width: 26, height: 26, borderRadius: 13 }}
-                            resizeMode="contain"
-                          />
-                        ) : row.key !== 'other' ? (
+                          <CurrencyLogo currency="NGN" size={26} />
+                        ) : row.key === 'usd_bank' ? (
+                          <CurrencyLogo currency="USD" size={26} />
+                        ) : row.key === 'gbp_bank' ? (
+                          <CurrencyLogo currency="GBP" size={26} />
+                        ) : row.key === 'eur_bank' ? (
+                          <CurrencyLogo currency="EUR" size={26} />
+                        ) : row.key !== 'other' && row.key !== 'convert' ? (
                           <ChainLogo chain={row.key} size={26} />
                         ) : undefined
                       }
-                      icon={row.key === 'other' ? CircleDot : undefined}
+                      icon={row.key === 'convert' ? ArrowLeftRight : row.key === 'other' ? CircleDot : undefined}
                     />
                   ))}
                 </View>
@@ -381,6 +390,7 @@ export default function InsightsTab() {
                           {day.count} tx{day.count === 1 ? '' : 's'}
                           {day.deposits > 0 ? ` · +${formatCurrencyCompact(day.deposits, currency)}` : ''}
                           {day.withdrawals > 0 ? ` · -${formatCurrencyCompact(day.withdrawals, currency)}` : ''}
+                          {day.conversions > 0 ? ` · ⇄ ${formatCurrencyCompact(day.conversions, currency)}` : ''}
                         </Text>
                       </View>
                       <Text style={[Typography.currencySub, { color: palette.text, fontSize: 13 }]}>

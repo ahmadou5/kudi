@@ -31,6 +31,7 @@ type SortId = 'newest' | 'oldest' | 'amount_desc' | 'amount_asc';
 const FILTERS: { id: FilterId; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'deposit', label: 'Deposits' },
+  { id: 'convert', label: 'Conversions' },
   { id: 'send', label: 'Sends' },
   { id: 'payout', label: 'Payouts' }
 ];

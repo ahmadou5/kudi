@@ -1387,36 +1387,53 @@ export class LedgerService {
         }
 
         const isDeposit = (type === 'DEPOSIT_CREDIT' || type === 'DEPOSIT') && !isReversal;
-        const isCryptoSend = type === 'CRYPTO_SEND_DEBIT' || type === 'SPEND_ONCHAIN' || entry.referenceId.startsWith('KUDI_ONCHAIN');
+        const isConvert = type === 'FX_CONVERT' || entry.referenceId.startsWith('CONV');
+        const isCryptoSend =
+          !isConvert &&
+          (type === 'CRYPTO_SEND_DEBIT' || type === 'SPEND_ONCHAIN' || entry.referenceId.startsWith('KUDI_ONCHAIN'));
 
         let title = meta.title;
         let subtitle = meta.subtitle;
 
-        if (!title) {
-          if (isDeposit) title = 'USDC Deposit';
-          else if (isCryptoSend) title = `Send to ${(meta.chain || 'solana').toUpperCase()}`;
-          else title = 'Bank Payout';
-        }
+        if (isConvert) {
+          const fromAsset = String(meta.fromAsset || 'USDC').toUpperCase();
+          const toAsset = String(meta.toAsset || 'USD').toUpperCase();
+          if (!title) title = `Convert ${fromAsset} → ${toAsset}`;
+          if (!subtitle) subtitle = `${fromAsset} → ${toAsset}`;
+        } else {
+          if (!title) {
+            if (isDeposit) title = 'USDC Deposit';
+            else if (isCryptoSend) title = `Send to ${(meta.chain || 'solana').toUpperCase()}`;
+            else title = 'Bank Payout';
+          }
 
-        if (!subtitle) {
-          if (isDeposit) subtitle = `${(meta.chain || 'solana').toUpperCase()} Network`;
-          else if (isCryptoSend && meta.toAddress) subtitle = `${meta.toAddress.slice(0, 6)}...${meta.toAddress.slice(-4)}`;
-          else subtitle = 'Bank Transfer';
+          if (!subtitle) {
+            if (isDeposit) subtitle = `${(meta.chain || 'solana').toUpperCase()} Network`;
+            else if (isCryptoSend && meta.toAddress) subtitle = `${meta.toAddress.slice(0, 6)}...${meta.toAddress.slice(-4)}`;
+            else subtitle = 'Bank Transfer';
+          }
         }
 
         const txRecord: TransactionRecord = {
           fromUserId: isDeposit ? 'CHAIN_DEPOSIT' : userId,
-          toUserId: isDeposit ? userId : (meta.toAddress || 'BANK_PAYOUT'),
-          amount: entry.amountUSDC,
-          currency: meta.chain === 'monad' ? 'AUSD' : 'USDC',
+          toUserId: isDeposit ? userId : isConvert ? 'FX_CONVERT' : (meta.toAddress || 'BANK_PAYOUT'),
+          amount: isConvert && Number.isFinite(Number(meta.toAmount)) ? Number(meta.toAmount) : entry.amountUSDC,
+          currency: isConvert
+            ? String(meta.toAsset || 'USD').toUpperCase()
+            : meta.chain === 'monad'
+              ? 'AUSD'
+              : 'USDC',
           reference: entry.referenceId,
           timestamp: entry.createdAt.toISOString(),
           metadata: {
+            ...meta,
             title,
             subtitle,
-            type,
-            status: (meta.status === 'SUCCESS' ? 'CONFIRMED' : meta.status) || (isCryptoSend ? WithdrawalStatus.PENDING : 'CONFIRMED'),
-            ...meta
+            type: isConvert ? 'FX_CONVERT' : type,
+            status: isConvert
+              ? 'CONFIRMED'
+              : (meta.status === 'SUCCESS' ? 'CONFIRMED' : meta.status) ||
+                (isCryptoSend ? WithdrawalStatus.PENDING : 'CONFIRMED'),
           }
         };
 

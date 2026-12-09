@@ -2,7 +2,7 @@ import { TransactionItem } from '../hooks/useTransactions';
 import { TransactionData } from '../components/TransactionCard';
 import { formatIntelligentTimestamp } from './timeUtils';
 
-export type TransactionDirection = 'deposit' | 'send' | 'payout';
+export type TransactionDirection = 'deposit' | 'send' | 'payout' | 'convert';
 
 export interface MappedTransaction extends TransactionData {
   direction: TransactionDirection;
@@ -15,10 +15,28 @@ export interface MappedTransaction extends TransactionData {
   timestampMs: number;
 }
 
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  USD: '$',
+  USDC: '$',
+  AUSD: '$',
+  USDT: '$',
+  NGN: '₦',
+  GBP: '£',
+  EUR: '€',
+};
+
+const fmtCurrencyAmount = (amount: number, code: string) => {
+  const sym = CURRENCY_SYMBOLS[code.toUpperCase()] || '';
+  return `${sym}${Math.abs(amount).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+};
+
 /**
  * Maps raw API transaction items (ledger shape) into display-ready
  * TransactionCard data, classified by direction for filtering/sorting.
- * Shared by the tab Activities screen and the settings history screen.
+ * Shared by Home, Activities tab, and Settings History.
  */
 export function mapApiTransactions(
   apiTxs: TransactionItem[] | null | undefined,
@@ -26,27 +44,76 @@ export function mapApiTransactions(
   rateNGN: number
 ): MappedTransaction[] {
   return (apiTxs || []).map((tx: any, idx: number): MappedTransaction => {
-    const metaType = String(tx.metadata?.type || '');
+    const metaType = String(tx.metadata?.type || '').toUpperCase();
     const ref = String(tx.reference || '');
 
+    const isConvert =
+      metaType === 'FX_CONVERT' ||
+      tx.toUserId === 'FX_CONVERT' ||
+      ref.startsWith('CONV') ||
+      Boolean(tx.metadata?.fromAsset && tx.metadata?.toAsset);
+
     const isDeposit =
-      tx.toUserId === userId ||
-      tx.fromUserId === 'CHAIN_DEPOSIT' ||
-      metaType === 'DEPOSIT' ||
-      metaType === 'DEPOSIT_CREDIT' ||
-      metaType === 'DEPOSIT_ONCHAIN';
+      !isConvert &&
+      (tx.toUserId === userId ||
+        tx.fromUserId === 'CHAIN_DEPOSIT' ||
+        metaType === 'DEPOSIT' ||
+        metaType === 'DEPOSIT_CREDIT' ||
+        metaType === 'DEPOSIT_ONCHAIN');
 
     const isCryptoSend =
+      !isConvert &&
       !isDeposit &&
       (metaType === 'CRYPTO_SEND_DEBIT' ||
         metaType === 'SPEND_ONCHAIN' ||
         ref.startsWith('KUDI_ONCHAIN'));
 
-    const direction: TransactionDirection = isDeposit
-      ? 'deposit'
-      : isCryptoSend
-        ? 'send'
-        : 'payout';
+    const direction: TransactionDirection = isConvert
+      ? 'convert'
+      : isDeposit
+        ? 'deposit'
+        : isCryptoSend
+          ? 'send'
+          : 'payout';
+
+    const timestampMs = tx.timestamp ? new Date(tx.timestamp).getTime() || 0 : 0;
+
+    if (isConvert) {
+      const fromAsset = String(tx.metadata?.fromAsset || 'USDC').toUpperCase();
+      const toAsset = String(tx.metadata?.toAsset || tx.currency || 'USD').toUpperCase();
+      const fromAmount = Math.abs(Number(tx.metadata?.fromAmount ?? tx.amount ?? 0)) || 0;
+      const toAmount = Math.abs(Number(tx.metadata?.toAmount ?? tx.amount ?? 0)) || 0;
+      const amountUSDC = fromAsset === 'USDC' ? fromAmount : toAsset === 'USDC' ? toAmount : fromAmount;
+
+      return {
+        id: ref || `tx_${idx}`,
+        ref,
+        txHash: ref,
+        title: `Convert ${fromAsset} → ${toAsset}`,
+        subtitle: `${fromAsset} → ${toAsset}`,
+        amount: `+${fmtCurrencyAmount(toAmount, toAsset)} ${toAsset}`,
+        secondaryAmount: `From ${fmtCurrencyAmount(fromAmount, fromAsset)} ${fromAsset}`,
+        status: 'CONFIRMED',
+        date: formatIntelligentTimestamp(tx.timestamp),
+        isDeposit: true,
+        chain: '',
+        tokenSymbol: toAsset,
+        provider: toAsset.toLowerCase(),
+        metadata: {
+          ...tx.metadata,
+          type: 'FX_CONVERT',
+          fromAsset,
+          toAsset,
+          fromAmount,
+          toAmount,
+        },
+        direction: 'convert',
+        amountValue: amountUSDC,
+        amountUSDC,
+        amountNGN: amountUSDC * rateNGN,
+        timestampMs,
+      };
+    }
 
     const rawChain = (tx.metadata?.chain || tx.chain || '').toLowerCase();
     const isStellar = rawChain.includes('stellar') || rawChain === 'xlm';
@@ -68,18 +135,22 @@ export function mapApiTransactions(
       (rawChain.includes('solana') || tx.currency === 'USDC' || isDeposit);
 
     const isBankPayout = direction === 'payout';
+    const payoutCurrency = String(tx.metadata?.currency || tx.currency || 'NGN').toUpperCase();
     const tokenSymbol = isBankPayout
-      ? 'NGN'
+      ? (['USD', 'GBP', 'EUR', 'NGN'].includes(payoutCurrency) ? payoutCurrency : 'NGN')
       : tx.metadata?.tokenSymbol || (isMonad ? 'AUSD' : tx.currency || 'USDC');
-    const chainName = isStellar
-      ? 'stellar'
-      : isMonad
-        ? 'monad'
-        : isCustomChain
-          ? rawChain
-          : isSolana
-            ? 'solana'
-            : '';
+
+    const chainName = isBankPayout
+      ? ''
+      : isStellar
+        ? 'stellar'
+        : isMonad
+          ? 'monad'
+          : isCustomChain
+            ? rawChain
+            : isSolana
+              ? 'solana'
+              : '';
 
     const rawAmount =
       typeof tx.amount === 'number' ? tx.amount.toFixed(6) : String(tx.amount || '0.00');
@@ -91,13 +162,11 @@ export function mapApiTransactions(
         : amountUSDC * rateNGN;
     const amountValue = amountUSDC;
 
-    const timestampMs = tx.timestamp ? new Date(tx.timestamp).getTime() || 0 : 0;
-
     const defaultTitle = isDeposit
       ? `${tokenSymbol} Deposit`
       : isCryptoSend
         ? `Send to ${(tx.metadata?.chain || chainName || 'solana').toUpperCase()}`
-        : 'Bank Payout';
+        : `${tokenSymbol} Payout`;
 
     const defaultDepositSubtitle = isStellar
       ? 'Stellar Network'
@@ -106,6 +175,11 @@ export function mapApiTransactions(
         : isCustomChain
           ? `${rawChain.toUpperCase()} Network`
           : 'Solana Network';
+
+    const payoutDisplayAmount =
+      tokenSymbol === 'NGN'
+        ? `-₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : `-${fmtCurrencyAmount(amountUSDC, tokenSymbol)} ${tokenSymbol}`;
 
     return {
       id: ref || `tx_${idx}`,
@@ -118,12 +192,14 @@ export function mapApiTransactions(
           ? defaultDepositSubtitle
           : isCryptoSend && tx.metadata?.toAddress
             ? `${String(tx.metadata.toAddress).slice(0, 6)}...${String(tx.metadata.toAddress).slice(-4)}`
-            : `${tx.currency || 'NGN'} Transfer`),
+            : `${tokenSymbol} Transfer`),
       amount: isBankPayout
-        ? `${isDeposit ? '+' : '-'}₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        ? payoutDisplayAmount
         : `${isDeposit ? '+' : '-'}$${amountUSDC.toFixed(2)} ${tokenSymbol}`,
       secondaryAmount: isBankPayout
-        ? `Via ${String(tx.metadata?.subtitle || tx.metadata?.title || 'Bank Transfer').split('(')[0].trim() || 'Bank Transfer'}`
+        ? tokenSymbol === 'NGN'
+          ? `≈ $${amountUSDC.toFixed(2)} USDC`
+          : `${tokenSymbol} Bank Transfer`
         : `≈ ₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} NGN`,
       status:
         tx.metadata?.status && ['SUCCESS', 'COMPLETED'].includes(String(tx.metadata.status).toUpperCase())
@@ -138,7 +214,7 @@ export function mapApiTransactions(
       amountValue,
       amountUSDC,
       amountNGN,
-      timestampMs
+      timestampMs,
     };
   });
 }

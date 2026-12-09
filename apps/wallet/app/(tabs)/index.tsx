@@ -15,6 +15,7 @@ import { useKudiWallet } from '../../src/hooks/useKudiWallet';
 import { Typography } from '../../src/constants/typography';
 import { Header } from '../../src/components/Header';
 import { TransactionCard, TransactionData } from '../../src/components/TransactionCard';
+import { mapApiTransactions } from '../../src/utils/transactionMapper';
 import { formatIntelligentTimestamp } from '../../src/utils/timeUtils';
 import { ActivityRowSkeleton } from '../../src/components/ui/AnimatedSkeleton';
 import { ActivityEmptyState } from '../../src/components/ActivityEmptyState';
@@ -45,58 +46,8 @@ export default function HomeTab() {
 
   const isRefreshing = isBalanceLoading || isTransactionsLoading;
 
-  // Map live API transactions to TransactionData interface
-  const formattedTransactions: TransactionData[] = (transactions || []).map((tx: any, idx: number) => {
-    const isDeposit =
-      tx.toUserId === userId ||
-      tx.fromUserId === 'CHAIN_DEPOSIT' ||
-      tx.metadata?.type === 'DEPOSIT' ||
-      tx.metadata?.type === 'DEPOSIT_CREDIT' ||
-      tx.metadata?.type === 'DEPOSIT_ONCHAIN';
-
-    const rawChain = (tx.metadata?.chain || tx.chain || '').toLowerCase();
-    const isMonad = rawChain.includes('monad') || tx.currency === 'AUSD' || tx.metadata?.tokenSymbol === 'AUSD' || tx.metadata?.title?.includes('AUSD');
-    const isSolana = rawChain.includes('solana') || tx.currency === 'USDC' || (!isMonad && isDeposit);
-
-    const isCryptoSend =
-      !isDeposit &&
-      (tx.metadata?.type === 'CRYPTO_SEND_DEBIT' ||
-        tx.metadata?.type === 'SPEND_ONCHAIN' ||
-        String(tx.reference || '').startsWith('KUDI_ONCHAIN'));
-    const isBankPayout = !isDeposit && !isCryptoSend;
-    const tokenSymbol = isMonad ? 'AUSD' : isBankPayout ? 'NGN' : (tx.currency || 'USDC');
-    const chainName = isMonad ? 'monad' : (isSolana ? 'solana' : '');
-
-    const rawAmount = typeof tx.amount === 'number' ? tx.amount.toFixed(2) : String(tx.amount || '0.00');
-    const amountNum = parseFloat(rawAmount) || 0;
-    const amountNGN = amountNum * rateNGN;
-    const amountStr = isBankPayout
-      ? `${isDeposit ? '+' : '-'}₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-      : `${isDeposit ? '+' : '-'}$${amountNum.toFixed(2)} ${tokenSymbol}`;
-
-    const formattedDate = formatIntelligentTimestamp(tx.timestamp);
-
-    return {
-      id: tx.reference || String(idx),
-      ref: tx.reference,
-      txHash: tx.metadata?.txHash || tx.reference,
-      title: isDeposit ? 'Deposit' : 'Spend',
-      subtitle: tx.metadata?.subtitle || (isDeposit ? `${isMonad ? 'Monad Testnet' : 'Solana Network'}` : `${tx.currency || 'NGN'} Transfer`),
-      date: formattedDate,
-      amount: amountStr,
-      secondaryAmount: isBankPayout
-        ? `≈ $${amountNum.toFixed(2)} USDC`
-        : `≈ ₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-      status: (tx.metadata?.status && ['SUCCESS', 'COMPLETED'].includes(tx.metadata.status.toUpperCase())) ? 'CONFIRMED' : (tx.metadata?.status || 'CONFIRMED'),
-      isDeposit,
-      direction: isDeposit ? 'deposit' : isCryptoSend ? 'send' : 'payout',
-      chain: chainName,
-      tokenSymbol,
-      provider: isMonad ? 'ausd' : isBankPayout ? 'generic' : 'usdc',
-      icon: isDeposit ? 'arrow-down-circle-outline' : 'arrow-up-circle-outline',
-      metadata: tx.metadata
-    };
-  });
+  // Map live API transactions using the shared classifier (deposit / send / payout / convert)
+  const formattedTransactions: TransactionData[] = mapApiTransactions(transactions as any, userId, rateNGN);
 
   const onRefresh = async () => {
     showLoader({ message: 'Refreshing wallet balances & activity...', title: 'KUDI' });
