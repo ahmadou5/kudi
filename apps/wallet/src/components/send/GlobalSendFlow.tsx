@@ -379,11 +379,13 @@ export const GlobalSendFlow: React.FC<{ currency: GlobalCurrency }> = ({ currenc
               <View style={styles.amountWrap}>{amountDisplay}</View>
             </EnterSection>
 
-            {amountError && hasAmount ? (
-              <Text style={[styles.t3, { fontSize: 11, color: palette.error, textAlign: 'center' }]}>
-                {amountError}
-              </Text>
-            ) : null}
+            <View style={{ minHeight: 20, justifyContent: 'center' }}>
+              {amountError && hasAmount ? (
+                <Text style={[styles.t3, { fontSize: 11, color: palette.error, textAlign: 'center' }]}>
+                  {amountError}
+                </Text>
+              ) : null}
+            </View>
 
             <EnterSection index={2}>
               <View style={styles.chipsRow}>
@@ -555,7 +557,7 @@ export const GlobalSendFlow: React.FC<{ currency: GlobalCurrency }> = ({ currenc
                   <TextInput
                     value={iban}
                     onChangeText={(t) => setIban(formatIban(t))}
-                    placeholder="IBAN (e.g. DE89 3704 0044 0532 0130 00)"
+                    placeholder="IBAN (e.g. DE89 3704 0044...)"
                     placeholderTextColor={placeholder}
                     autoCapitalize="characters"
                     autoCorrect={false}

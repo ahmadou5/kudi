@@ -85,7 +85,7 @@ export default function HomeTab() {
       date: formattedDate,
       amount: amountStr,
       secondaryAmount: isBankPayout
-        ? `Via ${String(tx.metadata?.subtitle || tx.metadata?.title || 'Bank Transfer').split('(')[0].trim() || 'Bank Transfer'}`
+        ? `≈ $${amountNum.toFixed(2)} USDC`
         : `≈ ₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
       status: (tx.metadata?.status && ['SUCCESS', 'COMPLETED'].includes(tx.metadata.status.toUpperCase())) ? 'CONFIRMED' : (tx.metadata?.status || 'CONFIRMED'),
       isDeposit,
