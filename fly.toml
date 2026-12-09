@@ -12,7 +12,7 @@ primary_region = 'iad'
 [env]
   ENABLE_REDIS = 'true'
   NODE_ENV = 'production'
-  PORT = '4000'
+  PORT = '8080'
   API_BASE_URL = 'https://api.usekudi.fun'
 
 [processes]
@@ -20,7 +20,7 @@ primary_region = 'iad'
   worker = 'node apps/worker/dist/index.js'
 
 [http_service]
-  internal_port = 4000
+  internal_port = 8080
   force_https = true
   auto_stop_machines = 'off'
   auto_start_machines = true

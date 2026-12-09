@@ -5,6 +5,7 @@ import { useAppPalette, hexToRgba, readableInk } from '../lib/theme';
 import { haptics } from '../lib/haptics';
 import { Typography } from '../constants/typography';
 import { ChainLogo } from './ui/ChainLogo';
+import { CurrencyLogo } from './ui/CurrencyLogo';
 import { BankLogo } from './wallet/BankPickerModal';
 import { router } from 'expo-router';
 import { CardBackgroundPattern } from './ui/CardBackgroundPattern';
@@ -179,11 +180,19 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
     }
 
     if (direction === 'payout') {
-      const bankName = String(item.metadata?.subtitle || item.metadata?.recipientAccountName || item.subtitle || 'Bank Transfer');
+      const currencyCode = String(item.tokenSymbol || 'NGN').toUpperCase();
       const bankCode = String(item.metadata?.recipientBankCode || item.metadata?.bankCode || '');
+      const bankName = String(item.metadata?.bankName || item.bankName || '');
+      if (currencyCode === 'NGN' && bankCode) {
+        return (
+          <View style={[styles.brandContainer, { backgroundColor: palette.card, borderColor: palette.border, borderWidth: 1 }]}>
+            <BankLogo name={bankName || 'Bank'} bankCode={bankCode} size={32} />
+          </View>
+        );
+      }
       return (
         <View style={[styles.brandContainer, { backgroundColor: palette.card, borderColor: palette.border, borderWidth: 1 }]}>
-          <BankLogo name={bankName} bankCode={bankCode || undefined} size={32} />
+          <CurrencyLogo currency={currencyCode} size={32} />
         </View>
       );
     }
@@ -298,26 +307,28 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
         {isExpanded && (
           <View style={[styles.expandedPanel, { borderTopColor: hexToRgba(palette.text, 0.18) }]}>
             <View style={styles.expandedRow}>
-              <View style={styles.amountStack}>
-                <Text style={[Typography.currencySub, { color: isDeposit ? palette.success : palette.text, fontSize: 16 }]}>
+              <View style={[styles.amountStack, { flexShrink: 1 }]}>
+                <Text style={[Typography.currencySub, { color: isDeposit ? palette.success : palette.text, fontSize: 16 }]} numberOfLines={1}>
                   {item.amount}
                 </Text>
                 {!!item.secondaryAmount && (
-                  <Text style={[Typography.currencySub, { color: palette.textSecondary, fontSize: 12 }]}>
-                    {item.secondaryAmount.startsWith('Via') ? item.secondaryAmount : `Via ${item.secondaryAmount}`}
+                  <Text style={[Typography.currencySub, { color: palette.textSecondary, fontSize: 12 }]} numberOfLines={1}>
+                    {item.secondaryAmount.startsWith('Via') || item.secondaryAmount.startsWith('≈')
+                      ? item.secondaryAmount
+                      : `Via ${item.secondaryAmount}`}
                   </Text>
                 )}
               </View>
 
-              <View style={styles.rightExpandedStack}>
+              <View style={[styles.rightExpandedStack, { flexShrink: 1, maxWidth: '48%' }]}>
                 {!!item.subtitle && (
-                  <Text style={[Typography.currencySub, { color: palette.textSecondary, fontSize: 11 }]}>
+                  <Text style={[Typography.currencySub, { color: palette.textSecondary, fontSize: 11 }]} numberOfLines={1}>
                     {item.subtitle}
                   </Text>
                 )}
                 <View style={styles.dateGroup}>
                   <Clock size={11} color={palette.textSecondary} />
-                  <Text style={[Typography.currencySub, { color: palette.textSecondary, fontSize: 11 }]}>
+                  <Text style={[Typography.currencySub, { color: palette.textSecondary, fontSize: 11 }]} numberOfLines={1}>
                     {item.date}
                   </Text>
                 </View>

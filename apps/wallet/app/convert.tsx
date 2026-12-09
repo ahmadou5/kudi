@@ -167,7 +167,7 @@ export default function ConvertScreen() {
                 </Text>
               </View>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              <View style={styles.chipRow}>
                 {ASSETS.map((a) => {
                   const active = a.code === fromAsset;
                   return (
@@ -182,14 +182,14 @@ export default function ConvertScreen() {
                         },
                       ]}
                     >
-                      <CurrencyLogo currency={a.code} size={18} />
-                      <Text style={[styles.t3, { fontSize: 12, color: active ? palette.bg : palette.text }]}>
+                      <CurrencyLogo currency={a.code} size={16} />
+                      <Text style={[styles.t3, { fontSize: 11, color: active ? palette.bg : palette.text }]}>
                         {a.code}
                       </Text>
                     </Pressable>
                   );
                 })}
-              </ScrollView>
+              </View>
 
               <View style={[styles.amountRow, { backgroundColor: insetBg, borderColor: insufficient ? palette.error : palette.border }]}>
                 <Text style={[styles.t3, { fontSize: 22, color: palette.textSecondary }]}>{fromMeta.symbol}</Text>
@@ -253,7 +253,7 @@ export default function ConvertScreen() {
                 </Text>
               </View>
 
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+              <View style={styles.chipRow}>
                 {ASSETS.map((a) => {
                   const active = a.code === toAsset;
                   return (
@@ -268,14 +268,14 @@ export default function ConvertScreen() {
                         },
                       ]}
                     >
-                      <CurrencyLogo currency={a.code} size={18} />
-                      <Text style={[styles.t3, { fontSize: 12, color: active ? palette.bg : palette.text }]}>
+                      <CurrencyLogo currency={a.code} size={16} />
+                      <Text style={[styles.t3, { fontSize: 11, color: active ? palette.bg : palette.text }]}>
                         {a.code}
                       </Text>
                     </Pressable>
                   );
                 })}
-              </ScrollView>
+              </View>
 
               <View style={[styles.receiveDisplay, { backgroundColor: insetBg, borderColor: palette.border }]}>
                 <Text style={[styles.t3, { fontSize: 24, color: receivedAmount > 0 ? palette.success : hexToRgba(palette.text, 0.35) }]}>
@@ -370,14 +370,15 @@ const styles = StyleSheet.create({
   },
   chipRow: {
     flexDirection: 'row',
-    gap: 8,
+    flexWrap: 'wrap',
+    gap: 7,
   },
   assetChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
   },
