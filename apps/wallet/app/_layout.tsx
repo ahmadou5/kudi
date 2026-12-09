@@ -34,8 +34,8 @@ configureReanimatedLogger({
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const queryClient = new QueryClient();
-const PRIVY_APP_ID = process.env.EXPO_PUBLIC_PRIVY_APP_ID || 'cmtqc3mw8007e0cjxtcsip65e';
-const PRIVY_CLIENT_ID = process.env.EXPO_PUBLIC_PRIVY_CLIENT_ID || 'client-WY6d7bumUviAdiKw67Rrr6AgPhAdW31F6a48vndbCeTBK';
+const PRIVY_APP_ID = process.env.EXPO_PUBLIC_PRIVY_APP_ID || 'cmtmzjobd00t30dl1qgujdr3q';
+const PRIVY_CLIENT_ID = process.env.EXPO_PUBLIC_PRIVY_CLIENT_ID || 'client-WY6d6pUg2dkvrS463vs1KCs3xcRyhb5D1N5o69okqGpzq';
 
 const TAB_ROUTES = new Set([
   '/(tabs)',

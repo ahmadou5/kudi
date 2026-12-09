@@ -218,8 +218,8 @@ export class SolanaProvider {
       caip2?: string;
     }
   ): Promise<{ txHash: string; isSponsored: boolean }> {
-    const appId = process.env.PRIVY_APP_ID || '';
-    const appSecret = process.env.PRIVY_APP_SECRET || '';
+    const appId = (process.env.PRIVY_APP_ID || '').trim().replace(/^['"]|['"]$/g, '');
+    const appSecret = (process.env.PRIVY_APP_SECRET || '').trim().replace(/^['"]|['"]$/g, '');
     const walletId =
       params.gasWalletId ||
       process.env.PRIVY_SOLANA_GAS_WALLET_ID ||

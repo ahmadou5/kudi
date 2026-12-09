@@ -5,6 +5,11 @@ const nodeEnvSchema = z.enum(['development', 'test', 'production']).default('dev
 const emptyStringToUndefined = (value: unknown) =>
   typeof value === 'string' && value.trim() === '' ? undefined : value;
 
+const stripWrappingQuotes = (value: unknown) =>
+  typeof value === 'string' ? value.trim().replace(/^['"]|['"]$/g, '') : value;
+
+const sanitizedString = z.preprocess(stripWrappingQuotes, z.string());
+
 const optionalUrl = z.preprocess(emptyStringToUndefined, z.string().url().optional());
 
 const evmAddressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/, 'Invalid EVM address');
@@ -55,12 +60,12 @@ const apiEnvSchema = z
     PRIVY_EVM_FEES_WALLET_ID: z.string(),
 
     // Privy key quorum (pila pattern - no production fallbacks)
-    PRIVY_APP_ID: z.string(),
-    PRIVY_APP_SECRET: z.string(),
-    PRIVY_VERIFICATION_KEY_PEM: z.string(),
-    PRIVY_WALLET_OWNER_KEY_QUORUM_ID: z.string(),
-    PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: z.string(),
-    PRIVY_AUTHORIZATION_KEY_ID: z.string(),
+    PRIVY_APP_ID: sanitizedString,
+    PRIVY_APP_SECRET: sanitizedString,
+    PRIVY_VERIFICATION_KEY_PEM: sanitizedString,
+    PRIVY_WALLET_OWNER_KEY_QUORUM_ID: sanitizedString,
+    PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: sanitizedString,
+    PRIVY_AUTHORIZATION_KEY_ID: sanitizedString,
 
     // Gas payment mode
     GAS_PAYMENT_MODE: z.enum(['PRIVY_SPONSOR', 'TREASURY_FEE_PAYER', 'USER_PAYS']),
@@ -210,12 +215,12 @@ const workerEnvSchema = z.object({
   KUDI_TREASURY_EVM_ADDRESS: z.string().optional(),
   KUDI_SOLANA_TREASURY_WALLET_ID: z.string().optional(),
   KUDI_EVM_TREASURY_WALLET_ID: z.string().optional(),
-  PRIVY_APP_ID: z.string(),
-  PRIVY_APP_SECRET: z.string(),
-  PRIVY_VERIFICATION_KEY_PEM: z.string(),
-  PRIVY_WALLET_OWNER_KEY_QUORUM_ID: z.string(),
-  PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: z.string(),
-  PRIVY_AUTHORIZATION_KEY_ID: z.string(),
+  PRIVY_APP_ID: sanitizedString,
+  PRIVY_APP_SECRET: sanitizedString,
+  PRIVY_VERIFICATION_KEY_PEM: sanitizedString,
+  PRIVY_WALLET_OWNER_KEY_QUORUM_ID: sanitizedString,
+  PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: sanitizedString,
+  PRIVY_AUTHORIZATION_KEY_ID: sanitizedString,
   GAS_PAYMENT_MODE: z.enum(['PRIVY_SPONSOR', 'TREASURY_FEE_PAYER', 'USER_PAYS']),
   EIP712_TOKEN_NAME: z.string().default('USDC'),
   EIP712_TOKEN_VERSION: z.string().default('2'),

@@ -455,8 +455,8 @@ export class SelfCustodyProvider implements CustodyProvider {
     privyEvmSettlementLiquidityWalletId = process.env.PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID || '',
     privyEvmFeesWalletId = process.env.PRIVY_EVM_FEES_WALLET_ID || ''
   ) {
-    this.privyAppId = privyAppId;
-    this.privyAppSecret = privyAppSecret;
+    this.privyAppId = privyAppId.trim().replace(/^['"]|['"]$/g, '');
+    this.privyAppSecret = privyAppSecret.trim().replace(/^['"]|['"]$/g, '');
     this.defaultRpcUrl = defaultRpcUrl;
     this.solanaRpcUrl = solanaRpcUrl;
     this.solanaUsdcMintAddress = solanaUsdcMintAddress;
