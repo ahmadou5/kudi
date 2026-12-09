@@ -182,8 +182,13 @@ async function verifyViaDojah(params: {
   dob?: string;
 }): Promise<VerificationResult> {
   const endpoint = params.checkType === 'BVN' ? '/api/v1/kyc/bvn' : '/api/v1/kyc/nin';
-  const res = await axios.get(`https://api.dojah.io${endpoint}?${params.checkType === 'BVN' ? 'bvn' : 'nin'}=${params.idNumber}`, {
-    headers: { Authorization: process.env.DOJAH_API_KEY, AppId: process.env.DOJAH_APP_ID },
+  const dojahKey = (process.env.DOJAH_API_KEY || '').trim();
+  const dojahBaseUrl = (
+    process.env.DOJAH_BASE_URL ||
+    (dojahKey.startsWith('test_') ? 'https://sandbox.dojah.io' : 'https://api.dojah.io')
+  ).replace(/\/$/, '');
+  const res = await axios.get(`${dojahBaseUrl}${endpoint}?${params.checkType === 'BVN' ? 'bvn' : 'nin'}=${params.idNumber}`, {
+    headers: { Authorization: dojahKey, AppId: process.env.DOJAH_APP_ID },
     validateStatus: () => true,
     timeout: 20_000
   });
