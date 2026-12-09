@@ -417,7 +417,11 @@ export default function KYCScreen() {
           },
         });
       } else {
-        modal.alert('Verification Failed', res?.error?.message || 'Could not verify your BVN. Double-check the 11 digits and try again.', 'error');
+        const errMsg =
+          (res as any)?.message ||
+          (typeof res?.error === 'object' ? res?.error?.message : null) ||
+          'Could not verify your BVN. Double-check the 11 digits and try again.';
+        modal.alert('Verification Failed', errMsg, 'error');
       }
     } catch (err: any) {
       setQuickSubmitting(false);
