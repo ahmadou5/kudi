@@ -73,8 +73,8 @@ export class SweepService {
   }
 
   constructor(private ledgerService: LedgerService) {
-    this.privyAppId = process.env.PRIVY_APP_ID || '';
-    this.privyAppSecret = process.env.PRIVY_APP_SECRET || '';
+    this.privyAppId = (process.env.PRIVY_APP_ID || '').trim().replace(/^['"]|['"]$/g, '');
+    this.privyAppSecret = (process.env.PRIVY_APP_SECRET || '').trim().replace(/^['"]|['"]$/g, '');
     this.solanaRpcUrl = process.env.SOLANA_RPC_URL || 'https://api.devnet.solana.com';
     this.usdcMintAddress = process.env.USDC_MINT_ADDRESS || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
     this.evmTokenContract = process.env.AUSD_TOKEN_ADDRESS || '0x534b2f3A21130d7a60830c2Df862319e593943A3';

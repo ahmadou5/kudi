@@ -47,7 +47,9 @@ async function getPrivyJwks(appId: string, forceRefresh = false): Promise<PrivyJ
   }
   const data = (await res.json()) as { keys?: PrivyJwk[] };
   const keys = Array.isArray(data.keys) ? data.keys : [];
-  cachedPrivyJwks = { keys, fetchedAt: Date.now() };
+  if (keys.length > 0) {
+    cachedPrivyJwks = { keys, fetchedAt: Date.now() };
+  }
   return keys;
 }
 
@@ -90,7 +92,7 @@ async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; app
   }
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) {
     console.warn(`[Auth] Privy token rejected: expired (exp=${payload.exp}, now=${nowSec}, diffSec=${typeof payload.exp === 'number' ? payload.exp - nowSec : 'nan'})`);
     return null;
   }
@@ -99,21 +101,34 @@ async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; app
     return null;
   }
 
+  let refreshedJwks = false;
   let keys = await getPrivyJwks(appId, false);
   let jwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
-  if (!jwk && header.kid) {
+  if (!jwk) {
     keys = await getPrivyJwks(appId, true);
-    jwk = keys.find((k) => k.kid === header.kid);
+    refreshedJwks = true;
+    jwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
   }
   if (!jwk) {
     console.warn(`[Auth] Privy token rejected: kid_not_found (kid=${header.kid}, availableKids=${keys.map((k) => k.kid).join(',')})`);
     return null;
   }
 
-  const publicKey = crypto.createPublicKey({ key: jwk as any, format: 'jwk' });
   const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, 'utf8');
   const signature = Buffer.from(sigB64, 'base64url');
-  const verified = crypto.verify('sha256', signingInput, { key: publicKey, dsaEncoding: 'ieee-p1363' }, signature);
+  const verifyWithJwk = (key: PrivyJwk) => {
+    const publicKey = crypto.createPublicKey({ key: key as any, format: 'jwk' });
+    return crypto.verify('sha256', signingInput, { key: publicKey, dsaEncoding: 'ieee-p1363' }, signature);
+  };
+
+  let verified = verifyWithJwk(jwk);
+  if (!verified && !refreshedJwks) {
+    keys = await getPrivyJwks(appId, true);
+    const freshJwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
+    if (freshJwk) {
+      verified = verifyWithJwk(freshJwk);
+    }
+  }
   if (!verified) {
     console.warn(`[Auth] Privy token rejected: signature_invalid (kid=${header.kid})`);
     return null;
@@ -123,8 +138,8 @@ async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; app
 }
 
 async function fetchPrivyUserContacts(privyUserId: string): Promise<{ emails: string[]; phones: string[] } | null> {
-  const appId = process.env.PRIVY_APP_ID?.trim();
-  const appSecret = process.env.PRIVY_APP_SECRET?.trim();
+  const appId = process.env.PRIVY_APP_ID?.trim().replace(/^['"]|['"]$/g, '');
+  const appSecret = process.env.PRIVY_APP_SECRET?.trim().replace(/^['"]|['"]$/g, '');
   if (!appId || !appSecret) return null;
 
   try {
@@ -341,6 +356,7 @@ export class AuthController {
     const rawToken = (privyToken || bearerToken || '').trim();
 
     if (!rawToken) {
+      console.warn(`[Auth] Privy auth rejected: missing_raw_token (hasBodyToken=${Boolean(privyToken)}, hasBearer=${Boolean(bearerToken)})`);
       return reply.status(401).send(errorResponse('INVALID_PRIVY_TOKEN', 'A valid Privy access token is required', 401));
     }
 

@@ -23,8 +23,8 @@ export class PrivyClient {
   private sdk: any;
 
   constructor(options: PrivyClientOptions) {
-    this.appID = options.appID;
-    this.appSecret = options.appSecret;
+    this.appID = (options.appID || '').trim().replace(/^['"]|['"]$/g, '');
+    this.appSecret = (options.appSecret || '').trim().replace(/^['"]|['"]$/g, '');
     // Initialize Privy SDK
     this.sdk = {
       // Privy SDK initialization - deployed environments use privy-sdk-go

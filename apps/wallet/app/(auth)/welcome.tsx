@@ -168,6 +168,7 @@ export default function WelcomeScreen() {
   const [referralFocused, setReferralFocused] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [resendTimer, setResendTimer] = useState(0);
+  const verifyingOtpRef = useRef(false);
 
   const PENDING_OTP_KEY = 'kudi_pending_otp_session';
   const PENDING_OTP_TTL_MS = 10 * 60 * 1000;
@@ -329,6 +330,8 @@ export default function WelcomeScreen() {
   };
 
   const handleVerifyOTP = async (codeToVerify?: string) => {
+    if (verifyingOtpRef.current) return;
+
     const code = (codeToVerify || otpCode).trim();
 
     if (!code || code.length < 4) {
@@ -336,75 +339,120 @@ export default function WelcomeScreen() {
       return;
     }
 
+    verifyingOtpRef.current = true;
     setIsLoading(true);
     console.log(`[Privy Native SDK] Verifying OTP code for ${email}...`);
 
     try {
       const targetEmail = email.trim().toLowerCase();
-      if (privyUser && privyLogout) {
-        await privyLogout().catch(() => {});
+
+      // If Privy already has an active session for this exact email (e.g. retrying
+      // after a transient backend error), reuse the existing token instead of
+      // logging out and invalidating the already-consumed OTP.
+      if (privyUser?.id) {
+        const linkedAccounts = Array.isArray((privyUser as any).linked_accounts)
+          ? (privyUser as any).linked_accounts
+          : [];
+        const matchesTargetEmail = linkedAccounts.some(
+          (acc: any) =>
+            acc?.type === 'email' &&
+            typeof acc?.address === 'string' &&
+            acc.address.trim().toLowerCase() === targetEmail
+        );
+
+        if (matchesTargetEmail) {
+          const existingToken = (await getAccessToken().catch(() => null))?.trim();
+          if (existingToken) {
+            const authRes = await loginWithPrivy({
+              privyToken: existingToken,
+              privyUserId: privyUser.id,
+              email: targetEmail,
+              referralCode: referralCode || undefined
+            });
+            if (authRes.success) {
+              void clearPendingOtp();
+              router.replace('/(tabs)');
+              return;
+            }
+            showError('Sign-In Failed', authRes.error || 'Authentication failed. Please try again.');
+            return;
+          }
+        } else if (privyLogout) {
+          await privyLogout().catch(() => {});
+        }
       }
+
       if (privyLogin?.loginWithCode) {
-        const user = await privyLogin.loginWithCode({ code, email: targetEmail });
-        const privyUserId = user?.id || `privy_usr_${targetEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
-        const privyToken = (await getAccessToken().catch(() => null)) ?? undefined;
+        try {
+          const user = await privyLogin.loginWithCode({ code, email: targetEmail });
+          const privyUserId = user?.id || `privy_usr_${targetEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
+          const privyToken = (await getAccessToken().catch(() => null))?.trim();
 
-        const authRes = await loginWithPrivy({
-          privyToken,
-          privyUserId,
-          email: targetEmail,
-          referralCode: referralCode || undefined
-        });
+          if (!privyToken) {
+            showError('Session Error', 'Could not obtain a Privy access token. Please try signing in again.');
+            return;
+          }
 
-        setIsLoading(false);
-        if (authRes.success) {
-          void clearPendingOtp();
-          router.replace('/(tabs)');
+          const authRes = await loginWithPrivy({
+            privyToken,
+            privyUserId,
+            email: targetEmail,
+            referralCode: referralCode || undefined
+          });
+
+          if (authRes.success) {
+            void clearPendingOtp();
+            router.replace('/(tabs)');
+            return;
+          }
+          showError('Sign-In Failed', authRes.error || 'Authentication failed. Please try again.');
           return;
+        } catch (err: any) {
+          const msg = typeof err?.message === 'string' ? err.message : '';
+          console.warn('[Privy SDK Verification Warning]', msg);
+          // If Privy still reports already logged in, exchange the existing Privy session with our backend
+          if (msg.toLowerCase().includes('already logged in') && privyUser?.id) {
+            const privyToken = (await getAccessToken().catch(() => null))?.trim();
+            if (!privyToken) {
+              showError('Session Error', 'Could not obtain a Privy access token. Please try signing in again.');
+              return;
+            }
+            const authRes = await loginWithPrivy({
+              privyToken,
+              privyUserId: privyUser.id,
+              email: targetEmail,
+              referralCode: referralCode || undefined
+            });
+            if (authRes.success) {
+              void clearPendingOtp();
+              router.replace('/(tabs)');
+              return;
+            }
+            showError('Sign-In Failed', authRes.error || 'Authentication failed. Please try again.');
+            return;
+          }
+          // If Privy explicitly rejected the code, surface that error instead of falling back
+          if (msg.toLowerCase().includes('invalid') || msg.toLowerCase().includes('expired')) {
+            setOtpCode('');
+            showError('Invalid Code', 'Invalid or expired verification code. Please check your email or request a new code.');
+            return;
+          }
         }
-        showError('Sign-In Failed', authRes.error || 'Authentication failed. Please try again.');
-        return;
       }
-    } catch (err: any) {
-      const msg = typeof err?.message === 'string' ? err.message : '';
-      console.warn('[Privy SDK Verification Warning]', msg);
-      // If Privy still reports already logged in, exchange the existing Privy session with our backend
-      if (msg.toLowerCase().includes('already logged in') && privyUser?.id) {
-        const privyToken = (await getAccessToken().catch(() => null)) ?? undefined;
-        const authRes = await loginWithPrivy({
-          privyToken,
-          privyUserId: privyUser.id,
-          email: email.trim().toLowerCase(),
-          referralCode: referralCode || undefined
-        });
-        setIsLoading(false);
-        if (authRes.success) {
-          void clearPendingOtp();
-          router.replace('/(tabs)');
-          return;
-        }
-        showError('Sign-In Failed', authRes.error || 'Authentication failed. Please try again.');
-        return;
-      }
-      // If Privy explicitly rejected the code, surface that error instead of falling back
-      if (msg.toLowerCase().includes('invalid') || msg.toLowerCase().includes('expired')) {
-        setIsLoading(false);
+
+      const res = await verifyPrivyOTP(email, code, referralCode || undefined);
+
+      if (res.success) {
+        void clearPendingOtp();
+        console.log('[Auth] Privy Email OTP authentication successful. Navigating to main dashboard...');
+        router.replace('/(tabs)');
+      } else {
         setOtpCode('');
-        showError('Invalid Code', 'Invalid or expired verification code. Please check your email or request a new code.');
-        return;
+        showError('Verification Failed', res.error || 'Invalid verification code. Please check and try again.');
       }
-    }
-
-    const res = await verifyPrivyOTP(email, code, referralCode || undefined);
-    setIsLoading(false);
-
-    if (res.success) {
-      void clearPendingOtp();
-      console.log('[Auth] Privy Email OTP authentication successful. Navigating to main dashboard...');
-      router.replace('/(tabs)');
-    } else {
-      setOtpCode('');
-      showError('Verification Failed', res.error || 'Invalid verification code. Please check and try again.');
+    } finally {
+      verifyingOtpRef.current = false;
+      setIsLoading(false);
     }
   };
 
@@ -413,7 +461,7 @@ export default function WelcomeScreen() {
     setOtpCode(cleaned);
 
     // Auto-verify when 6th digit is entered
-    if (cleaned.length === 6 && !isLoading) {
+    if (cleaned.length === 6 && !isLoading && !verifyingOtpRef.current) {
       handleVerifyOTP(cleaned);
     }
   };

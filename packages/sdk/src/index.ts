@@ -115,11 +115,14 @@ export class KudiSDK {
   private async send(
     path: string,
     init: RequestInit = {},
-    opts: { skipRefresh?: boolean } = {}
+    opts: { skipRefresh?: boolean; skipAuth?: boolean } = {}
   ): Promise<Response> {
     const url = `${this.baseUrl}${path}`;
     const attempt = (): Promise<Response> =>
-      fetch(url, { ...init, headers: this.getHeaders() });
+      fetch(url, {
+        ...init,
+        headers: opts.skipAuth ? { 'Content-Type': 'application/json' } : this.getHeaders()
+      });
 
     const res = await attempt();
     if (res.status !== 401 || opts.skipRefresh || !this.refreshTokenValue) {
@@ -161,11 +164,14 @@ export class KudiSDK {
   async authenticatePrivy(payload: AuthenticatePrivyRequest): Promise<ApiResponse<AuthResponseData>> {
     const targetUrl = `${this.baseUrl}${apiRoutes.auth.privyAuthenticate}`;
     console.log('[Kudi SDK] Fetching Privy auth URL:', targetUrl);
-    const res = await this.send(apiRoutes.auth.privyAuthenticate, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(payload)
-    });
+    const res = await this.send(
+      apiRoutes.auth.privyAuthenticate,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      },
+      { skipRefresh: true, skipAuth: true }
+    );
     return this.parseJson<AuthResponseData>(res);
   }
 

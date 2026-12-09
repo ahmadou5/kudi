@@ -88,8 +88,8 @@ export class StellarProvider {
       process.env.STELLAR_HORIZON_URL ??
       (this.network === 'public' ? DEFAULT_PUBLIC_HORIZON : DEFAULT_TESTNET_HORIZON)
     ).replace(/\/+$/, '');
-    this.privyAppId = config.privyAppId ?? process.env.PRIVY_APP_ID ?? '';
-    this.privyAppSecret = config.privyAppSecret ?? process.env.PRIVY_APP_SECRET ?? '';
+    this.privyAppId = (config.privyAppId ?? process.env.PRIVY_APP_ID ?? '').trim().replace(/^['"]|['"]$/g, '');
+    this.privyAppSecret = (config.privyAppSecret ?? process.env.PRIVY_APP_SECRET ?? '').trim().replace(/^['"]|['"]$/g, '');
     this.usdcIssuer =
       config.usdcIssuer ??
       process.env.STELLAR_USDC_ISSUER ??
