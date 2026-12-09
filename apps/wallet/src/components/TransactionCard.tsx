@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View, TouchableOpacity, Image, ImageSourcePropType } from 'react-native';
-import { Zap, ArrowDownCircle, ArrowUpCircle, ArrowDown, ArrowUp, Clock, LucideIcon, BadgeAlert, BadgeCheck, BadgeX, ExternalLink } from 'lucide-react-native';
+import { Zap, ArrowDownCircle, ArrowUpCircle, ArrowDown, ArrowUp, ArrowLeftRight, Clock, LucideIcon, BadgeAlert, BadgeCheck, BadgeX, ExternalLink } from 'lucide-react-native';
 import { useAppPalette, hexToRgba, readableInk } from '../lib/theme';
 import { haptics } from '../lib/haptics';
 import { Typography } from '../constants/typography';
@@ -42,7 +42,7 @@ export interface TransactionData {
   chain?: 'solana' | 'monad' | 'monad-testnet' | string;
   tokenSymbol?: 'USDC' | 'AUSD' | string;
   metadata?: Record<string, any>;
-  direction?: 'deposit' | 'send' | 'payout';
+  direction?: 'deposit' | 'send' | 'payout' | 'convert';
   bankName?: string;
   bankCode?: string;
 }
@@ -119,7 +119,8 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
   const provider = detectProvider(item);
   const detectedChain = detectChain(item);
   const direction = item.direction ?? (isDeposit ? 'deposit' : detectedChain ? 'send' : 'payout');
-  const showChainBadge = detectedChain && direction !== 'payout';
+  const isConvert = direction === 'convert';
+  const showChainBadge = detectedChain && direction !== 'payout' && !isConvert;
 
   // Status Badge Colors
   const isSuccess = ['SUCCESS', 'COMPLETED', 'CONFIRMED', 'DONE'].includes(item.status.toUpperCase());
@@ -160,7 +161,12 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
           tokenSymbol: item.tokenSymbol || (provider === 'ausd' ? 'AUSD' : 'USDC'),
           provider: item.provider || provider,
           bankName: String(item.metadata?.subtitle || item.metadata?.recipientAccountName || item.subtitle || ''),
-          bankCode: String(item.metadata?.recipientBankCode || item.metadata?.bankCode || '')
+          bankCode: String(item.metadata?.recipientBankCode || item.metadata?.bankCode || ''),
+          fromAsset: String(item.metadata?.fromAsset || ''),
+          toAsset: String(item.metadata?.toAsset || ''),
+          fromAmount: item.metadata?.fromAmount != null ? String(item.metadata.fromAmount) : '',
+          toAmount: item.metadata?.toAmount != null ? String(item.metadata.toAmount) : '',
+          rate: item.metadata?.rate != null ? String(item.metadata.rate) : '',
         }
       });
     }
@@ -175,6 +181,15 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
       return (
         <View style={[styles.brandContainer, { backgroundColor: palette.warning }]}>
           <Zap size={20} color={readableInk(palette.warning)} />
+        </View>
+      );
+    }
+
+    if (isConvert) {
+      const targetCurrency = String(item.metadata?.toAsset || item.tokenSymbol || 'USD').toUpperCase();
+      return (
+        <View style={[styles.brandContainer, { backgroundColor: palette.card, borderColor: palette.border, borderWidth: 1 }]}>
+          <CurrencyLogo currency={targetCurrency} size={32} />
         </View>
       );
     }
@@ -228,7 +243,7 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
   };
 
   if (compact) {
-    const amountOnly = item.amount.replace(/\s*(USDC|AUSD|NGN).*/gi, '').trim();
+    const amountOnly = item.amount.replace(/\s*(USDC|AUSD|NGN|USD|GBP|EUR).*/gi, '').trim();
 
     return (
       <TouchableOpacity
@@ -258,6 +273,10 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
                 <View style={[styles.chainBadgeOverlay, { backgroundColor: palette.bg, borderColor: palette.card }]}>
                   <ChainLogo chain={detectedChain} size={14} />
                 </View>
+              ) : isConvert ? (
+                <View style={[styles.directionOverlay, { backgroundColor: palette.primary, borderColor: palette.card }]}>
+                  <ArrowLeftRight size={9} color={readableInk(palette.primary)} />
+                </View>
               ) : (
                 <View style={[styles.directionOverlay, { backgroundColor: isDeposit ? palette.success : palette.error, borderColor: palette.card }]}>
                   {isDeposit ? (
@@ -271,7 +290,7 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
 
             <View style={styles.titleStack}>
               <Text style={[Typography.bodyBold, { color: palette.text, fontSize: 14 }]} numberOfLines={1}>
-                {direction === 'deposit' ? 'Deposit' : direction === 'send' ? 'Spend' : 'Payout'}
+                {isConvert ? (item.title || 'Convert') : direction === 'deposit' ? 'Deposit' : direction === 'send' ? 'Spend' : 'Payout'}
               </Text>
               {!isExpanded && (
                 <Text
@@ -313,7 +332,7 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
                 </Text>
                 {!!item.secondaryAmount && (
                   <Text style={[Typography.currencySub, { color: palette.textSecondary, fontSize: 12 }]} numberOfLines={1}>
-                    {item.secondaryAmount.startsWith('Via') || item.secondaryAmount.startsWith('≈')
+                    {item.secondaryAmount.startsWith('Via') || item.secondaryAmount.startsWith('≈') || item.secondaryAmount.startsWith('From')
                       ? item.secondaryAmount
                       : `Via ${item.secondaryAmount}`}
                   </Text>

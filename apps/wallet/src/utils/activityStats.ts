@@ -38,15 +38,18 @@ export interface TopDay {
   count: number;
   deposits: number;
   withdrawals: number;
+  conversions: number;
 }
 
 export interface ActivitySummary {
   totalIn: number;
   totalOut: number;
+  totalConverted: number;
   net: number;
   /** Exact totals in the opposite currency for accurate secondary captions. */
   counterTotalIn: number;
   counterTotalOut: number;
+  counterTotalConverted: number;
   count: number;
   avgPerTx: number;
 }
@@ -182,11 +185,16 @@ function extendMonthBuckets(buckets: StatsBucket[], earliest: Date, now: Date): 
 const CATEGORY_META: Record<TransactionDirection, { label: string; sub: string }> = {
   deposit: { label: 'Deposits', sub: 'Money in' },
   send: { label: 'Crypto sends', sub: 'On-chain out' },
-  payout: { label: 'Bank payouts', sub: 'Cash out' }
+  payout: { label: 'Bank payouts', sub: 'Cash out' },
+  convert: { label: 'Conversions', sub: 'Currency swaps' }
 };
 
 const CHAIN_META: Record<string, { label: string; sub: string }> = {
+  convert: { label: 'FX Convert', sub: 'Currency swap' },
   bank: { label: 'NGN Bank', sub: 'Fiat payout' },
+  usd_bank: { label: 'USD Bank', sub: 'ACH / Wire' },
+  gbp_bank: { label: 'GBP Bank', sub: 'Faster Payments' },
+  eur_bank: { label: 'EUR Bank', sub: 'SEPA Instant' },
   solana: { label: 'Solana', sub: 'USDC' },
   stellar: { label: 'Stellar', sub: 'USDC' },
   monad: { label: 'Monad', sub: 'AUSD' },
@@ -233,19 +241,26 @@ export function computeActivityStats(
 
   let totalIn = 0;
   let totalOut = 0;
+  let totalConverted = 0;
   let counterTotalIn = 0;
   let counterTotalOut = 0;
+  let counterTotalConverted = 0;
   const categoryAgg = new Map<TransactionDirection, { volume: number; count: number }>();
   const chainAgg = new Map<string, { volume: number; count: number }>();
   const dayAgg = new Map<string, TopDay>();
 
   for (const tx of inRange) {
     const isDeposit = tx.direction === 'deposit';
+    const isConvert = tx.direction === 'convert';
     const volume = getPrimary(tx);
     const counterVolume = getCounter(tx);
     if (isDeposit) {
       totalIn += volume;
       counterTotalIn += counterVolume;
+    } else if (isConvert) {
+      // Internal currency swap: keep out of In/Out so Net Flow stays accurate
+      totalConverted += volume;
+      counterTotalConverted += counterVolume;
     } else {
       totalOut += volume;
       counterTotalOut += counterVolume;
@@ -266,7 +281,7 @@ export function computeActivityStats(
     const bi = bucketIndex.get(key);
     if (bi !== undefined) {
       if (isDeposit) buckets[bi].deposits += volume;
-      else buckets[bi].withdrawals += volume;
+      else if (!isConvert) buckets[bi].withdrawals += volume;
       buckets[bi].count += 1;
     }
 
@@ -276,28 +291,37 @@ export function computeActivityStats(
     cat.count += 1;
     categoryAgg.set(tx.direction, cat);
 
-    // ── chain ──
+    // ── chain / rail ──
     const rawChain = (tx.chain || '').toLowerCase();
+    const tok = String(tx.tokenSymbol || '').toUpperCase();
     const chainKey =
-      tx.direction === 'payout'
-        ? 'bank'
-        : rawChain.includes('stellar') || rawChain === 'xlm'
-          ? 'stellar'
-          : rawChain.includes('monad')
-            ? 'monad'
-            : rawChain.includes('solana') || rawChain === 'sol'
-              ? 'solana'
-              : rawChain.includes('base')
-                ? 'base'
-                : rawChain.includes('polygon') || rawChain === 'matic' || rawChain === 'pol'
-                  ? 'polygon'
-                  : rawChain.includes('arbitrum') || rawChain === 'arb'
-                    ? 'arbitrum'
-                    : rawChain.includes('optimism') || rawChain === 'op'
-                      ? 'optimism'
-                      : rawChain.includes('bsc') || rawChain.includes('bnb')
-                        ? 'bsc'
-                        : 'other';
+      isConvert
+        ? 'convert'
+        : tx.direction === 'payout'
+          ? tok === 'USD'
+            ? 'usd_bank'
+            : tok === 'GBP'
+              ? 'gbp_bank'
+              : tok === 'EUR'
+                ? 'eur_bank'
+                : 'bank'
+          : rawChain.includes('stellar') || rawChain === 'xlm'
+            ? 'stellar'
+            : rawChain.includes('monad')
+              ? 'monad'
+              : rawChain.includes('solana') || rawChain === 'sol'
+                ? 'solana'
+                : rawChain.includes('base')
+                  ? 'base'
+                  : rawChain.includes('polygon') || rawChain === 'matic' || rawChain === 'pol'
+                    ? 'polygon'
+                    : rawChain.includes('arbitrum') || rawChain === 'arb'
+                      ? 'arbitrum'
+                      : rawChain.includes('optimism') || rawChain === 'op'
+                        ? 'optimism'
+                        : rawChain.includes('bsc') || rawChain.includes('bnb')
+                          ? 'bsc'
+                          : 'other';
     const ch = chainAgg.get(chainKey) || { volume: 0, count: 0 };
     ch.volume += volume;
     ch.count += 1;
@@ -311,19 +335,21 @@ export function computeActivityStats(
       volume: 0,
       count: 0,
       deposits: 0,
-      withdrawals: 0
+      withdrawals: 0,
+      conversions: 0
     };
     day.volume += volume;
     day.count += 1;
     if (isDeposit) day.deposits += volume;
+    else if (isConvert) day.conversions += volume;
     else day.withdrawals += volume;
     dayAgg.set(dk, day);
   }
 
-  const totalVolume = totalIn + totalOut;
+  const totalVolume = totalIn + totalOut + totalConverted;
   const pct = (v: number) => (totalVolume > 0 ? (v / totalVolume) * 100 : 0);
 
-  const byCategory: SplitRow[] = (['deposit', 'send', 'payout'] as TransactionDirection[])
+  const byCategory: SplitRow[] = (['deposit', 'send', 'payout', 'convert'] as TransactionDirection[])
     .map((dir) => {
       const agg = categoryAgg.get(dir) || { volume: 0, count: 0 };
       return {
@@ -356,9 +382,11 @@ export function computeActivityStats(
     summary: {
       totalIn,
       totalOut,
+      totalConverted,
       net: totalIn - totalOut,
       counterTotalIn,
       counterTotalOut,
+      counterTotalConverted,
       count: inRange.length,
       avgPerTx: inRange.length > 0 ? totalVolume / inRange.length : 0
     },
