@@ -8,6 +8,7 @@ import {
   verifyIdentityAndProvisionVirtualAccount,
   provisionVirtualAccountForExistingKyc,
   getIdentityProviderStatus,
+  isDojahConfigured,
   isSimulatedAllowed,
   VaProvisioningError
 } from '../../lib/identityVerification';
@@ -65,6 +66,9 @@ export class KYCController {
     }
 
     try {
+      // Prefer Dojah for direct Tier 1 BVN/NIN lookups whenever configured,
+      // keeping Sumsub free for Tier 2 hosted ID + selfie verification without
+      // requiring Sumsub's Non-Doc E-KYC add-on.
       const verification = await verifyIdentityAndProvisionVirtualAccount({
         userId,
         email,
@@ -74,6 +78,7 @@ export class KYCController {
         firstName,
         lastName,
         dob,
+        preferredProvider: isDojahConfigured() ? 'DOJAH' : undefined,
       });
 
       if (!verification.verified) {
