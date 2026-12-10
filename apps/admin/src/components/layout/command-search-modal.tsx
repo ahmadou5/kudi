@@ -148,17 +148,18 @@ export function CommandSearchModal({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div
+        <motion.div
+          key="command-palette-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: MOTION_DURATION.fast }}
           className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4"
           role="dialog"
           aria-modal="true"
           aria-label="Command palette"
         >
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: MOTION_DURATION.fast }}
+          <div
             onClick={onClose}
             className="fixed inset-0 bg-black/65"
             aria-hidden="true"
@@ -248,7 +249,7 @@ export function CommandSearchModal({
               <span>⌘K Command Palette</span>
             </div>
           </motion.div>
-        </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );
