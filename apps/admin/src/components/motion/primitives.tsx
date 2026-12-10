@@ -332,16 +332,17 @@ export function DrawerPanel({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div
+        <motion.div
+          key="drawer-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: MOTION_DURATION.fast }}
           className="fixed inset-0 z-50 flex justify-end"
           role="dialog"
           aria-modal="true"
         >
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: MOTION_DURATION.fast }}
+          <div
             onClick={onClose}
             className="fixed inset-0 bg-black/65"
           />
@@ -387,7 +388,7 @@ export function DrawerPanel({
               </div>
             )}
           </motion.aside>
-        </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );
@@ -425,16 +426,17 @@ export function ModalDialog({
   return (
     <AnimatePresence>
       {isOpen && (
-        <div
+        <motion.div
+          key="modal-overlay"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: MOTION_DURATION.fast }}
           className="fixed inset-0 z-50 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
         >
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: MOTION_DURATION.fast }}
+          <div
             onClick={onClose}
             className="fixed inset-0 bg-black/65"
           />
@@ -477,7 +479,7 @@ export function ModalDialog({
               </div>
             )}
           </motion.div>
-        </div>
+        </motion.div>
       )}
     </AnimatePresence>
   );
