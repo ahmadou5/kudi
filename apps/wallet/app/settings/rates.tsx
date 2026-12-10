@@ -11,6 +11,7 @@ import { useMajorFxRates, CurrencyRate } from '../../src/hooks/useMajorFxRates';
 import { MAJOR_CURRENCIES } from '../../src/constants/currencies';
 import { EnterSection } from '../../src/lib/animations';
 import { haptics } from '../../src/lib/haptics';
+import { CurrencyLogo } from '../../src/components/ui/CurrencyLogo';
 
 /** ₦ per unit, grouped, always 2 decimals — e.g. ₦1,585.50 */
 const formatNaira = (value: number) =>
@@ -45,7 +46,7 @@ function RateRow({
       {showDivider && <View style={[styles.divider, { backgroundColor: palette.border }]} />}
       <View style={styles.rateRow}>
         <View style={[styles.flagTile, { backgroundColor: hexToRgba(palette.text, 0.07) }]}>
-          <Text style={styles.flag}>{rate.flag}</Text>
+          <CurrencyLogo currency={rate.name} size={36} />
         </View>
 
         <View style={styles.rateCopy}>
@@ -373,6 +374,7 @@ const styles = StyleSheet.create({
     borderWidth: 1
   },
   footnote: {
+    fontFamily: Typography.title3.fontFamily,
     fontSize: 12,
     lineHeight: 17,
     paddingHorizontal: 4

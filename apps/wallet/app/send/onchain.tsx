@@ -562,7 +562,7 @@ export default function SendOnchainScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: palette.bg }]}>
-      <SendHeader title={`Send ${token} (${activeChainShort})`} onBack={handleBack} leading={tokenLogo} />
+      <SendHeader title={`Send ${token}`} onBack={handleBack} leading={tokenLogo} />
 
       <View style={styles.progressRow}>
         {[1, 2].map((seg) => (
