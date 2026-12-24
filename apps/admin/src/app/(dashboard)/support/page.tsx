@@ -469,7 +469,7 @@ function SupportDeskContent() {
                         <Copy className="h-3.5 w-3.5" />
                       </button>
                       <Link
-                        href="/transactions"
+                        href={`/transactions?ref=${encodeURIComponent(activeTicket.transactionRef)}`}
                         className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
                       >
                         Check Payouts →

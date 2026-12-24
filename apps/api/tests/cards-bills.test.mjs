@@ -1,28 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { BillsController } from '../dist/testExports.mjs';
 
-const SUPPORTED_TELCOS = ['MTN', 'AIRTEL', 'GLO', '9MOBILE'];
+test('cards-bills: BillsController.payBill returns 501 and NEVER debits user balance', async () => {
+  let debitCalled = false;
+  const mockLedger = {
+    debitBalanceAtomic: async () => {
+      debitCalled = true;
+      throw new Error('Should never debit');
+    },
+  };
+  const mockRate = { getCurrentRate: () => 1600 };
 
-function validateAirtimePurchase(telco, phoneNumber, amountNGN) {
-  if (!SUPPORTED_TELCOS.includes(telco.toUpperCase())) {
-    return { success: false, error: 'Unsupported mobile network operator' };
-  }
-  if (!/^\d{10,11}$/.test(phoneNumber.trim())) {
-    return { success: false, error: 'Invalid phone number format' };
-  }
-  if (amountNGN < 100 || amountNGN > 50000) {
-    return { success: false, error: 'Airtime amount must be between ₦100 and ₦50,000' };
-  }
-  return { success: true, status: 'COMPLETED', reference: 'BILL_' + Date.now() };
-}
+  const controller = new BillsController(mockLedger, mockRate);
 
-test('cards-bills: validates airtime top-up network, phone format, and amounts', () => {
-  // Valid airtime purchase
-  assert.equal(validateAirtimePurchase('MTN', '08012345678', 1000).success, true);
+  let statusCode = 200;
+  let sentPayload = null;
+  const reply = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    send(payload) {
+      sentPayload = payload;
+      return payload;
+    },
+  };
 
-  // Invalid telco operator
-  assert.equal(validateAirtimePurchase('VODAFONE', '08012345678', 1000).success, false);
+  const request = {
+    user: { userId: 'usr_test_1' },
+    body: {
+      billType: 'AIRTIME',
+      billerName: 'MTN',
+      recipientIdentifier: '08012345678',
+      amountNGN: 1000,
+    },
+  };
 
-  // Below minimum amount limit
-  assert.equal(validateAirtimePurchase('AIRTEL', '08012345678', 50).success, false);
+  await controller.payBill(request, reply);
+
+  assert.equal(statusCode, 501);
+  assert.equal(debitCalled, false);
+  assert.equal(sentPayload?.success, false);
+  assert.equal(sentPayload?.error, 'BILL_PAYMENTS_UNAVAILABLE');
+  assert.equal(sentPayload?.statusCode, 501);
 });

@@ -1,11 +1,15 @@
 'use client';
 
 import React from 'react';
-import { AdminDeposit } from '@/lib/admin-data';
+import {
+  AdminChainItem,
+  AdminDeposit,
+  normalizeSweepStatus,
+} from '@/lib/admin-data';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DrawerPanel, CopyButton } from '@/components/motion/primitives';
-import { formatUSDC, truncateHash } from '@/lib/format';
+import { formatUSDC, getExplorerTxUrl, truncateHash } from '@/lib/format';
 import {
   ExternalLink,
   AlertTriangle,
@@ -17,6 +21,7 @@ import {
 
 interface DepositDetailModalProps {
   deposit: AdminDeposit | null;
+  chains?: AdminChainItem[];
   onClose: () => void;
   onRequeue: (txHash: string) => Promise<void>;
   onRecheck: (txHash: string) => Promise<void>;
@@ -24,8 +29,23 @@ interface DepositDetailModalProps {
   isRechecking?: boolean;
 }
 
+function getCreditStatusMeta(status: string): {
+  label: string;
+  variant: 'success' | 'warning' | 'destructive';
+} {
+  const upper = (status || '').toUpperCase();
+  if (upper === 'CONFIRMED' || upper === 'CREDITED' || upper === 'SUCCESS') {
+    return { label: 'CREDITED', variant: 'success' };
+  }
+  if (upper === 'FAILED' || upper === 'REJECTED') {
+    return { label: upper, variant: 'destructive' };
+  }
+  return { label: upper || 'PENDING', variant: 'warning' };
+}
+
 export function DepositDetailModal({
   deposit,
+  chains,
   onClose,
   onRequeue,
   onRecheck,
@@ -34,21 +54,20 @@ export function DepositDetailModal({
 }: DepositDetailModalProps) {
   if (!deposit) return null;
 
-  const isSolana = deposit.chain.toLowerCase().includes('solana');
-  const explorerUrl = isSolana
-    ? `https://explorer.solana.com/tx/${deposit.txHash}?cluster=devnet`
-    : `https://testnet.monadexplorer.com/tx/${deposit.txHash}`;
-
+  const explorerUrl = getExplorerTxUrl(deposit.chain, deposit.txHash, chains);
   const sweepExplorerUrl = deposit.sweepTxHash
-    ? isSolana
-      ? `https://explorer.solana.com/tx/${deposit.sweepTxHash}?cluster=devnet`
-      : `https://testnet.monadexplorer.com/tx/${deposit.sweepTxHash}`
+    ? getExplorerTxUrl(deposit.chain, deposit.sweepTxHash, chains)
     : null;
+
+  const normalizedSweep = normalizeSweepStatus(deposit.sweepStatus);
+  const isSwept = normalizedSweep === 'SWEPT';
+  const isProcessing = normalizedSweep === 'PROCESSING';
+  const isFailedOrBlocked = normalizedSweep === 'FAILED' || normalizedSweep === 'BLOCKED';
 
   const hasServerKey =
     Boolean(deposit.privyWalletId) || deposit.walletCustody === 'SERVER_CUSTODY';
   const isFloatModel =
-    !hasServerKey && deposit.walletCustody === 'NO_SERVER_KEY' && deposit.sweepStatus !== 'SWEPT';
+    !hasServerKey && deposit.walletCustody === 'NO_SERVER_KEY' && !isSwept;
 
   const custodyLabel = hasServerKey
     ? 'Server Custody (Privy KMS)'
@@ -56,10 +75,11 @@ export function DepositDetailModal({
       ? 'Self-Custody (Float Model)'
       : 'Custody Unknown';
 
-  const sweepStatus = deposit.sweepStatus || 'UNKNOWN';
   const attempts = deposit.sweepAttemptCount || 0;
+  const creditMeta = getCreditStatusMeta(deposit.status);
+
   const guidance: { tone: 'info' | 'warn'; title: string; body: string; retrySafe: boolean } | null =
-    deposit.sweepStatus === 'SWEPT'
+    isSwept
       ? null
       : isFloatModel
         ? {
@@ -68,14 +88,14 @@ export function DepositDetailModal({
             body: 'This deposit address was created without a Privy server-side key authority (user-controlled key). Kudi credited the off-chain ledger so the customer can spend immediately, while on-chain funds safely remain in the user’s deposit address.',
             retrySafe: false,
           }
-        : sweepStatus === 'SWEEP_PROCESSING'
+        : isProcessing
           ? {
               tone: 'warn',
               title: 'Sweep owned by the worker — do not retry',
               body: 'A sweep broadcast for this deposit is currently owned by the sweep worker. Use Recheck Status to verify on-chain state; only requeue if the worker reports it stale or failed.',
               retrySafe: false,
             }
-          : sweepStatus === 'SWEEP_FAILED' || sweepStatus === 'SWEEP_BLOCKED'
+          : isFailedOrBlocked
             ? attempts >= 4
               ? {
                   tone: 'warn',
@@ -85,11 +105,11 @@ export function DepositDetailModal({
                 }
               : {
                   tone: 'info',
-                  title: 'Retry-safe: transient sweep failure',
+                  title: 'Retry-safe: sweep failed or blocked',
                   body: `The automated sweep hit an error (${attempts} attempt(s)). Click Retry Sweep to trigger an immediate requeue.`,
                   retrySafe: true,
                 }
-            : sweepStatus === 'SWEEP_PENDING'
+            : normalizedSweep === 'PENDING'
               ? {
                   tone: 'info',
                   title: 'Queued for sweep — no action needed',
@@ -103,6 +123,8 @@ export function DepositDetailModal({
                   retrySafe: hasServerKey,
                 };
 
+  const canRetry = !isSwept && (!guidance || guidance.retrySafe || isFailedOrBlocked) && !isFloatModel;
+
   return (
     <DrawerPanel
       isOpen={Boolean(deposit)}
@@ -113,14 +135,16 @@ export function DepositDetailModal({
         <Badge
           dot
           variant={
-            deposit.sweepStatus === 'SWEPT'
+            isSwept
               ? 'success'
-              : deposit.sweepStatus === 'SWEEP_PROCESSING'
+              : isProcessing
                 ? 'silver'
-                : 'warning'
+                : isFailedOrBlocked
+                  ? 'destructive'
+                  : 'warning'
           }
         >
-          {sweepStatus}
+          {normalizedSweep}
         </Badge>
       }
       footer={
@@ -138,7 +162,7 @@ export function DepositDetailModal({
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Recheck</span>
             </Button>
-            {deposit.sweepStatus !== 'SWEPT' && (!guidance || guidance.retrySafe) && (
+            {canRetry && (
               <Button
                 variant="primary"
                 size="sm"
@@ -172,7 +196,9 @@ export function DepositDetailModal({
               Custody &amp; Ledger
             </span>
             <div className="flex flex-wrap gap-1.5">
-              <Badge variant="success" dot>CREDITED</Badge>
+              <Badge variant={creditMeta.variant} dot>
+                {creditMeta.label}
+              </Badge>
               <Badge variant={hasServerKey ? 'secondary' : 'outline'}>{custodyLabel}</Badge>
             </div>
           </div>
@@ -216,15 +242,17 @@ export function DepositDetailModal({
                 {truncateHash(deposit.txHash, 10, 8)}
               </span>
               <CopyButton value={deposit.txHash} label="Copy deposit hash" />
-              <a
-                href={explorerUrl}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Open on block explorer"
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
+              {explorerUrl && (
+                <a
+                  href={explorerUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Open on block explorer"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground transition-colors"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
             </div>
           </div>
 
@@ -280,7 +308,7 @@ export function DepositDetailModal({
               </div>
             )}
           </div>
-        ) : deposit.sweepStatus === 'SWEPT' ? (
+        ) : isSwept ? (
           <div className="rounded-lg border border-emerald-600/30 bg-emerald-500/10 p-3.5 flex items-start gap-2.5">
             <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
             <div>

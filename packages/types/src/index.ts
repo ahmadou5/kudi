@@ -38,7 +38,7 @@ export interface CustodyProvider {
 // ==========================================
 
 export enum PaymentProviderId {
-  PAYSTACK = 'paystack',
+  MONNIFY = 'monnify',
   SQUAD = 'squad',
   BACHS = 'bachs'
 }
@@ -113,7 +113,9 @@ export interface GlobalVirtualAccountDetails {
   iban?: string;
   bic?: string;
   sortCode?: string;
+  bankAddress?: string;
   externalAccountId?: string;
+  metadata?: Record<string, unknown>;
 }
 
 export interface GlobalPayoutRequest {
@@ -181,6 +183,7 @@ export interface EVMChainConfig {
   chainId: number;
   type: ChainType.EVM;
   rpcUrl: string;
+  rpcUrlFallback?: string;
   tokenContractAddress: string; // Primary USDC/AUSD contract address
   tokenSymbol: string;
   tokenDecimals: number;
@@ -331,7 +334,7 @@ export interface SpendTransaction {
 // ==========================================
 
 export interface RateSourceData {
-  source: 'binance_p2p' | 'bybit_p2p';
+  source: 'binance_p2p' | 'bybit_p2p' | 'opener_api' | 'coingecko' | 'exchangerate_api';
   bidRate: number;
   askRate: number;
   timestamp: number;
@@ -344,6 +347,7 @@ export interface RateEngineState {
   sources: RateSourceData[];
   lastUpdated: string;
   isStale: boolean;
+  paused?: boolean;
   manualOverrideRate?: number;
 }
 

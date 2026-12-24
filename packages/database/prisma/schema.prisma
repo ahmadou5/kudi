@@ -32,10 +32,13 @@ model User {
   passwordHash    String?
   status          String             @default("ACTIVE")
   expoPushToken   String?
-  kycTier         KYCTier            @default(UNVERIFIED)
-  kycStatus       KYCStatus          @default(NOT_STARTED)
-  kycMethod       String?
-  pinHash         String?
+  kycTier            KYCTier            @default(UNVERIFIED)
+  kycStatus          KYCStatus          @default(NOT_STARTED)
+  kycMethod          String?
+  kycBvnHash         String?
+  kycNinHash         String?
+  kycRejectionReason String?
+  pinHash            String?
   wallets         Wallet[]
   ledger          LedgerEntry[]
   spends          SpendTransaction[]
@@ -53,6 +56,9 @@ model User {
   supportTickets   SupportTicket[]
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
+
+  @@index([kycBvnHash])
+  @@index([kycNinHash])
 }
 
 model ReferralCode {
@@ -85,6 +91,12 @@ model VirtualAccount {
   bankCode      String
   currency      String   @default("NGN")
   provider      String
+  routingNumber String?
+  iban          String?
+  sortCode      String?
+  bicSwift      String?
+  bankAddress   String?
+  metadata      String?
   createdAt     DateTime @default(now())
 
   @@unique([provider, accountNumber])
@@ -188,27 +200,33 @@ model Withdrawal {
 }
 
 model SpendTransaction {
-  id                     String   @id @default(uuid())
+  id                     String    @id @default(uuid())
   userId                 String
-  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  reference              String   @unique
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reference              String    @unique
   amountUSDC             Float
   exchangeRateNGN        Float
   amountNGN              Float
   feeNGN                 Float
+  currency               String    @default("NGN")
   recipientBankCode      String
   recipientAccountNumber String
   recipientAccountName   String
   payoutProvider         String
   providerReference      String?
-  status                 String   @default("PENDING")
+  status                 String    @default("PENDING")
   failureReason          String?
-  createdAt              DateTime @default(now())
-  updatedAt              DateTime @updatedAt
+  flaggedSuspicious      Boolean   @default(false)
+  flagReason             String?
+  flaggedAt              DateTime?
+  flaggedBy              String?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
 
   @@index([userId])
   @@index([reference])
   @@index([status, updatedAt])
+  @@index([flaggedSuspicious, createdAt])
 }
 
 model ChainConfiguration {

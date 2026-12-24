@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { WebView } from 'react-native-webview';
+import { Camera } from 'expo-camera';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertCircle,
@@ -35,6 +36,7 @@ import { Typography } from '../src/constants/typography';
 import { Spacing } from '../src/constants/spacing';
 import { useAuthStore } from '../src/store/auth.store';
 import { useUserProfile } from '../src/hooks/useUserProfile';
+import { useKudiWallet } from '../src/hooks/useKudiWallet';
 import { sdk } from '../src/lib/sdk';
 import { AppModal, useAppModal } from '../src/components/ui/AppModal';
 import { AnimatedSkeleton } from '../src/components/ui/AnimatedSkeleton';
@@ -85,6 +87,7 @@ export default function KYCScreen() {
   const user = useAuthStore((s) => s.user);
   const accessToken = useAuthStore((s) => s.accessToken);
   const { data: profileData, isLoading: profileLoading, refetch: refetchProfile } = useUserProfile();
+  const { dailyLimitNGN: liveDailyLimitNGN } = useKudiWallet();
 
   // Hosted verification flow state
   const [flowPhase, setFlowPhase] = useState<KycFlowPhase>('intro');
@@ -298,6 +301,32 @@ export default function KYCScreen() {
       modal.alert('Consent required', 'Please tick the consent box to start verification.', 'warning');
       return;
     }
+
+    // Request camera permission upfront on native devices so the hosted
+    // selfie/liveness WebView can capture camera video without failing silently.
+    if (Platform.OS !== 'web') {
+      try {
+        const perm = await Camera.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          modal.show({
+            title: 'Camera Permission Needed',
+            description: 'Camera access is required for the live ID and selfie check. Please allow camera access in Settings and try again.',
+            type: 'warning',
+            primaryText: 'Open Settings',
+            onPrimaryPress: () => {
+              modal.hide();
+              void Linking.openSettings().catch(() => {});
+            },
+            secondaryText: 'Cancel',
+            onSecondaryPress: () => modal.hide(),
+          });
+          return;
+        }
+      } catch {
+        // If native camera module check fails, proceed and let WebView prompt
+      }
+    }
+
     setStartingSession(true);
     setWebviewError(null);
     setCheckTimedOut(false);
@@ -343,25 +372,34 @@ export default function KYCScreen() {
   const showPrivacyDetails = () => {
     haptics.tap();
     modal.alert(
-      'How we protect your BVN',
-      'Under CBN guidelines and the Nigeria Data Protection Act (NDPA 2023), your BVN is encrypted in transit and at rest and shared only with our licensed KYC and banking partners to confirm your legal name, date of birth, and issue your personal NGN account. Kudi can never view your bank balances, read transactions, or debit your account.',
+      `How we protect your ${quickIdType}`,
+      `Under CBN guidelines and the Nigeria Data Protection Act (NDPA 2023), your ${quickIdType} is encrypted in transit and at rest and shared only with our licensed KYC and banking partners to confirm your legal name, date of birth, and issue your personal NGN account. Kudi can never view your bank balances, read transactions, or debit your account.`,
       'info',
       'Got it'
     );
   };
 
-  const handleDialBvnUssd = () => {
+  const handleDialIdUssd = () => {
     haptics.tap();
-    Linking.openURL('tel:*565*0%23').catch(() => {
-      modal.alert('Check your BVN', 'Dial *565*0# from the phone number linked to your bank account.', 'info');
+    const isNin = quickIdType === 'NIN';
+    const dialCode = isNin ? '*346#' : '*565*0#';
+    const telUri = isNin ? 'tel:*346%23' : 'tel:*565*0%23';
+    Linking.openURL(telUri).catch(() => {
+      modal.alert(
+        `Check your ${quickIdType}`,
+        `Dial ${dialCode} from the phone number linked to your ${isNin ? 'NIN' : 'bank account'}.`,
+        'info'
+      );
     });
   };
 
   const handleQuickVerify = async () => {
     haptics.tap();
-    const cleanBvn = quickIdNumber.replace(/\D/g, '');
-    if (!/^\d{11}$/.test(cleanBvn)) {
-      modal.alert('Invalid BVN', 'Please enter your complete 11-digit Bank Verification Number (BVN).', 'warning');
+    const cleanId = quickIdNumber.replace(/\D/g, '');
+    const idFullName =
+      quickIdType === 'NIN' ? 'National Identification Number (NIN)' : 'Bank Verification Number (BVN)';
+    if (!/^\d{11}$/.test(cleanId)) {
+      modal.alert(`Invalid ${quickIdType}`, `Please enter your complete 11-digit ${idFullName}.`, 'warning');
       return;
     }
 
@@ -370,8 +408,8 @@ export default function KYCScreen() {
       const parsed = user?.fullName ? splitFullName(user.fullName) : { firstName: '', lastName: '' };
       const res = await sdk.verifyKYCID({
         userId: user?.id || '',
-        idNumber: cleanBvn,
-        idType: 'BVN',
+        idNumber: cleanId,
+        idType: quickIdType,
         firstName: firstName || parsed.firstName || '',
         lastName: lastName || parsed.lastName || '',
         dob: user?.dob || '',
@@ -409,7 +447,7 @@ export default function KYCScreen() {
           title: 'Identity verified',
           description: vaPending
             ? `${provider ? `Verified via ${provider}. ` : ''}Your personal Naira account is activating in the background — you can keep using Kudi and we'll notify you as soon as it's ready.`
-            : `${provider ? `Verified via ${provider}. ` : ''}Your Tier 1 limits and dedicated NGN account are now active.`,
+            : `${provider ? `Verified via ${provider}. ` : ''}Your Tier 1 limits (₦100,000/day) and dedicated NGN account are now active.`,
           type: 'success',
           primaryText: 'View Account',
           onPrimaryPress: () => {
@@ -420,7 +458,7 @@ export default function KYCScreen() {
         const errMsg =
           (res as any)?.message ||
           (typeof res?.error === 'object' ? res?.error?.message : null) ||
-          'Could not verify your BVN. Double-check the 11 digits and try again.';
+          `Could not verify your ${quickIdType}. Double-check the 11 digits and try again.`;
         modal.alert('Verification Failed', errMsg, 'error');
       }
     } catch (err: any) {
@@ -477,15 +515,17 @@ export default function KYCScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flowPhase]);
 
-  // Resume an in-flight session (e.g. app was reopened mid-verification).
+  // Resume an in-flight hosted session (e.g. app was reopened mid-verification).
+  // Skip if already upgraded to Tier 2 so we don't re-trigger completion alerts.
   useEffect(() => {
+    if (kycTier === 'TIER_2') return;
     let cancelled = false;
     (async () => {
       try {
         const res = await sdk.getKycSessionStatus();
         if (cancelled || !res?.success || !res.data) return;
         const data = res.data as SessionStatusResponse;
-        if (data.status === 'approved') {
+        if (data.status === 'approved' && (data.tier === 'TIER_2' || kycTier !== 'TIER_1')) {
           await finalizeApproved(data);
         } else if (data.status === 'pending') {
           setSessionProvider(data.provider || null);
@@ -522,13 +562,238 @@ export default function KYCScreen() {
     return <KycSkeleton palette={palette} />;
   }
 
-  // 1. VERIFIED STATE VIEW
+  const hostedWebviewModal = (
+    <Modal
+      visible={flowPhase === 'webview'}
+      animationType="slide"
+      statusBarTranslucent
+      onRequestClose={closeWebviewToPolling}
+    >
+      <View style={[styles.webviewRoot, { backgroundColor: palette.bg, paddingBottom: insets.bottom }]}>
+        <View style={[styles.webviewHeader, { backgroundColor: palette.card, borderBottomColor: palette.border, paddingTop: insets.top }]}>
+          <Pressable
+            onPress={() => { haptics.tap(); closeWebviewToPolling(); }}
+            style={[styles.closeIconButton, { backgroundColor: palette.bg, borderColor: palette.border }]}
+          >
+            <X size={16} color={palette.text} />
+          </Pressable>
+          <View style={{ flex: 1, alignItems: 'center' }}>
+            <Text style={[styles.webviewTitle, { color: palette.text }]}>
+              {sessionProvider === 'SUMSUB' ? 'Sumsub' : 'Dojah'} Verification
+            </Text>
+            <Text style={[styles.webviewSubtitle, { color: palette.textSecondary }]}>Secure hosted screen</Text>
+          </View>
+          <View style={{ width: 32 }} />
+        </View>
+
+        <View style={{ flex: 1 }}>
+          {sessionUrl ? (
+            <WebView
+              key={webviewKey}
+              source={{
+                uri: sessionUrl,
+                // Host page requires the authenticated user's JWT — the
+                // Sumsub token is minted server-side, never in the URL.
+                headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+              }}
+              originWhitelist={['*']}
+              javaScriptEnabled
+              domStorageEnabled
+              scrollEnabled
+              allowsInlineMediaPlayback
+              mediaPlaybackRequiresUserAction={false}
+              mediaCapturePermissionGrantType="grant"
+              setSupportMultipleWindows={false}
+              onLoadStart={() => {
+                setWebviewLoading(true);
+                setWebviewError(null);
+              }}
+              onLoadEnd={() => setWebviewLoading(false)}
+              onError={(e) => setWebviewError(e.nativeEvent.description || 'The verification page failed to load.')}
+              onHttpError={(e) =>
+                setWebviewError(`The verification page returned an error (${e.nativeEvent.statusCode}).`)
+              }
+              onMessage={handleWebviewMessage}
+              style={{ flex: 1, backgroundColor: palette.bg }}
+            />
+          ) : null}
+
+          {webviewLoading && !webviewError && sessionUrl ? (
+            <View style={[styles.webviewOverlay, { backgroundColor: palette.bg }]}>
+              <Animated.View
+                style={{
+                  transform: [{ rotate: rotateAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }],
+                }}
+              >
+                <RefreshCw size={32} color={palette.primary} />
+              </Animated.View>
+              <Text style={[styles.webviewOverlayText, { color: palette.textSecondary }]}>
+                Opening secure verification…
+              </Text>
+            </View>
+          ) : null}
+
+          {webviewError ? (
+            <View style={[styles.webviewOverlay, { backgroundColor: palette.bg }]}>
+              <AlertCircle size={34} color={palette.error} />
+              <Text style={[styles.webviewOverlayText, { color: palette.text }]}>Verification screen unavailable</Text>
+              <Text style={[styles.webviewOverlaySub, { color: palette.textSecondary }]}>{webviewError}</Text>
+              <Pressable
+                onPress={() => {
+                  haptics.tap();
+                  setWebviewError(null);
+                  setWebviewLoading(true);
+                  setWebviewKey((k) => k + 1);
+                }}
+                style={({ pressed }) => [
+                  styles.primaryAction,
+                  { backgroundColor: palette.primary, marginTop: 6 },
+                  pressed && { opacity: 0.9 },
+                ]}
+              >
+                <Text style={styles.primaryActionText}>Try Again</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => { haptics.tap(); closeWebviewToPolling(); }}
+                style={({ pressed }) => [
+                  styles.secondaryAction,
+                  { backgroundColor: palette.bg, borderColor: palette.border },
+                  pressed && { opacity: 0.85 },
+                ]}
+              >
+                <Text style={[styles.secondaryActionText, { color: palette.text }]}>Close</Text>
+              </Pressable>
+            </View>
+          ) : null}
+        </View>
+      </View>
+    </Modal>
+  );
+
+  // 1. POLLING CONFIRMATION VIEW (must render even for Tier 1 users upgrading to Tier 2)
+  if (flowPhase === 'polling') {
+    return (
+      <View
+        style={[
+          styles.screen,
+          { backgroundColor: palette.bg, paddingHorizontal: Spacing.md, paddingTop: 38, paddingBottom: 40 + insets.bottom },
+        ]}
+      >
+        <View style={styles.headerRow}>
+          <Pressable
+            style={[styles.backButton, { backgroundColor: palette.card, borderColor: palette.border }]}
+            onPress={() => {
+              haptics.tap();
+              pollCancelRef.current = true;
+              setFlowPhase('intro');
+            }}
+          >
+            <ArrowLeft size={20} color={palette.text} />
+          </Pressable>
+          <Text style={[styles.headerTitle, { color: palette.text }]}>Identity</Text>
+          <View style={styles.headerSpacer} />
+        </View>
+
+        <View style={styles.stateCenter}>
+          <Animated.View
+            style={[
+              styles.stateIcon,
+              {
+                backgroundColor: hexToRgba(palette.primary, 0.08),
+                borderColor: hexToRgba(palette.primary, 0.24),
+                transform: [
+                  { rotate: rotateAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) },
+                ],
+              },
+            ]}
+          >
+            <RefreshCw size={26} color={palette.primary} strokeWidth={2.2} />
+          </Animated.View>
+
+          <Text style={[styles.stateTitle, { color: palette.text }]}>
+            {checkTimedOut ? 'Still processing' : 'Confirming your result'}
+          </Text>
+          <Text style={[styles.stateBody, { color: palette.textSecondary }]}>
+            {statusHint ||
+              (checkTimedOut
+                ? 'The provider has not returned a decision yet. Most results arrive within a minute.'
+                : 'Checking with the verification provider. This only takes a few seconds.')}
+          </Text>
+
+          <View style={styles.stateActions}>
+            {checkTimedOut ? (
+              <>
+                <Pressable
+                  onPress={() => { haptics.tap(); void runPollingLoop(10, 2500); }}
+                  disabled={checking}
+                  style={({ pressed }) => [
+                    styles.primaryAction,
+                    { width: '100%', backgroundColor: checking ? palette.border : palette.primary },
+                    pressed && !checking ? { opacity: 0.9 } : null,
+                  ]}
+                >
+                  <Text style={styles.primaryActionText}>{checking ? 'Checking\u2026' : 'Check Again'}</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void startVerification(kycComplete)}
+                  disabled={startingSession}
+                  style={({ pressed }) => [
+                    styles.secondaryAction,
+                    { width: '100%', backgroundColor: palette.card, borderColor: palette.border },
+                    pressed && { opacity: 0.85 },
+                  ]}
+                >
+                  <Text style={[styles.secondaryActionText, { color: palette.text }]}>
+                    {startingSession ? 'Restarting\u2026' : 'Restart Verification'}
+                  </Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    haptics.tap();
+                    pollCancelRef.current = true;
+                    setFlowPhase('intro');
+                  }}
+                  style={({ pressed }) => [styles.tertiaryAction, pressed && { opacity: 0.7 }]}
+                >
+                  <Text style={[styles.tertiaryActionText, { color: palette.textSecondary }]}>Not Now</Text>
+                </Pressable>
+              </>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  haptics.tap();
+                  pollCancelRef.current = true;
+                  setFlowPhase('intro');
+                }}
+                style={({ pressed }) => [styles.tertiaryAction, pressed && { opacity: 0.7 }]}
+              >
+                <Text style={[styles.tertiaryActionText, { color: palette.textSecondary }]}>Cancel</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+
+        {hostedWebviewModal}
+        <AppModal config={modal.config} onClose={modal.hide} />
+      </View>
+    );
+  }
+
+  // 2. VERIFIED STATE VIEW (mount hostedWebviewModal too so Tier 1 -> Tier 2 upgrade opens seamlessly)
   if (kycComplete) {
     const virtualAcc = profileData?.virtualAccounts?.[0];
 
     const isTier2 = kycTier === 'TIER_2';
     const tierLabel = isTier2 ? 'Tier 2' : 'Tier 1';
-    const tierLimit = isTier2 ? '₦5,000,000' : '₦100,000';
+    const defaultDaily = isTier2 ? 5_000_000 : 100_000;
+    const effectiveDaily =
+      liveDailyLimitNGN && liveDailyLimitNGN > 0
+        ? liveDailyLimitNGN
+        : profileData?.dailyLimitNGN && profileData.dailyLimitNGN > 0
+          ? profileData.dailyLimitNGN
+          : defaultDaily;
+    const tierLimit = `₦${effectiveDaily.toLocaleString('en-NG')}`;
+    const singleTxLimit = isTier2 ? '₦2,000,000' : '₦100,000';
     const tierColor = isTier2 ? palette.success : palette.primary;
 
     return (
@@ -563,7 +828,7 @@ export default function KYCScreen() {
             <View style={[styles.tierDot, { backgroundColor: tierColor }]} />
             <View style={{ flex: 1 }}>
               <Text style={[styles.tierBadgeLabel, { color: palette.textSecondary }]}>Current Tier</Text>
-              <Text style={[styles.tierBadgeValue, { color: palette.text }]}>{tierLabel} · {tierLimit} daily limit</Text>
+              <Text style={[styles.tierBadgeValue, { color: palette.text }]}>{tierLabel} · {tierLimit}/day · {singleTxLimit}/tx</Text>
             </View>
             <View style={[styles.tierBadgePill, { backgroundColor: hexToRgba(tierColor, 0.16), borderColor: tierColor }]}>
               <Text style={[styles.tierBadgePillText, { color: tierColor }]}>{tierLabel}</Text>
@@ -651,7 +916,7 @@ export default function KYCScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.upgradeTitle, { color: palette.text }]}>Upgrade to Tier 2</Text>
                     <Text style={[styles.upgradeSub, { color: palette.textSecondary }]}>
-                      Complete hosted verification to unlock Tier 2 (₦5,000,000/day).
+                      Complete hosted verification to unlock Tier 2 (₦5,000,000/day · ₦2,000,000/tx) & global USD, EUR, GBP accounts.
                     </Text>
                   </View>
                   <Pressable
@@ -674,20 +939,23 @@ export default function KYCScreen() {
                     pressed && !startingSession ? { opacity: 0.9 } : null,
                   ]}
                 >
-                  {startingSession ? <RefreshCw size={18} color="#FFF" /> : <ShieldCheck size={18} color="#FFF" />}
-                  <Text style={styles.primaryActionText}>{startingSession ? 'Opening secure screen…' : 'Upgrade via Hosted Verification'}</Text>
+                  {startingSession ? <RefreshCw size={18} color={readableInk(palette.primary)} /> : <ShieldCheck size={18} color={readableInk(palette.primary)} />}
+                  <Text style={[styles.primaryActionText, { color: readableInk(palette.primary) }]}>
+                    {startingSession ? 'Opening secure screen…' : 'Upgrade via Hosted Verification'}
+                  </Text>
                 </Pressable>
               </View>
             </View>
           </Modal>
         )}
 
+        {hostedWebviewModal}
         <AppModal config={modal.config} onClose={modal.hide} />
       </ScrollView>
     );
   }
 
-  // 2. PENDING VERIFICATION STATE VIEW
+  // 3. PENDING VERIFICATION STATE VIEW
   if (verificationPending) {
     return (
       <ScrollView
@@ -761,125 +1029,16 @@ export default function KYCScreen() {
           </View>
         </View>
 
+        {hostedWebviewModal}
         <AppModal config={modal.config} onClose={modal.hide} />
       </ScrollView>
     );
   }
 
-  // 3. HOSTED VERIFICATION FLOW — intro/consent -> provider WebView -> polling
-
-  // --- Result confirmation (server-side check with the provider) ---
-  if (flowPhase === 'polling') {
-    return (
-      <View
-        style={[
-          styles.screen,
-          { backgroundColor: palette.bg, paddingHorizontal: Spacing.md, paddingTop: 38, paddingBottom: 40 + insets.bottom },
-        ]}
-      >
-        <View style={styles.headerRow}>
-          <Pressable
-            style={[styles.backButton, { backgroundColor: palette.card, borderColor: palette.border }]}
-            onPress={() => {
-              haptics.tap();
-              pollCancelRef.current = true;
-              setFlowPhase('intro');
-            }}
-          >
-            <ArrowLeft size={20} color={palette.text} />
-          </Pressable>
-          <Text style={[styles.headerTitle, { color: palette.text }]}>Identity</Text>
-          <View style={styles.headerSpacer} />
-        </View>
-
-        <View style={styles.stateCenter}>
-          <Animated.View
-            style={[
-              styles.stateIcon,
-              {
-                backgroundColor: hexToRgba(palette.primary, 0.08),
-                borderColor: hexToRgba(palette.primary, 0.24),
-                transform: [
-                  { rotate: rotateAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) },
-                ],
-              },
-            ]}
-          >
-            <RefreshCw size={26} color={palette.primary} strokeWidth={2.2} />
-          </Animated.View>
-
-          <Text style={[styles.stateTitle, { color: palette.text }]}>
-            {checkTimedOut ? 'Still processing' : 'Confirming your result'}
-          </Text>
-          <Text style={[styles.stateBody, { color: palette.textSecondary }]}>
-            {statusHint ||
-              (checkTimedOut
-                ? 'The provider has not returned a decision yet. Most results arrive within a minute.'
-                : 'Checking with the verification provider. This only takes a few seconds.')}
-          </Text>
-
-          <View style={styles.stateActions}>
-            {checkTimedOut ? (
-              <>
-                <Pressable
-                  onPress={() => { haptics.tap(); void runPollingLoop(10, 2500); }}
-                  disabled={checking}
-                  style={({ pressed }) => [
-                    styles.primaryAction,
-                    { width: '100%', backgroundColor: checking ? palette.border : palette.primary },
-                    pressed && !checking ? { opacity: 0.9 } : null,
-                  ]}
-                >
-                  <Text style={styles.primaryActionText}>{checking ? 'Checking\u2026' : 'Check Again'}</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => void startVerification()}
-                  disabled={startingSession}
-                  style={({ pressed }) => [
-                    styles.secondaryAction,
-                    { width: '100%', backgroundColor: palette.card },
-                    pressed && { opacity: 0.85 },
-                  ]}
-                >
-                  <Text style={[styles.secondaryActionText, { color: palette.text }]}>
-                    {startingSession ? 'Restarting\u2026' : 'Restart Verification'}
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    haptics.tap();
-                    pollCancelRef.current = true;
-                    setFlowPhase('intro');
-                  }}
-                  style={({ pressed }) => [styles.tertiaryAction, pressed && { opacity: 0.7 }]}
-                >
-                  <Text style={[styles.tertiaryActionText, { color: palette.textSecondary }]}>Not Now</Text>
-                </Pressable>
-              </>
-            ) : (
-              <Pressable
-                onPress={() => {
-                  haptics.tap();
-                  pollCancelRef.current = true;
-                  setFlowPhase('intro');
-                }}
-                style={({ pressed }) => [styles.tertiaryAction, pressed && { opacity: 0.7 }]}
-              >
-                <Text style={[styles.tertiaryActionText, { color: palette.textSecondary }]}>Cancel</Text>
-              </Pressable>
-            )}
-          </View>
-        </View>
-
-        <AppModal config={modal.config} onClose={modal.hide} />
-      </View>
-    );
-  }
-
-  // --- Unified compact Verification screen (Tier 1 BVN | Tier 2 Full ID) ---
-  const cleanBvn = quickIdNumber.replace(/\D/g, '');
-  const bvnReady = cleanBvn.length === 11;
-  const canSubmitTier1 = consent && !quickSubmitting && bvnReady;
+  // 4. UNIFIED COMPACT VERIFICATION SCREEN (Tier 1 BVN/NIN | Tier 2 Full ID)
+  const cleanId = quickIdNumber.replace(/\D/g, '');
+  const idReady = cleanId.length === 11;
+  const canSubmitTier1 = consent && !quickSubmitting && idReady;
   const canSubmitTier2 = consent && !startingSession;
 
   return (
@@ -922,7 +1081,7 @@ export default function KYCScreen() {
           <View style={[styles.tierSwitcher, { backgroundColor: palette.card, borderColor: palette.border }]}>
             {(
               [
-                { id: 'tier1', label: 'Tier 1 · BVN' },
+                { id: 'tier1', label: 'Tier 1 · BVN / NIN' },
                 { id: 'tier2', label: 'Tier 2 · Full ID' },
               ] as const
             ).map((tab) => {
@@ -957,25 +1116,63 @@ export default function KYCScreen() {
           <EnterSection index={1}>
             <View style={styles.compactSection}>
               <View style={{ gap: 4 }}>
-                <Text style={[styles.compactTitle, { color: palette.text }]}>Enter your BVN</Text>
-                <Text style={[styles.introSub, { color: palette.textSecondary }]}>
-                  Unlocks your NGN virtual account & bank transfers.
+                <Text style={[styles.compactTitle, { color: palette.text }]}>
+                  Enter your {quickIdType}
                 </Text>
+                <Text style={[styles.introSub, { color: palette.textSecondary }]}>
+                  Unlocks your NGN virtual account & bank transfers (₦100,000/day · ₦100,000/tx).
+                </Text>
+              </View>
+
+              {/* BVN / NIN Selector */}
+              <View style={[styles.idTypeRow, { backgroundColor: palette.card, borderColor: palette.border }]}>
+                {(['BVN', 'NIN'] as const).map((idType) => {
+                  const selected = quickIdType === idType;
+                  return (
+                    <Pressable
+                      key={idType}
+                      onPress={() => {
+                        haptics.tap();
+                        if (quickIdType !== idType) {
+                          setQuickIdType(idType);
+                          setQuickIdNumber('');
+                        }
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected }}
+                      style={[
+                        styles.idTypePill,
+                        selected && { backgroundColor: hexToRgba(palette.primary, 0.16), borderColor: palette.primary },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.idTypeText,
+                          { color: selected ? palette.primary : palette.textSecondary },
+                        ]}
+                      >
+                        {idType === 'BVN' ? 'BVN' : 'NIN'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
 
               <View style={{ gap: 8 }}>
                 <View style={styles.inputLabelRow}>
                   <Text style={[Typography.caption, { color: palette.textSecondary }]}>
-                    11-digit BVN {cleanBvn.length > 0 ? `(${cleanBvn.length}/11)` : ''}
+                    11-digit {quickIdType} {cleanId.length > 0 ? `(${cleanId.length}/11)` : ''}
                   </Text>
-                  <Pressable onPress={handleDialBvnUssd} hitSlop={8} style={styles.inlineUssd}>
+                  <Pressable onPress={handleDialIdUssd} hitSlop={8} style={styles.inlineUssd}>
                     <Phone size={12} color={palette.primary} />
-                    <Text style={[styles.inlineUssdText, { color: palette.primary }]}>Dial *565*0#</Text>
+                    <Text style={[styles.inlineUssdText, { color: palette.primary }]}>
+                      {quickIdType === 'NIN' ? 'Dial *346#' : 'Dial *565*0#'}
+                    </Text>
                   </Pressable>
                 </View>
 
                 <TextInput
-                  value={formatBvnDisplay(cleanBvn)}
+                  value={formatBvnDisplay(cleanId)}
                   onChangeText={(t) => setQuickIdNumber(t.replace(/\D/g, '').slice(0, 11))}
                   placeholder="1234 567 8901"
                   placeholderTextColor={palette.textSecondary}
@@ -986,7 +1183,7 @@ export default function KYCScreen() {
                     {
                       backgroundColor: palette.card,
                       color: palette.text,
-                      borderColor: bvnReady ? palette.success : palette.border,
+                      borderColor: idReady ? palette.success : palette.border,
                       letterSpacing: 1.2,
                     },
                   ]}
@@ -995,7 +1192,9 @@ export default function KYCScreen() {
                 <View style={styles.inlineReassurance}>
                   <Lock size={13} color={palette.textSecondary} style={{ marginTop: 2 }} />
                   <Text style={[styles.inlineReassuranceText, { color: palette.textSecondary }]}>
-                    Read-only NIBSS check. Kudi cannot view your bank balance or debit your account.
+                    {quickIdType === 'NIN'
+                      ? 'Read-only NIMC verification under NDPA 2023. Used solely to confirm your legal identity.'
+                      : 'Read-only NIBSS check. Kudi cannot view your bank balance or debit your account.'}
                   </Text>
                 </View>
               </View>
@@ -1007,7 +1206,7 @@ export default function KYCScreen() {
               <View style={{ gap: 4 }}>
                 <Text style={[styles.compactTitle, { color: palette.text }]}>Full verification</Text>
                 <Text style={[styles.introSub, { color: palette.textSecondary }]}>
-                  Unlocks ₦5,000,000/day & USD, EUR, GBP accounts.
+                  Unlocks ₦5,000,000/day (₦2,000,000/tx) & USD, EUR, GBP accounts.
                 </Text>
               </View>
 
@@ -1122,135 +1321,8 @@ export default function KYCScreen() {
       <AppModal config={modal.config} onClose={modal.hide} />
 
       {/* Provider-hosted verification WebView */}
-      <Modal
-        visible={flowPhase === 'webview'}
-        animationType="slide"
-        statusBarTranslucent
-        onRequestClose={closeWebviewToPolling}
-      >
-        <View style={[styles.webviewRoot, { backgroundColor: palette.bg, paddingBottom: insets.bottom }]}>
-          <View style={[styles.webviewHeader, { backgroundColor: palette.card, borderBottomColor: palette.border, paddingTop: insets.top }]}>
-            <Pressable
-              onPress={() => { haptics.tap(); closeWebviewToPolling(); }}
-              style={[styles.closeIconButton, { backgroundColor: palette.bg, borderColor: palette.border }]}
-            >
-              <X size={16} color={palette.text} />
-            </Pressable>
-            <View style={{ flex: 1, alignItems: 'center' }}>
-              <Text style={[styles.webviewTitle, { color: palette.text }]}>
-                {sessionProvider === 'SUMSUB' ? 'Sumsub' : 'Dojah'} Verification
-              </Text>
-              <Text style={[styles.webviewSubtitle, { color: palette.textSecondary }]}>Secure hosted screen</Text>
-            </View>
-            <View style={{ width: 32 }} />
-          </View>
-
-          <View style={{ flex: 1 }}>
-            {sessionUrl ? (
-              <WebView
-                key={webviewKey}
-                source={{
-                  uri: sessionUrl,
-                  // Host page requires the authenticated user's JWT — the
-                  // Sumsub token is minted server-side, never in the URL.
-                  headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
-                }}
-                originWhitelist={['*']}
-                javaScriptEnabled
-                domStorageEnabled
-                scrollEnabled
-                allowsInlineMediaPlayback
-                mediaPlaybackRequiresUserAction={false}
-                mediaCapturePermissionGrantType="grant"
-                setSupportMultipleWindows={false}
-                onLoadStart={() => {
-                  setWebviewLoading(true);
-                  setWebviewError(null);
-                }}
-                onLoadEnd={() => setWebviewLoading(false)}
-                onError={(e) => setWebviewError(e.nativeEvent.description || 'The verification page failed to load.')}
-                onHttpError={(e) =>
-                  setWebviewError(`The verification page returned an error (${e.nativeEvent.statusCode}).`)
-                }
-                onMessage={handleWebviewMessage}
-                style={{ flex: 1, backgroundColor: palette.bg }}
-              />
-            ) : null}
-
-            {webviewLoading && !webviewError && sessionUrl ? (
-              <View style={[styles.webviewOverlay, { backgroundColor: palette.bg }]}>
-                <Animated.View
-                  style={{
-                    transform: [{ rotate: rotateAnim.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }],
-                  }}
-                >
-                  <RefreshCw size={32} color={palette.primary} />
-                </Animated.View>
-                <Text style={[styles.webviewOverlayText, { color: palette.textSecondary }]}>
-                  Opening secure verification…
-                </Text>
-              </View>
-            ) : null}
-
-            {webviewError ? (
-              <View style={[styles.webviewOverlay, { backgroundColor: palette.bg }]}>
-                <AlertCircle size={34} color={palette.error} />
-                <Text style={[styles.webviewOverlayText, { color: palette.text }]}>Verification screen unavailable</Text>
-                <Text style={[styles.webviewOverlaySub, { color: palette.textSecondary }]}>{webviewError}</Text>
-                <Pressable
-                  onPress={() => {
-                    haptics.tap();
-                    setWebviewError(null);
-                    setWebviewLoading(true);
-                    setWebviewKey((k) => k + 1);
-                  }}
-                  style={({ pressed }) => [
-                    styles.primaryAction,
-                    { backgroundColor: palette.primary, marginTop: 6 },
-                    pressed && { opacity: 0.9 },
-                  ]}
-                >
-                  <Text style={styles.primaryActionText}>Try Again</Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => { haptics.tap(); closeWebviewToPolling(); }}
-                  style={({ pressed }) => [
-                    styles.secondaryAction,
-                    { backgroundColor: palette.bg, borderColor: palette.border },
-                    pressed && { opacity: 0.85 },
-                  ]}
-                >
-                  <Text style={[styles.secondaryActionText, { color: palette.text }]}>Close</Text>
-                </Pressable>
-              </View>
-            ) : null}
-          </View>
-        </View>
-      </Modal>
+      {hostedWebviewModal}
     </KeyboardAvoidingView>
-  );
-}
-
-function KycSteps({ steps, palette }: { steps: Array<{ num: string; title: string; body: string }>; palette: any }) {
-  return (
-    <View style={styles.steps}>
-      {steps.map((step, index) => (
-        <View
-          key={step.num}
-          style={[
-            styles.stepRow,
-            index > 0 && styles.stepDivider,
-            index > 0 && { borderTopColor: palette.border },
-          ]}
-        >
-          <Text style={[styles.stepNum, { color: palette.primary }]}>{step.num}</Text>
-          <View style={styles.stepCopy}>
-            <Text style={[styles.stepTitle, { color: palette.text }]}>{step.title}</Text>
-            <Text style={[styles.stepBody, { color: palette.textSecondary }]}>{step.body}</Text>
-          </View>
-        </View>
-      ))}
-    </View>
   );
 }
 
@@ -1278,6 +1350,9 @@ const styles = StyleSheet.create({
   tierSwitcher: { flexDirection: 'row', borderRadius: 14, borderWidth: 1, padding: 4, gap: 4 },
   tierTab: { flex: 1, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   tierTabText: { fontSize: 13, fontFamily: Typography.currencySub.fontFamily },
+  idTypeRow: { flexDirection: 'row', borderRadius: 12, borderWidth: 1, padding: 4, gap: 6 },
+  idTypePill: { flex: 1, height: 36, borderRadius: 9, borderWidth: 1, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
+  idTypeText: { fontSize: 13, fontFamily: Typography.currencySub.fontFamily },
   compactSection: { gap: 14 },
   compactTitle: { fontSize: 24, fontFamily: Typography.currencySub.fontFamily, letterSpacing: -0.4 },
   inlineUssd: { flexDirection: 'row', alignItems: 'center', gap: 5 },

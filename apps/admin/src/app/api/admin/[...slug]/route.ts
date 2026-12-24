@@ -12,10 +12,19 @@ function getAdminKey(): string {
 }
 
 function verifyLocalFallbackToken(token: string): boolean {
+  const allowOffline =
+    process.env.NODE_ENV !== 'production' ||
+    process.env.ALLOW_OFFLINE_ADMIN_LOGIN === 'true';
+  if (!allowOffline) return false;
+
   const parts = token.split('.');
   if (parts.length !== 3 || parts[0] !== 'kudi-local') return false;
   const [, payload, sig] = parts;
-  const secret = process.env.ADMIN_API_KEY?.trim() || process.env.ADMIN_PASSWORD?.trim() || '';
+  // Dedicated signing secret — never fall back to ADMIN_PASSWORD.
+  const secret =
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    process.env.ADMIN_API_KEY?.trim() ||
+    '';
   if (!secret) return false;
   const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
   const expectedBuf = Buffer.from(expected);
@@ -26,7 +35,11 @@ function verifyLocalFallbackToken(token: string): boolean {
   try {
     const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     const maxAgeMs = 24 * 60 * 60 * 1000;
-    return parsed?.role === 'ADMIN' && typeof parsed?.iat === 'number' && Date.now() - parsed.iat < maxAgeMs;
+    return (
+      parsed?.role === 'ADMIN' &&
+      typeof parsed?.iat === 'number' &&
+      Date.now() - parsed.iat < maxAgeMs
+    );
   } catch {
     return false;
   }
@@ -69,7 +82,7 @@ async function parseJson(res: Response) {
 async function proxyRequest(
   request: Request,
   slug: string[],
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE'
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 ) {
   const session = resolveSessionAuth(request);
   if (!session.ok) {
@@ -96,7 +109,7 @@ async function proxyRequest(
   }
 
   const body =
-    method === 'POST' || method === 'PATCH'
+    method === 'POST' || method === 'PUT' || method === 'PATCH'
       ? JSON.stringify(await request.json().catch(() => ({})))
       : undefined;
 
@@ -110,12 +123,16 @@ async function proxyRequest(
 
     const contentType = res.headers.get('content-type') || '';
     if (
+      contentType.includes('text/html') ||
       contentType.includes('text/csv') ||
       contentType.includes('application/octet-stream') ||
       contentType.includes('text/plain')
     ) {
       const text = await res.text();
-      const responseHeaders = new Headers({ 'Content-Type': contentType });
+      const responseHeaders = new Headers({
+        'Content-Type': contentType,
+        'X-Content-Type-Options': 'nosniff',
+      });
       const disposition = res.headers.get('content-disposition');
       if (disposition) responseHeaders.set('Content-Disposition', disposition);
       return new NextResponse(text, { status: res.status, headers: responseHeaders });
@@ -139,6 +156,10 @@ export async function GET(request: Request, { params }: { params: { slug: string
 
 export async function POST(request: Request, { params }: { params: { slug: string[] } }) {
   return proxyRequest(request, params.slug, 'POST');
+}
+
+export async function PUT(request: Request, { params }: { params: { slug: string[] } }) {
+  return proxyRequest(request, params.slug, 'PUT');
 }
 
 export async function PATCH(request: Request, { params }: { params: { slug: string[] } }) {

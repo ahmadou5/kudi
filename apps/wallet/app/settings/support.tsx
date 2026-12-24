@@ -52,9 +52,12 @@ import { Typography } from '../../src/constants/typography';
 import { Spacing } from '../../src/constants/spacing';
 import { EnterSection } from '../../src/lib/animations';
 import { AppVersionFooter } from '../../src/components/AppVersionFooter';
+import { useGlobalAlert } from '../../src/components/ui/AppModal';
 import { haptics } from '../../src/lib/haptics';
-import { API_BASE_URL } from '../../src/lib/sdk';
+import { authorizedApiFetch } from '../../src/lib/sdk';
 import { useAuthStore } from '../../src/store/auth.store';
+
+const SUPPORT_WHATSAPP = (process.env.EXPO_PUBLIC_SUPPORT_WHATSAPP || '').replace(/\D/g, '');
 
 interface SupportMessage {
   id: string;
@@ -239,6 +242,7 @@ export default function HelpSupportScreen() {
   const insets = useSafeAreaInsets();
   const isDark = palette.scheme === 'dark';
   const accessToken = useAuthStore((s) => s.accessToken);
+  const { showAlert } = useGlobalAlert();
   const params = useLocalSearchParams<{ txRef?: string; category?: string }>();
 
   const [openFaq, setOpenFaq] = useState<number | null>(null);
@@ -261,24 +265,15 @@ export default function HelpSupportScreen() {
   const [replyBody, setReplyBody] = useState('');
   const [replyFocused, setReplyFocused] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
   const threadScrollRef = useRef<ScrollView>(null);
-
-  const authHeaders = useCallback(
-    (): Record<string, string> => ({
-      'Content-Type': 'application/json',
-      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
-    }),
-    [accessToken]
-  );
 
   const fetchTickets = useCallback(async () => {
     if (!accessToken) return;
     setLoadingTickets(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/support/tickets`, {
-        headers: authHeaders(),
-      });
+      const res = await authorizedApiFetch('/api/v1/support/tickets');
       const json = await res.json().catch(() => null);
       if (res.ok && json?.success && Array.isArray(json?.data?.tickets)) {
         setTickets(json.data.tickets);
@@ -288,7 +283,7 @@ export default function HelpSupportScreen() {
     } finally {
       setLoadingTickets(false);
     }
-  }, [accessToken, authHeaders]);
+  }, [accessToken]);
 
   useEffect(() => {
     void fetchTickets();
@@ -307,12 +302,11 @@ export default function HelpSupportScreen() {
   const openTicketThread = async (ticket: SupportTicketSummary) => {
     haptics.tap();
     setActiveTicket(ticket);
+    setReplyError(null);
     setCopiedRef(false);
     setLoadingThread(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/support/tickets/${ticket.id}`, {
-        headers: authHeaders(),
-      });
+      const res = await authorizedApiFetch(`/api/v1/support/tickets/${ticket.id}`);
       const json = await res.json().catch(() => null);
       if (res.ok && json?.data?.ticket) {
         setActiveTicket(json.data.ticket);
@@ -361,9 +355,8 @@ export default function HelpSupportScreen() {
     setFormError(null);
     setSubmitting(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/support/tickets`, {
+      const res = await authorizedApiFetch('/api/v1/support/tickets', {
         method: 'POST',
-        headers: authHeaders(),
         body: JSON.stringify({
           category,
           subject: subject.trim(),
@@ -386,6 +379,7 @@ export default function HelpSupportScreen() {
       setFocusedField(null);
       void fetchTickets();
       if (created) {
+        setReplyError(null);
         setActiveTicket(created);
       }
     } catch {
@@ -398,11 +392,11 @@ export default function HelpSupportScreen() {
   const handleSendReply = async () => {
     if (!activeTicket || !replyBody.trim()) return;
     haptics.tap();
+    setReplyError(null);
     setSendingReply(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/support/tickets/${activeTicket.id}/messages`, {
+      const res = await authorizedApiFetch(`/api/v1/support/tickets/${activeTicket.id}/messages`, {
         method: 'POST',
-        headers: authHeaders(),
         body: JSON.stringify({ message: replyBody.trim() }),
       });
       const json = await res.json().catch(() => null);
@@ -420,22 +414,44 @@ export default function HelpSupportScreen() {
         setReplyBody('');
         void fetchTickets();
         setTimeout(() => threadScrollRef.current?.scrollToEnd({ animated: true }), 80);
+      } else {
+        setReplyError(json?.error?.message || json?.message || 'Could not send reply. Please try again.');
       }
     } catch {
-      // Non-fatal
+      setReplyError('Network error. Could not send your reply.');
     } finally {
       setSendingReply(false);
     }
   };
 
-  const handleOpenWhatsApp = () => {
+  const handleOpenWhatsApp = async () => {
+    if (!SUPPORT_WHATSAPP) return;
     haptics.tap();
-    Linking.openURL('https://wa.me/2348000000000?text=Hello%20Kudi%20Support%2C%20I%20need%20assistance');
+    const url = `https://wa.me/${SUPPORT_WHATSAPP}?text=Hello%20Kudi%20Support%2C%20I%20need%20assistance`;
+    try {
+      await Linking.openURL(url);
+    } catch {
+      showAlert({
+        title: 'Unable to Open WhatsApp',
+        description: 'Please make sure WhatsApp is installed or email us at support@kudi.app.',
+        type: 'warning',
+        primaryText: 'OK',
+      });
+    }
   };
 
-  const handleOpenEmail = () => {
+  const handleOpenEmail = async () => {
     haptics.tap();
-    Linking.openURL('mailto:support@kudi.app?subject=Kudi%20Support%20Request');
+    try {
+      await Linking.openURL('mailto:support@kudi.app?subject=Kudi%20Support%20Request');
+    } catch {
+      showAlert({
+        title: 'No Mail App Available',
+        description: 'You can reach our support team directly at support@kudi.app.',
+        type: 'info',
+        primaryText: 'OK',
+      });
+    }
   };
 
   const tileTint = hexToRgba(palette.text, 0.07);
@@ -587,27 +603,31 @@ export default function HelpSupportScreen() {
           <View style={styles.group}>
             <Text style={[styles.groupLabel, { color: hexToRgba(palette.text, 0.45) }]}>DIRECT CHANNELS</Text>
             <View style={[styles.groupCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-              <Pressable
-                onPress={handleOpenWhatsApp}
-                accessibilityRole="button"
-                style={({ pressed }) => [styles.row, pressed && { backgroundColor: hexToRgba(palette.text, 0.05) }]}
-              >
-                <View style={[styles.iconTile, { backgroundColor: hexToRgba('#25D366', 0.14) }]}>
-                  <MessageCircle size={19} color="#25D366" strokeWidth={1.9} />
-                </View>
-                <View style={styles.rowCopy}>
-                  <Text style={[styles.t3, { fontSize: 14, color: palette.text }]}>Chat on WhatsApp</Text>
-                  <Text style={[styles.t3, { fontSize: 12, color: hexToRgba(palette.text, 0.5), marginTop: 2 }]}>
-                    Mon – Sun, 8am – 10pm WAT
-                  </Text>
-                </View>
-                <ExternalLink size={16} color={hexToRgba(palette.text, 0.35)} />
-              </Pressable>
+              {SUPPORT_WHATSAPP ? (
+                <>
+                  <Pressable
+                    onPress={() => void handleOpenWhatsApp()}
+                    accessibilityRole="button"
+                    style={({ pressed }) => [styles.row, pressed && { backgroundColor: hexToRgba(palette.text, 0.05) }]}
+                  >
+                    <View style={[styles.iconTile, { backgroundColor: hexToRgba('#25D366', 0.14) }]}>
+                      <MessageCircle size={19} color="#25D366" strokeWidth={1.9} />
+                    </View>
+                    <View style={styles.rowCopy}>
+                      <Text style={[styles.t3, { fontSize: 14, color: palette.text }]}>Chat on WhatsApp</Text>
+                      <Text style={[styles.t3, { fontSize: 12, color: hexToRgba(palette.text, 0.5), marginTop: 2 }]}>
+                        Mon – Sun, 8am – 10pm WAT
+                      </Text>
+                    </View>
+                    <ExternalLink size={16} color={hexToRgba(palette.text, 0.35)} />
+                  </Pressable>
 
-              <View style={[styles.divider, { backgroundColor: palette.border }]} />
+                  <View style={[styles.divider, { backgroundColor: palette.border }]} />
+                </>
+              ) : null}
 
               <Pressable
-                onPress={handleOpenEmail}
+                onPress={() => void handleOpenEmail()}
                 accessibilityRole="button"
                 style={({ pressed }) => [styles.row, pressed && { backgroundColor: hexToRgba(palette.text, 0.05) }]}
               >
@@ -1201,6 +1221,23 @@ export default function HelpSupportScreen() {
                 },
               ]}
             >
+              {replyError ? (
+                <View
+                  style={[
+                    styles.errorBanner,
+                    {
+                      backgroundColor: hexToRgba(palette.error, 0.12),
+                      borderColor: hexToRgba(palette.error, 0.32),
+                      marginBottom: 8,
+                    },
+                  ]}
+                >
+                  <AlertCircle size={15} color={palette.error} />
+                  <Text style={[styles.t3, { fontSize: 12, color: palette.error, flex: 1 }]}>
+                    {replyError}
+                  </Text>
+                </View>
+              ) : null}
               <View
                 style={[
                   styles.replyComposer,
@@ -1212,7 +1249,10 @@ export default function HelpSupportScreen() {
               >
                 <TextInput
                   value={replyBody}
-                  onChangeText={setReplyBody}
+                  onChangeText={(text) => {
+                    setReplyBody(text);
+                    if (replyError) setReplyError(null);
+                  }}
                   onFocus={() => setReplyFocused(true)}
                   onBlur={() => setReplyFocused(false)}
                   placeholder="Write a reply…"

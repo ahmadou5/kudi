@@ -6,8 +6,22 @@ import { getApiBaseUrl } from '@/lib/server-api';
 
 dns.setDefaultResultOrder('ipv4first');
 
+function getAllowedOfflineEmails(): Set<string> {
+  const raw = [process.env.ADMIN_EMAIL, process.env.ADMIN_EMAILS]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(',');
+  return new Set(
+    raw
+      .split(',')
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
 function signFallbackToken(email: string, secret: string): string {
-  const payload = Buffer.from(JSON.stringify({ email, role: 'ADMIN', iat: Date.now() })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({ email, role: 'ADMIN', iat: Date.now() })
+  ).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
   return `kudi-local.${payload}.${sig}`;
 }
@@ -22,7 +36,11 @@ export async function POST(request: Request) {
   const cleanEmail = body.email.trim().toLowerCase();
   const password = body.password;
   const configuredAdminPassword = process.env.ADMIN_PASSWORD?.trim() || '';
-  const signingSecret = process.env.ADMIN_API_KEY?.trim() || configuredAdminPassword;
+  // Require a dedicated signing secret — never fall back to ADMIN_PASSWORD.
+  const signingSecret =
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    process.env.ADMIN_API_KEY?.trim() ||
+    '';
   const apiUrl = getApiBaseUrl();
 
   let token: string | null = null;
@@ -43,7 +61,10 @@ export async function POST(request: Request) {
       const data = payload.data;
       const role = String(data?.user?.role || '').toUpperCase();
       if (role !== 'ADMIN') {
-        return NextResponse.json({ message: 'Administrator role is required to access this console' }, { status: 403 });
+        return NextResponse.json(
+          { message: 'Administrator role is required to access this console' },
+          { status: 403 }
+        );
       }
       token = data?.tokens?.accessToken ?? null;
       user = {
@@ -59,18 +80,26 @@ export async function POST(request: Request) {
     console.warn('[auth/login] API fetch failed:', error instanceof Error ? error.message : error);
   }
 
-  // 2. Offline fallback ONLY when API is unreachable and ADMIN_PASSWORD is explicitly configured
-  if (!token && !apiReachable && configuredAdminPassword && signingSecret) {
-    const expected = Buffer.from(configuredAdminPassword);
-    const provided = Buffer.from(password);
-    if (expected.length === provided.length && crypto.timingSafeEqual(expected, provided)) {
-      token = signFallbackToken(cleanEmail, signingSecret);
-      user = {
-        id: `admin_${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
-        email: cleanEmail,
-        name: cleanEmail.split('@')[0].toUpperCase(),
-        role: 'ADMIN',
-      };
+  // 2. Offline fallback strictly restricted to non-production OR explicit ALLOW_OFFLINE_ADMIN_LOGIN=true,
+  //    AND requires an explicit ADMIN_EMAIL/ADMIN_EMAILS allowlist match + dedicated signing secret.
+  const offlineFallbackEnabled =
+    process.env.NODE_ENV !== 'production' ||
+    process.env.ALLOW_OFFLINE_ADMIN_LOGIN === 'true';
+
+  if (!token && !apiReachable && offlineFallbackEnabled && configuredAdminPassword && signingSecret) {
+    const allowedEmails = getAllowedOfflineEmails();
+    if (allowedEmails.size > 0 && allowedEmails.has(cleanEmail)) {
+      const expected = Buffer.from(configuredAdminPassword);
+      const provided = Buffer.from(password);
+      if (expected.length === provided.length && crypto.timingSafeEqual(expected, provided)) {
+        token = signFallbackToken(cleanEmail, signingSecret);
+        user = {
+          id: `admin_${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`,
+          email: cleanEmail,
+          name: cleanEmail.split('@')[0].toUpperCase(),
+          role: 'ADMIN',
+        };
+      }
     }
   }
 

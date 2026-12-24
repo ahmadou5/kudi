@@ -1,17 +1,32 @@
 /**
- * provider-privy - Privy SDK integration and wallet generation
+ * provider-privy - Privy Server Wallet REST API integration
  *
- * Privy Server Wallet SDK integration for embedded wallet creation,
- * key quorum management, and RPC authentication per pila's pattern.
+ * Manages embedded/server wallet creation via Privy's `/v1/wallets` REST API,
+ * key quorum authorization options, and identity claim extraction.
  */
+
+export type PrivyChainType = 'solana' | 'ethereum' | 'stellar';
+
+const SUPPORTED_CHAIN_TYPES: ReadonlySet<PrivyChainType> = new Set([
+  'ethereum',
+  'solana',
+  'stellar'
+]);
 
 export interface PrivyClientOptions {
   appID: string;
   appSecret: string;
 }
 
+export interface PrivyWalletResult {
+  walletId: string;
+  address: string;
+  chainType: PrivyChainType;
+  publicKey?: string;
+}
+
 export interface IdentityClaims {
-  walletCredentials(chainType: 'solana' | 'ethereum'): {
+  walletCredentials(chainType: PrivyChainType): {
     privateKey: string;
     publicKey: string;
   };
@@ -20,42 +35,81 @@ export interface IdentityClaims {
 export class PrivyClient {
   private appID: string;
   private appSecret: string;
-  private sdk: any;
 
   constructor(options: PrivyClientOptions) {
     this.appID = (options.appID || '').trim().replace(/^['"]|['"]$/g, '');
     this.appSecret = (options.appSecret || '').trim().replace(/^['"]|['"]$/g, '');
-    // Initialize Privy SDK
-    this.sdk = {
-      // Privy SDK initialization - deployed environments use privy-sdk-go
-      // or the official Privy client library
-    };
   }
 
   /**
-   * Create an embedded wallet for a user across a given chain type.
-   * Uses pila's key quorum pattern with authorization private key.
+   * Create a server-managed wallet via Privy Server Wallet REST API
+   * (`POST https://api.privy.io/v1/wallets`).
+   *
+   * Supports `'ethereum' | 'solana' | 'stellar'`. Fails closed if Privy
+   * credentials are missing or the API request fails — never synthesizes
+   * fake addresses or private keys.
    */
-  public async createEmbeddedWallet(chainType: 'solana' | 'ethereum', userId: string): Promise<{
-    walletId: string;
-    address: string;
-    credentials: {
-      privateKey: string;
-      publicKey: string;
+  public async createEmbeddedWallet(
+    chainType: PrivyChainType,
+    _userId?: string
+  ): Promise<PrivyWalletResult> {
+    if (!this.appID || !this.appSecret) {
+      throw new Error(
+        '[PrivyClient] Missing PRIVY_APP_ID / PRIVY_APP_SECRET credentials; cannot create wallet.'
+      );
+    }
+
+    if (!SUPPORTED_CHAIN_TYPES.has(chainType)) {
+      throw new Error(
+        `[PrivyClient] Unsupported Privy chainType "${String(chainType)}". Expected ethereum, solana, or stellar.`
+      );
+    }
+
+    const basicAuth = Buffer.from(`${this.appID}:${this.appSecret}`).toString('base64');
+    const res = await fetch('https://api.privy.io/v1/wallets', {
+      method: 'POST',
+      headers: {
+        'privy-app-id': this.appID,
+        Authorization: `Basic ${basicAuth}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ chain_type: chainType }),
+      signal: AbortSignal.timeout(15_000)
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(
+        `[PrivyClient] Privy Server Wallet API error (${res.status}): ${errText.slice(0, 300)}`
+      );
+    }
+
+    const json = (await res.json()) as {
+      id?: string;
+      address?: string;
+      public_key?: string;
+      data?: {
+        id?: string;
+        address?: string;
+        public_key?: string;
+      };
     };
-  }> {
-    // Pila pattern: NewClient with key quorum + authorization private key
-    // Privy SDK wallet creation
-    const walletId = `privy-wallet-${userId}-${Date.now()}`;
-    const address = `0x${Math.random().toString(16).slice(2, 42)}`; // Random realistic EVM address
+
+    const walletId = json.id ?? json.data?.id;
+    const address = json.address ?? json.data?.address;
+    const publicKey = json.public_key ?? json.data?.public_key;
+
+    if (!walletId || !address) {
+      throw new Error(
+        `[PrivyClient] Privy Server Wallet API response missing id or address: ${JSON.stringify(json).slice(0, 300)}`
+      );
+    }
 
     return {
       walletId,
       address,
-      credentials: {
-        privateKey: `0x${Math.random().toString(16).slice(2, 64)}`, // Random private key format
-        publicKey: `0x${Math.random().toString(16).slice(2, 65)}` // Random public key format
-      }
+      chainType,
+      ...(publicKey ? { publicKey } : {})
     };
   }
 
@@ -63,7 +117,10 @@ export class PrivyClient {
    * Extract wallet credentials from identity claims using pila's pattern.
    * IdentityClaims.WalletCredentials(chainType) returns the key pair for signing.
    */
-  public extractWalletCredentials(claims: IdentityClaims, chainType: 'solana' | 'ethereum'): {
+  public extractWalletCredentials(
+    claims: IdentityClaims,
+    chainType: PrivyChainType
+  ): {
     privateKey: string;
     publicKey: string;
   } {
@@ -78,11 +135,6 @@ export class PrivyClient {
    * - PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: base64 authorization private key
    * - PRIVY_WALLET_OWNER_KEY_QUORUM_ID (fallback PRIVY_AUTHORIZATION_KEY_ID): key quorum id
    * - PRIVY_VERIFICATION_KEY_PEM: verification key PEM for JWT verification
-   *
-   * Dev behavior: console.warn when any value is missing so local runs are
-   * loud but non-fatal.
-   * Production deployments: treat missing values as a startup misconfiguration
-   * and throw with guidance (see throw below gated on NODE_ENV=production).
    */
   public rpcAuthOpts(): {
     appID: string;
@@ -104,7 +156,7 @@ export class PrivyClient {
       if (process.env.NODE_ENV === 'production') {
         throw new Error(
           `Privy rpcAuthOpts misconfigured: missing ${missing.join(', ')}. ` +
-          `Set them in the environment per pila's pattern before starting.`
+            `Set them in the environment per pila's pattern before starting.`
         );
       }
       console.warn(`[PrivyClient] Missing env vars for rpcAuthOpts: ${missing.join(', ')}`);
@@ -118,3 +170,4 @@ export class PrivyClient {
     };
   }
 }
+

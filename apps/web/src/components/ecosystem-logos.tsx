@@ -4,17 +4,19 @@ import * as React from 'react';
 import { Search, X } from 'lucide-react';
 
 export interface ChainInfo {
-  id: 'solana' | 'monad' | 'stellar';
+  id: string;
   name: string;
   token: string;
-  logo: string;
+  tokens: string[];
+  logo: string | null;
+  chainType?: 'SOLANA' | 'EVM' | 'STELLAR';
   invertInDark?: boolean;
 }
 
 export interface TokenInfo {
-  symbol: 'USDC' | 'AUSD';
+  symbol: string;
   name: string;
-  logo: string;
+  logo: string | null;
 }
 
 export interface BankLogoInfo {
@@ -26,26 +28,35 @@ export interface BankLogoInfo {
   fallbackFg: string;
 }
 
-export const NIGERIAN_BANKS_API_URL = 'https://nigerianbanks.xyz/';
+export const NIGERIAN_BANKS_API_URL =
+  (process.env.NEXT_PUBLIC_BANKS_DIRECTORY_URL || '').trim() || 'https://nigerianbanks.xyz/';
+
+const BANKS_FETCH_TIMEOUT_MS = 3500;
 
 export const SUPPORTED_CHAINS: ChainInfo[] = [
   {
     id: 'solana',
     name: 'Solana',
     token: 'USDC (SPL)',
+    tokens: ['USDC'],
     logo: '/logos/solana.png',
+    chainType: 'SOLANA',
   },
   {
     id: 'monad',
     name: 'Monad',
     token: 'AUSD · USDC',
+    tokens: ['AUSD', 'USDC'],
     logo: '/logos/monad.png',
+    chainType: 'EVM',
   },
   {
     id: 'stellar',
     name: 'Stellar',
     token: 'USDC (Stellar)',
+    tokens: ['USDC'],
     logo: '/logos/stellar.svg',
+    chainType: 'STELLAR',
     invertInDark: true,
   },
 ];
@@ -55,8 +66,46 @@ export const SUPPORTED_TOKENS: TokenInfo[] = [
   { symbol: 'AUSD', name: 'Agora USD', logo: '/logos/ausd.png' },
 ];
 
+const KNOWN_CHAIN_FALLBACK_STYLE: Record<string, { bg: string; fg: string; abbr: string }> = {
+  base: { bg: '#0052FF', fg: '#FFFFFF', abbr: 'BS' },
+  'base-sepolia': { bg: '#0052FF', fg: '#FFFFFF', abbr: 'BS' },
+  polygon: { bg: '#8247E5', fg: '#FFFFFF', abbr: 'PG' },
+  'polygon-amoy': { bg: '#8247E5', fg: '#FFFFFF', abbr: 'PG' },
+  arbitrum: { bg: '#28A0F0', fg: '#FFFFFF', abbr: 'AR' },
+  optimism: { bg: '#FF0420', fg: '#FFFFFF', abbr: 'OP' },
+  ethereum: { bg: '#627EEA', fg: '#FFFFFF', abbr: 'ET' },
+  avalanche: { bg: '#E84142', fg: '#FFFFFF', abbr: 'AV' },
+  bsc: { bg: '#F0B90B', fg: '#0B132B', abbr: 'BN' },
+  celo: { bg: '#35D07F', fg: '#0B132B', abbr: 'CL' },
+  linea: { bg: '#121212', fg: '#FFFFFF', abbr: 'LN' },
+  scroll: { bg: '#FFEEDA', fg: '#0B132B', abbr: 'SC' },
+};
+
+function getChainFallbackVisual(chain: ChainInfo): { bg: string; fg: string; abbr: string } {
+  const slug = chain.id.trim().toLowerCase();
+  const exact = KNOWN_CHAIN_FALLBACK_STYLE[slug];
+  if (exact) return exact;
+  for (const [key, style] of Object.entries(KNOWN_CHAIN_FALLBACK_STYLE)) {
+    if (slug.startsWith(`${key}-`) || slug === key) {
+      return style;
+    }
+  }
+  const letters = chain.name
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .slice(0, 2)
+    .toUpperCase();
+  return {
+    bg: '#1F2937',
+    fg: '#FFFFFF',
+    abbr: letters || (chain.chainType === 'EVM' ? 'EV' : 'NW'),
+  };
+}
+
 /** Matches BANK_BRAND_META from apps/wallet/src/components/wallet/BankPickerModal.tsx */
-const BANK_BRAND_META: Record<string, { bg: string; fg: string; badge: string; shortName?: string; localLogo?: string }> = {
+const BANK_BRAND_META: Record<
+  string,
+  { bg: string; fg: string; badge: string; shortName?: string; localLogo?: string }
+> = {
   '058': { bg: '#DD4F05', fg: '#FFFFFF', badge: 'GTB', shortName: 'GTBank', localLogo: '/logos/gtbank.png' },
   '999992': { bg: '#1DCF9F', fg: '#0B132B', badge: 'OPay', shortName: 'OPay', localLogo: '/logos/banks/opay.png' },
   '50515': { bg: '#0361F0', fg: '#FFFFFF', badge: 'MP', shortName: 'Moniepoint', localLogo: '/logos/banks/moniepoint.png' },
@@ -73,6 +122,26 @@ const BANK_BRAND_META: Record<string, { bg: string; fg: string; badge: string; s
   '232': { bg: '#D71920', fg: '#FFFFFF', badge: 'STR', shortName: 'Sterling Bank' },
   '050': { bg: '#005B82', fg: '#FFFFFF', badge: 'ECO', shortName: 'Ecobank' },
   '101': { bg: '#FDB913', fg: '#0B132B', badge: 'PRV', shortName: 'Providus Bank' },
+  '076': { bg: '#6C1D5F', fg: '#FFFFFF', badge: 'POL', shortName: 'Polaris Bank' },
+  '032': { bg: '#009FDF', fg: '#FFFFFF', badge: 'UBN', shortName: 'Union Bank' },
+  '215': { bg: '#006838', fg: '#FFFFFF', badge: 'UNI', shortName: 'Unity Bank' },
+  '082': { bg: '#0B2D6B', fg: '#FFFFFF', badge: 'KEY', shortName: 'Keystone Bank' },
+  '068': { bg: '#0072AA', fg: '#FFFFFF', badge: 'SCB', shortName: 'Standard Chartered' },
+  '023': { bg: '#003B70', fg: '#FFFFFF', badge: 'CITI', shortName: 'Citibank Nigeria' },
+  '301': { bg: '#006E3A', fg: '#FFFFFF', badge: 'JAIZ', shortName: 'Jaiz Bank' },
+  '302': { bg: '#B91C1C', fg: '#FFFFFF', badge: 'TAJ', shortName: 'TAJ Bank' },
+  '303': { bg: '#0E7490', fg: '#FFFFFF', badge: 'LOT', shortName: 'Lotus Bank' },
+  '100': { bg: '#1D4ED8', fg: '#FFFFFF', badge: 'SUN', shortName: 'SunTrust Bank' },
+  '102': { bg: '#0F172A', fg: '#FFFFFF', badge: 'TTB', shortName: 'Titan Trust Bank' },
+  '103': { bg: '#B45309', fg: '#FFFFFF', badge: 'GLB', shortName: 'Globus Bank' },
+  '104': { bg: '#1E3A8A', fg: '#FFFFFF', badge: 'PRX', shortName: 'Parallex Bank' },
+  '105': { bg: '#7C2D12', fg: '#FFFFFF', badge: 'PRM', shortName: 'PremiumTrust Bank' },
+  '565': { bg: '#4F46E5', fg: '#FFFFFF', badge: 'CBN', shortName: 'Carbon' },
+  '51318': { bg: '#16A34A', fg: '#FFFFFF', badge: 'FM', shortName: 'FairMoney MFB' },
+  '566': { bg: '#0EA5E9', fg: '#FFFFFF', badge: 'VFD', shortName: 'VFD Microfinance Bank' },
+  '125': { bg: '#BE123C', fg: '#FFFFFF', badge: 'RUB', shortName: 'Rubies MFB' },
+  '51310': { bg: '#0284C7', fg: '#FFFFFF', badge: 'SPK', shortName: 'Sparkle MFB' },
+  '035A': { bg: '#9A0065', fg: '#FFFFFF', badge: 'ALAT', shortName: 'ALAT by WEMA' },
 };
 
 const POPULAR_CODES = [
@@ -112,26 +181,69 @@ export const TOP_NIGERIAN_BANKS: BankLogoInfo[] = [
   { code: '070', name: 'Fidelity Bank', short: 'FID', logo: '/logos/banks/fidelity.png', fallbackBg: '#008751', fallbackFg: '#FFFFFF' },
 ];
 
-// Session cache matching apps/wallet/src/hooks/useBanks.ts
+/** Built-in resilient Nigerian NIP bank directory used immediately and whenever upstream directory is unreachable. */
+export const FALLBACK_NIGERIAN_BANKS: BankLogoInfo[] = [
+  ...TOP_NIGERIAN_BANKS,
+  { code: '214', name: 'FCMB', short: 'FCMB', logo: '', fallbackBg: '#5C2D91', fallbackFg: '#FFFFFF' },
+  { code: '232', name: 'Sterling Bank', short: 'STR', logo: '', fallbackBg: '#D71920', fallbackFg: '#FFFFFF' },
+  { code: '050', name: 'Ecobank', short: 'ECO', logo: '', fallbackBg: '#005B82', fallbackFg: '#FFFFFF' },
+  { code: '101', name: 'Providus Bank', short: 'PRV', logo: '', fallbackBg: '#FDB913', fallbackFg: '#0B132B' },
+  { code: '076', name: 'Polaris Bank', short: 'POL', logo: '', fallbackBg: '#6C1D5F', fallbackFg: '#FFFFFF' },
+  { code: '032', name: 'Union Bank', short: 'UBN', logo: '', fallbackBg: '#009FDF', fallbackFg: '#FFFFFF' },
+  { code: '215', name: 'Unity Bank', short: 'UNI', logo: '', fallbackBg: '#006838', fallbackFg: '#FFFFFF' },
+  { code: '082', name: 'Keystone Bank', short: 'KEY', logo: '', fallbackBg: '#0B2D6B', fallbackFg: '#FFFFFF' },
+  { code: '068', name: 'Standard Chartered', short: 'SCB', logo: '', fallbackBg: '#0072AA', fallbackFg: '#FFFFFF' },
+  { code: '023', name: 'Citibank Nigeria', short: 'CITI', logo: '', fallbackBg: '#003B70', fallbackFg: '#FFFFFF' },
+  { code: '301', name: 'Jaiz Bank', short: 'JAIZ', logo: '', fallbackBg: '#006E3A', fallbackFg: '#FFFFFF' },
+  { code: '302', name: 'TAJ Bank', short: 'TAJ', logo: '', fallbackBg: '#B91C1C', fallbackFg: '#FFFFFF' },
+  { code: '303', name: 'Lotus Bank', short: 'LOT', logo: '', fallbackBg: '#0E7490', fallbackFg: '#FFFFFF' },
+  { code: '100', name: 'SunTrust Bank', short: 'SUN', logo: '', fallbackBg: '#1D4ED8', fallbackFg: '#FFFFFF' },
+  { code: '102', name: 'Titan Trust Bank', short: 'TTB', logo: '', fallbackBg: '#0F172A', fallbackFg: '#FFFFFF' },
+  { code: '103', name: 'Globus Bank', short: 'GLB', logo: '', fallbackBg: '#B45309', fallbackFg: '#FFFFFF' },
+  { code: '104', name: 'Parallex Bank', short: 'PRX', logo: '', fallbackBg: '#1E3A8A', fallbackFg: '#FFFFFF' },
+  { code: '105', name: 'PremiumTrust Bank', short: 'PRM', logo: '', fallbackBg: '#7C2D12', fallbackFg: '#FFFFFF' },
+  { code: '565', name: 'Carbon', short: 'CBN', logo: '', fallbackBg: '#4F46E5', fallbackFg: '#FFFFFF' },
+  { code: '51318', name: 'FairMoney MFB', short: 'FM', logo: '', fallbackBg: '#16A34A', fallbackFg: '#FFFFFF' },
+  { code: '566', name: 'VFD Microfinance Bank', short: 'VFD', logo: '', fallbackBg: '#0EA5E9', fallbackFg: '#FFFFFF' },
+  { code: '125', name: 'Rubies MFB', short: 'RUB', logo: '', fallbackBg: '#BE123C', fallbackFg: '#FFFFFF' },
+  { code: '51310', name: 'Sparkle MFB', short: 'SPK', logo: '', fallbackBg: '#0284C7', fallbackFg: '#FFFFFF' },
+  { code: '035A', name: 'ALAT by WEMA', short: 'ALAT', logo: '', fallbackBg: '#9A0065', fallbackFg: '#FFFFFF' },
+];
+
+// Session cache + single-attempt guard so an unreachable external host never blocks or spams retries
 let cachedBanks: BankLogoInfo[] | null = null;
+let directoryFetchAttempted = false;
 
 /**
- * Fetches the live Nigerian bank directory + logo URLs from https://nigerianbanks.xyz/
- * (same source & fallback logic as apps/wallet/src/hooks/useBanks.ts).
+ * Provides the supported Nigerian NIP bank directory backed by a rich local fallback list,
+ * with a timeout-guarded background enrichment fetch so third-party downtime never degrades the page.
  */
-export function useNigerianBanks() {
-  const [banks, setBanks] = React.useState<BankLogoInfo[]>(cachedBanks ?? TOP_NIGERIAN_BANKS);
-  const [totalCount, setTotalCount] = React.useState<number>(cachedBanks ? cachedBanks.length : 284);
+export function useNigerianBanks(liveBanksCount?: number) {
+  const baselineCount =
+    typeof liveBanksCount === 'number' && liveBanksCount > 0 ? liveBanksCount : 284;
+
+  const [banks, setBanks] = React.useState<BankLogoInfo[]>(cachedBanks ?? FALLBACK_NIGERIAN_BANKS);
+  const [directoryCount, setDirectoryCount] = React.useState<number>(
+    cachedBanks ? cachedBanks.length : baselineCount
+  );
 
   React.useEffect(() => {
     if (cachedBanks) {
       setBanks(cachedBanks);
-      setTotalCount(cachedBanks.length);
+      setDirectoryCount(cachedBanks.length);
       return;
     }
+    if (directoryFetchAttempted) return;
+    directoryFetchAttempted = true;
 
     let cancelled = false;
-    fetch(NIGERIAN_BANKS_API_URL)
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), BANKS_FETCH_TIMEOUT_MS);
+
+    fetch(NIGERIAN_BANKS_API_URL, {
+      signal: controller.signal,
+      cache: 'force-cache',
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((json) => {
         if (cancelled || !Array.isArray(json) || json.length === 0) return;
@@ -140,56 +252,74 @@ export function useNigerianBanks() {
 
         for (const raw of json) {
           if (!raw || typeof raw.code !== 'string' || typeof raw.name !== 'string') continue;
-          if (seen.has(raw.code)) continue;
-          seen.add(raw.code);
+          const code = raw.code.trim();
+          const name = raw.name.trim();
+          if (!code || !name || seen.has(code)) continue;
+          seen.add(code);
 
-          const meta = BANK_BRAND_META[raw.code];
+          const meta = BANK_BRAND_META[code];
           const logoUrl =
             meta?.localLogo ||
-            (typeof raw.logo === 'string' && raw.logo.startsWith('http')
+            (typeof raw.logo === 'string' && raw.logo.startsWith('https://')
               ? raw.logo
-              : raw.slug
-              ? `https://nigerianbanks.xyz/logo/${raw.slug}.png`
               : '');
 
           normalized.push({
-            code: raw.code,
-            name: meta?.shortName || raw.name,
-            short: meta?.badge || makeShortBadge(raw.name),
+            code,
+            name: meta?.shortName || name,
+            short: meta?.badge || makeShortBadge(name),
             logo: logoUrl,
-            fallbackBg: meta?.bg || bankInitialColor(raw.name),
+            fallbackBg: meta?.bg || bankInitialColor(name),
             fallbackFg: meta?.fg || '#FFFFFF',
           });
         }
 
-        // Put popular banks first in canonical order
+        if (normalized.length === 0) return;
+
+        // Put popular banks first in canonical order, then merge remaining banks + any missing fallbacks
         const byCode = new Map(normalized.map((b) => [b.code, b]));
         const ordered: BankLogoInfo[] = [];
         const used = new Set<string>();
+
         for (const code of POPULAR_CODES) {
-          const hit = byCode.get(code) || TOP_NIGERIAN_BANKS.find((b) => b.code === code);
+          const hit = byCode.get(code) || FALLBACK_NIGERIAN_BANKS.find((b) => b.code === code);
           if (hit) {
             ordered.push(hit);
             used.add(hit.code);
           }
         }
+        for (const fb of FALLBACK_NIGERIAN_BANKS) {
+          if (!used.has(fb.code)) {
+            ordered.push(byCode.get(fb.code) || fb);
+            used.add(fb.code);
+          }
+        }
         for (const b of normalized) {
-          if (!used.has(b.code)) ordered.push(b);
+          if (!used.has(b.code)) {
+            ordered.push(b);
+            used.add(b.code);
+          }
         }
 
         cachedBanks = ordered;
         setBanks(ordered);
-        setTotalCount(Math.max(ordered.length, 284));
+        setDirectoryCount(ordered.length);
       })
       .catch(() => {
-        // Offline fallback already loaded
+        // Resilient local fallback directory is already active
+      })
+      .finally(() => {
+        window.clearTimeout(timeoutId);
       });
 
     return () => {
       cancelled = true;
+      window.clearTimeout(timeoutId);
+      controller.abort();
     };
   }, []);
 
+  const totalCount = Math.max(baselineCount, directoryCount);
   return { banks, totalCount };
 }
 
@@ -200,11 +330,31 @@ export function ChainLogoAvatar({
   chain: ChainInfo;
   size?: 'xs' | 'sm' | 'md';
 }) {
+  const [failed, setFailed] = React.useState(!chain.logo);
+
+  React.useEffect(() => {
+    setFailed(!chain.logo);
+  }, [chain.logo]);
+
   const dims = {
-    xs: 'h-4 w-4 p-0.5',
-    sm: 'h-5 w-5 p-0.5',
-    md: 'h-7 w-7 p-1',
+    xs: 'h-4 w-4 p-0.5 text-[7px]',
+    sm: 'h-5 w-5 p-0.5 text-[8px]',
+    md: 'h-7 w-7 p-1 text-[10px]',
   }[size];
+
+  if (!chain.logo || failed) {
+    const visual = getChainFallbackVisual(chain);
+    return (
+      <span
+        style={{ backgroundColor: visual.bg, color: visual.fg }}
+        title={chain.name}
+        aria-label={chain.name}
+        className={`inline-flex items-center justify-center rounded-full border border-border font-bold leading-none tracking-tighter shrink-0 ${dims}`}
+      >
+        {visual.abbr}
+      </span>
+    );
+  }
 
   return (
     <span
@@ -213,6 +363,7 @@ export function ChainLogoAvatar({
       <img
         src={chain.logo}
         alt={chain.name}
+        onError={() => setFailed(true)}
         className={`h-full w-full object-contain ${chain.invertInDark ? 'dark:invert' : ''}`}
         loading="lazy"
         decoding="async"
@@ -221,10 +372,18 @@ export function ChainLogoAvatar({
   );
 }
 
-export function ChainLogoStack({ size = 'sm' }: { size?: 'xs' | 'sm' | 'md' }) {
+export function ChainLogoStack({
+  size = 'sm',
+  chains = SUPPORTED_CHAINS,
+}: {
+  size?: 'xs' | 'sm' | 'md';
+  chains?: ChainInfo[];
+}) {
+  const list = chains.length > 0 ? chains : SUPPORTED_CHAINS;
+  const label = list.map((c) => c.name).join(', ');
   return (
-    <span className="inline-flex items-center -space-x-1.5" aria-label="Solana, Monad, and Stellar">
-      {SUPPORTED_CHAINS.map((chain) => (
+    <span className="inline-flex items-center -space-x-1.5" aria-label={label}>
+      {list.map((chain) => (
         <ChainLogoAvatar key={chain.id} chain={chain} size={size} />
       ))}
     </span>
@@ -238,16 +397,34 @@ export function TokenLogoAvatar({
   token: TokenInfo;
   size?: 'xs' | 'sm' | 'md';
 }) {
+  const [failed, setFailed] = React.useState(!token.logo);
+
+  React.useEffect(() => {
+    setFailed(!token.logo);
+  }, [token.logo]);
+
   const dims = {
-    xs: 'h-4 w-4',
-    sm: 'h-5 w-5',
-    md: 'h-6 w-6',
+    xs: 'h-4 w-4 text-[7px]',
+    sm: 'h-5 w-5 text-[8px]',
+    md: 'h-6 w-6 text-[9px]',
   }[size];
+
+  if (!token.logo || failed) {
+    return (
+      <span
+        aria-label={token.symbol}
+        className={`inline-flex items-center justify-center rounded-full border border-border bg-muted font-bold text-foreground shrink-0 ${dims}`}
+      >
+        {token.symbol.slice(0, 2)}
+      </span>
+    );
+  }
 
   return (
     <img
       src={token.logo}
       alt={token.symbol}
+      onError={() => setFailed(true)}
       className={`rounded-full object-cover shrink-0 ${dims}`}
       loading="lazy"
       decoding="async"
@@ -296,11 +473,11 @@ export function BankLogoChip({ bank }: { bank: BankLogoInfo }) {
 }
 
 /**
- * Interactive Supported Nigerian Bank Rails panel powered by the live
- * nigerianbanks.xyz directory (identical to apps/wallet/src/hooks/useBanks.ts).
+ * Interactive Supported Nigerian Bank Rails panel powered by our resilient local
+ * NIP bank directory with timeout-guarded live enrichment.
  */
-export function SupportedBanksPanel() {
-  const { banks, totalCount } = useNigerianBanks();
+export function SupportedBanksPanel({ supportedBanksCount }: { supportedBanksCount?: number }) {
+  const { banks, totalCount } = useNigerianBanks(supportedBanksCount);
   const [query, setQuery] = React.useState('');
   const [expanded, setExpanded] = React.useState(false);
 

@@ -24,6 +24,7 @@ import {
   ScrollReveal,
 } from '@/components/motion-primitives';
 import { SiteFooter, SiteHeader } from '@/components/site-chrome';
+import { API_BASE_URL } from '@/lib/site-config';
 
 interface OpenPosition {
   id: string;
@@ -59,7 +60,7 @@ const VALUES = [
   {
     title: 'Trust comes first',
     description:
-      'Self-custody, clear KYC consent, and audit trails from day one.',
+      'Transparent custody disclosures, clear KYC consent, and audit trails from day one.',
     Icon: ShieldCheck,
   },
   {
@@ -77,7 +78,7 @@ const VALUES = [
 ];
 
 function getApiBase(): string {
-  return (process.env.NEXT_PUBLIC_API_URL || 'https://api.usekudi.fun').replace(/\/+$/, '');
+  return API_BASE_URL;
 }
 
 export function CareersView() {

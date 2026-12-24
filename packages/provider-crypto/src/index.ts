@@ -3,25 +3,26 @@
  *
  * Pure validation and normalization helpers that run without network calls.
  * Framework-agnostic, no blockchain dependencies — usable by any chain provider.
+ * Address validation delegates directly to @kudi/chains-core so Solana, Stellar,
+ * and all EVM chain slugs share a single authoritative validator.
  */
 
-export function validateSolanaAddress(address: string): boolean {
-  if (!address || typeof address !== 'string') return false;
-  const base58Regex = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-  return base58Regex.test(address.trim());
-}
+import {
+  validateSolanaAddress,
+  validateEVMAddress,
+  validateStellarAddress,
+  validateChainAddress
+} from '@kudi/chains-core';
 
-export function validateEVMAddress(address: string): boolean {
-  if (!address || typeof address !== 'string') return false;
-  return /^0x[0-9a-fA-F]{40}$/.test(address.trim());
-}
+export {
+  validateSolanaAddress,
+  validateEVMAddress,
+  validateStellarAddress,
+  validateChainAddress
+};
 
 export function validateCryptoAddress(address: string, chain: string): boolean {
-  if (chain === 'solana') return validateSolanaAddress(address);
-  if (chain === 'monad' || chain === 'ethereum' || chain.startsWith('evm')) {
-    return validateEVMAddress(address);
-  }
-  return false;
+  return validateChainAddress(address, chain);
 }
 
 export function normalizeDecimalAmount(amount: string | number, decimals: number): string {

@@ -9,9 +9,11 @@ const helmetPlugin: FastifyPluginAsync = async (fastify) => {
       contentSecurityPolicy: apiConfig.NODE_ENV === 'production' ? undefined : false,
     });
   } catch (err) {
+    if (apiConfig.NODE_ENV === 'production') {
+      throw err;
+    }
     fastify.log.warn('Helmet plugin skipped due to version mismatch in dev environment');
   }
 };
 
 export default fp(helmetPlugin);
-

@@ -50,6 +50,22 @@ export interface ToggleChainPatch {
   gasSponsored?: boolean;
 }
 
+export interface UpdateChainInput extends ToggleChainPatch {
+  name?: string;
+  shortName?: string;
+  rpcUrl?: string;
+  rpcUrlFallback?: string | null;
+  tokenContractAddress?: string;
+  treasuryAddress?: string;
+  confirmationThreshold?: number;
+  explorerTxUrlTemplate?: string;
+  explorerName?: string;
+  minDeposit?: number;
+  speed?: string;
+  color?: string;
+  logoUrl?: string;
+}
+
 export interface ToggleChainTokenPatch {
   enabled?: boolean;
   depositsEnabled?: boolean;
@@ -163,7 +179,7 @@ function syncPrimaryTokenFields(chain: RuntimeChainConfig): RuntimeChainConfig {
   };
 }
 
-function isPrivateOrBlockedHost(hostname: string): boolean {
+export function isPrivateOrBlockedHost(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
   if (!host) return true;
 
@@ -207,7 +223,7 @@ function isPrivateOrBlockedHost(hostname: string): boolean {
   return false;
 }
 
-function validateRpcUrl(rawUrl: string, fieldName = 'rpcUrl'): string {
+export function validateRpcUrl(rawUrl: string, fieldName = 'rpcUrl'): string {
   const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (!trimmed) {
     throw new ChainRegistryError('INVALID_RPC_URL', `${fieldName} is required`, 400);
@@ -220,7 +236,7 @@ function validateRpcUrl(rawUrl: string, fieldName = 'rpcUrl'): string {
     throw new ChainRegistryError('INVALID_RPC_URL', `${fieldName} must be a valid URL`, 400);
   }
 
-  const isProd = apiConfig.NODE_ENV === 'production';
+  const isProd = process.env.NODE_ENV === 'production';
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
     throw new ChainRegistryError('INVALID_RPC_URL', `${fieldName} must use http or https scheme`, 400);
   }
@@ -331,9 +347,11 @@ export class ChainRegistryService {
   }
 
   private buildDefaultChains(): RuntimeChainConfig[] {
+    const isProd = process.env.NODE_ENV === 'production';
+
     const solana: RuntimeChainConfig = {
       id: 'solana',
-      name: 'Solana Devnet',
+      name: isProd ? 'Solana Mainnet' : 'Solana Devnet',
       shortName: 'SOL',
       type: 'SOLANA',
       gasSponsored: true,
@@ -371,7 +389,9 @@ export class ChainRegistryService {
       ],
       treasuryAddress: apiConfig.KUDI_TREASURY_SOLANA_ADDRESS || '',
       confirmationThreshold: 1,
-      explorerTxUrlTemplate: 'https://explorer.solana.com/tx/{txHash}?cluster=devnet',
+      explorerTxUrlTemplate: isProd
+        ? 'https://explorer.solana.com/tx/{txHash}'
+        : 'https://explorer.solana.com/tx/{txHash}?cluster=devnet',
       explorerName: 'Solana Explorer',
       color: '#9945FF',
       logoUrl: '/logos/solana.png',
@@ -382,7 +402,7 @@ export class ChainRegistryService {
 
     const monad: RuntimeChainConfig = {
       id: 'monad',
-      name: 'Monad Testnet',
+      name: isProd ? 'Monad Mainnet' : 'Monad Testnet',
       shortName: 'MON',
       type: 'EVM',
       evmChainId: apiConfig.MONAD_CHAIN_ID || 10143,
@@ -421,7 +441,9 @@ export class ChainRegistryService {
       ],
       treasuryAddress: apiConfig.KUDI_TREASURY_EVM_ADDRESS || '',
       confirmationThreshold: 1,
-      explorerTxUrlTemplate: 'https://testnet.monadexplorer.com/tx/{txHash}',
+      explorerTxUrlTemplate: isProd
+        ? 'https://monadexplorer.com/tx/{txHash}'
+        : 'https://testnet.monadexplorer.com/tx/{txHash}',
       explorerName: 'Monad Explorer',
       color: '#836EF9',
       logoUrl: '/logos/monad.png',
@@ -622,6 +644,147 @@ export class ChainRegistryService {
 
     await this.persistChains(nextChains);
     return updated;
+  }
+
+  public async updateChain(
+    id: string,
+    patch: UpdateChainInput
+  ): Promise<{ previous: RuntimeChainConfig; updated: RuntimeChainConfig }> {
+    const normalized = normalizeChainId(id);
+    const chains = await this.getAllChains(true);
+    const index = chains.findIndex((c) => c.id === normalized);
+    if (index === -1) {
+      throw new ChainRegistryError('CHAIN_NOT_FOUND', `Chain "${id}" not found`, 404);
+    }
+
+    const previous = chains[index];
+    const updated: RuntimeChainConfig = { ...previous, tokens: [...previous.tokens] };
+    let mutated = false;
+
+    if (typeof patch.enabled === 'boolean') {
+      updated.enabled = patch.enabled;
+      mutated = true;
+    }
+    if (typeof patch.depositsEnabled === 'boolean') {
+      updated.depositsEnabled = patch.depositsEnabled;
+      mutated = true;
+    }
+    if (typeof patch.withdrawalsEnabled === 'boolean') {
+      updated.withdrawalsEnabled = patch.withdrawalsEnabled;
+      mutated = true;
+    }
+    if (typeof patch.gasSponsored === 'boolean') {
+      updated.gasSponsored = patch.gasSponsored;
+      mutated = true;
+    }
+    if (typeof patch.name === 'string' && patch.name.trim()) {
+      updated.name = patch.name.trim();
+      mutated = true;
+    }
+    if (typeof patch.shortName === 'string' && patch.shortName.trim()) {
+      updated.shortName = patch.shortName.trim().toUpperCase();
+      mutated = true;
+    }
+    if (patch.rpcUrl !== undefined) {
+      updated.rpcUrl = validateRpcUrl(patch.rpcUrl, 'rpcUrl');
+      mutated = true;
+    }
+    if (patch.rpcUrlFallback !== undefined) {
+      updated.rpcUrlFallback =
+        patch.rpcUrlFallback === null || patch.rpcUrlFallback.trim() === ''
+          ? undefined
+          : validateRpcUrl(patch.rpcUrlFallback, 'rpcUrlFallback');
+      mutated = true;
+    }
+    if (patch.tokenContractAddress !== undefined) {
+      const addr = String(patch.tokenContractAddress).trim();
+      if (updated.type === 'EVM' && (!EVM_ADDRESS_REGEX.test(addr) || ZERO_EVM_ADDRESS_REGEX.test(addr))) {
+        throw new ChainRegistryError('INVALID_TOKEN_ADDRESS', 'EVM tokenContractAddress must be a valid non-zero 0x address', 400);
+      }
+      if (updated.type === 'SOLANA' && !SOLANA_ADDRESS_REGEX.test(addr)) {
+        throw new ChainRegistryError('INVALID_TOKEN_ADDRESS', 'Solana tokenContractAddress must be a valid base58 SPL mint address', 400);
+      }
+      if (updated.type === 'STELLAR' && !STELLAR_ADDRESS_REGEX.test(addr)) {
+        throw new ChainRegistryError('INVALID_TOKEN_ADDRESS', 'Stellar tokenContractAddress must be a valid G... issuer address', 400);
+      }
+      updated.tokenContractAddress = addr;
+      if (updated.tokens.length > 0) {
+        const primaryIdx = Math.max(0, updated.tokens.findIndex((t) => t.isDefault));
+        updated.tokens[primaryIdx] = { ...updated.tokens[primaryIdx], contractAddress: addr };
+      }
+      mutated = true;
+    }
+    if (patch.treasuryAddress !== undefined) {
+      const addr = String(patch.treasuryAddress).trim();
+      if (updated.type === 'EVM' && (!EVM_ADDRESS_REGEX.test(addr) || ZERO_EVM_ADDRESS_REGEX.test(addr))) {
+        throw new ChainRegistryError('INVALID_TREASURY_ADDRESS', 'EVM treasuryAddress must be a valid non-zero 0x address', 400);
+      }
+      if (updated.type === 'SOLANA' && !SOLANA_ADDRESS_REGEX.test(addr)) {
+        throw new ChainRegistryError('INVALID_TREASURY_ADDRESS', 'Solana treasuryAddress must be a valid base58 pubkey', 400);
+      }
+      if (updated.type === 'STELLAR' && !STELLAR_ADDRESS_REGEX.test(addr)) {
+        throw new ChainRegistryError('INVALID_TREASURY_ADDRESS', 'Stellar treasuryAddress must be a valid G... public key', 400);
+      }
+      updated.treasuryAddress = addr;
+      mutated = true;
+    }
+    if (patch.confirmationThreshold !== undefined) {
+      const threshold = Number(patch.confirmationThreshold);
+      if (!Number.isInteger(threshold) || threshold < 1 || threshold > 500) {
+        throw new ChainRegistryError('INVALID_CONFIRMATION_THRESHOLD', 'confirmationThreshold must be an integer between 1 and 500', 400);
+      }
+      updated.confirmationThreshold = threshold;
+      mutated = true;
+    }
+    if (patch.explorerTxUrlTemplate !== undefined) {
+      const tpl = String(patch.explorerTxUrlTemplate).trim();
+      if (tpl) {
+        validateRpcUrl(tpl.replace('{txHash}', '0x0'), 'explorerTxUrlTemplate');
+      }
+      updated.explorerTxUrlTemplate = tpl;
+      mutated = true;
+    }
+    if (typeof patch.explorerName === 'string') {
+      updated.explorerName = patch.explorerName.trim() || undefined;
+      mutated = true;
+    }
+    if (patch.minDeposit !== undefined) {
+      const minDep = Number(patch.minDeposit);
+      if (!Number.isFinite(minDep) || minDep < 0) {
+        throw new ChainRegistryError('INVALID_MIN_DEPOSIT', 'minDeposit must be a non-negative number', 400);
+      }
+      updated.minDeposit = minDep;
+      mutated = true;
+    }
+    if (typeof patch.speed === 'string') {
+      updated.speed = patch.speed.trim() || undefined;
+      mutated = true;
+    }
+    if (typeof patch.color === 'string') {
+      updated.color = patch.color.trim() || undefined;
+      mutated = true;
+    }
+    if (typeof patch.logoUrl === 'string') {
+      updated.logoUrl = patch.logoUrl.trim() || undefined;
+      mutated = true;
+    }
+
+    if (!mutated) {
+      throw new ChainRegistryError('INVALID_PATCH', 'At least one valid chain field is required', 400);
+    }
+
+    const synced = syncPrimaryTokenFields(updated);
+    const nextChains = chains.map((c, idx) => (idx === index ? synced : c));
+    if (nextChains.filter((c) => c.enabled).length === 0) {
+      throw new ChainRegistryError(
+        'LAST_ENABLED_CHAIN',
+        'Cannot disable the last enabled chain. At least one chain must remain enabled.',
+        400
+      );
+    }
+
+    await this.persistChains(nextChains);
+    return { previous, updated: synced };
   }
 
   public async toggleChainToken(

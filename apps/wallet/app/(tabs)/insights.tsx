@@ -129,11 +129,11 @@ export default function InsightsTab() {
   const [range, setRange] = useState<RangeId>('30d');
   const [currency, setCurrency] = useState<DisplayCurrency>('NGN');
   const { data: apiTxs, isLoading, refetch, isRefetching } = useTransactions(200);
-  const { userId, rateNGN } = useKudiWallet();
+  const { userId, rateNGN, fxRates } = useKudiWallet();
 
   const mapped = useMemo(
-    () => mapApiTransactions(apiTxs, userId, rateNGN),
-    [apiTxs, userId, rateNGN]
+    () => mapApiTransactions(apiTxs, userId, rateNGN, fxRates),
+    [apiTxs, userId, rateNGN, fxRates]
   );
 
   const stats = useMemo(

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { apiConfig } from '@kudi/config';
 import { prisma } from '@kudi/database';
+import { createMonnifyReservedAccount, isMonnifyConfigured } from './monnify';
 import { createSquadVirtualAccount } from './squad';
 import { createBachsVirtualAccount, isBachsConfigured, BachsCapabilityPendingError } from './bachs';
 import { isSumsubConfigured, verifyViaSumsub } from './sumsub';
@@ -16,9 +17,19 @@ import { isRealCredential } from './placeholders';
  * IDENTITY_PROVIDER env var, then to whichever provider is configured.
  */
 export type IdentityProviderName = 'DOJAH' | 'SUMSUB';
-type IdentityCheckType = 'NIN' | 'BVN';
+export type IdentityCheckType = 'NIN' | 'BVN';
+export type NgnVaProviderName = 'MONNIFY' | 'SQUAD' | 'BACHS';
 
-type VerificationResult = {
+export type ProvisionedVirtualAccount = {
+  accountNumber: string;
+  accountName: string;
+  bankName: string;
+  bankCode: string;
+  provider: NgnVaProviderName;
+  bachsAccountId?: string;
+};
+
+export type VerificationResult = {
   verified: boolean;
   name: string | null;
   dob: string | null;
@@ -28,13 +39,7 @@ type VerificationResult = {
   provider?: IdentityProviderName | 'SIMULATED';
   /** True when KYC passed and the banking partner is still activating the virtual account asynchronously. */
   vaPending?: boolean;
-  virtualAccount?: {
-    accountNumber: string;
-    accountName: string;
-    bankName: string;
-    bankCode: string;
-    provider: 'SQUAD' | 'BACHS';
-  };
+  virtualAccount?: ProvisionedVirtualAccount;
 };
 
 /**
@@ -64,23 +69,13 @@ export function isDojahConfigured(): boolean {
 export const IDENTITY_PROVIDER_CONFIG_KEY = 'identity_provider';
 
 export type IdentityProviderStatus = {
-  /** Provider selected by the admin dashboard or IDENTITY_PROVIDER env (null = nothing selected). */
   selected: IdentityProviderName | null;
-  /** Provider that will actually run (falls back to the other one if the selection has no credentials). */
   effective: IdentityProviderName | null;
   source: 'admin' | 'env' | 'auto' | 'none';
   configured: Record<IdentityProviderName, boolean>;
   updatedAt: string | null;
 };
 
-/**
- * Resolves which identity provider is active:
- *  1. Admin dashboard selection (AppConfig `identity_provider`)
- *  2. IDENTITY_PROVIDER env var
- *  3. Whichever of Dojah/Sumsub has credentials
- * If the selected provider has no credentials but the other one does, it
- * falls back (with a warning) instead of blocking user verification.
- */
 export async function getIdentityProviderStatus(): Promise<IdentityProviderStatus> {
   const configured: Record<IdentityProviderName, boolean> = {
     DOJAH: isDojahConfigured(),
@@ -131,12 +126,6 @@ export async function getIdentityProviderStatus(): Promise<IdentityProviderStatu
   return { selected, effective, source, configured, updatedAt };
 }
 
-/**
- * Simulated KYC is an explicit opt-in (IDENTITY_SIMULATE=true). Non-production
- * alone is not enough — shared staging/QA must never auto-approve identity or
- * provision trusted accounts. Production always hard-fails (config also
- * rejects IDENTITY_SIMULATE=true at boot).
- */
 export function isSimulatedAllowed() {
   if (apiConfig.NODE_ENV === 'production') return false;
   return apiConfig.IDENTITY_SIMULATE === 'true';
@@ -167,7 +156,7 @@ function normalizeDob(value?: string | null): string | null {
   return parsed.toISOString().slice(0, 10);
 }
 
-function formatCheck(idType: IdentityCheckType, idNumber: string): string | null {
+export function formatCheck(idType: IdentityCheckType, idNumber: string): string | null {
   if (!/^\d{11}$/.test(idNumber)) {
     return `Invalid ${idType} format. ${idType} must be 11 digits.`;
   }
@@ -251,19 +240,17 @@ function simulatedResult(params: {
     verified: true,
     name: combinedName,
     dob: params.dob ?? '1995-06-15',
-    photo: 'https://res.cloudinary.com/demo/image/upload/sample.jpg',
+    photo: null,
     provider: 'SIMULATED',
     message: `Verified identity (Simulated/Dev Mode — no ${params.checkType} provider configured)`
   };
 }
 
 /**
- * Runs the identity check through the active provider (admin dashboard
- * selection → env → whichever of Dojah/Sumsub is configured). A configured
- * provider that errors or rejects must surface — there is no silent
- * fallthrough to simulated mode.
+ * Runs only the identity check via the active provider (admin dashboard
+ * selection -> env -> whichever of Dojah/Sumsub is configured).
  */
-async function runIdentityCheck(params: {
+export async function verifyIdentityOnly(params: {
   userId: string;
   email?: string;
   checkType: IdentityCheckType;
@@ -273,74 +260,150 @@ async function runIdentityCheck(params: {
   dob?: string;
   preferredProvider?: IdentityProviderName;
 }): Promise<VerificationResult> {
+  const formatError = formatCheck(params.checkType, params.idNumber);
+  if (formatError) {
+    return { verified: false, name: null, dob: null, photo: null, message: formatError };
+  }
+
   const status = await getIdentityProviderStatus();
   const provider: IdentityProviderName | null = params.preferredProvider ?? status.effective;
 
-  if (provider === 'DOJAH') {
-    return verifyViaDojah(params);
+  try {
+    if (provider === 'DOJAH') {
+      return await verifyViaDojah(params);
+    }
+
+    if (provider === 'SUMSUB') {
+      const outcome = await verifyViaSumsub({
+        userId: params.userId,
+        checkType: params.checkType,
+        idNumber: params.idNumber,
+        email: params.email,
+        firstName: params.firstName,
+        lastName: params.lastName,
+        dob: params.dob
+      });
+      return { ...outcome, provider: 'SUMSUB' };
+    }
+
+    if (isSimulatedAllowed()) {
+      return simulatedResult(params);
+    }
+
+    return {
+      verified: false,
+      name: null,
+      dob: null,
+      photo: null,
+      message: `No ${params.checkType} verification provider configured (add DOJAH_API_KEY/DOJAH_APP_ID or SUMSUB_APP_TOKEN/SUMSUB_APP_SECRET)`
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { verified: false, name: null, dob: null, photo: null, message: `${params.checkType} verification failed: ${message}` };
+  }
+}
+
+async function resolveActiveNgnProvider(explicit?: string): Promise<NgnVaProviderName> {
+  const candidate = explicit?.trim().toUpperCase();
+  if (candidate === 'MONNIFY' || candidate === 'SQUAD' || candidate === 'BACHS') {
+    return candidate;
   }
 
-  if (provider === 'SUMSUB') {
-    const outcome = await verifyViaSumsub({
-      userId: params.userId,
-      checkType: params.checkType,
-      idNumber: params.idNumber,
-      email: params.email,
-      firstName: params.firstName,
-      lastName: params.lastName,
-      dob: params.dob
+  try {
+    const primary = await prisma.providerConfiguration.findFirst({
+      where: { enabled: true, provider: { in: ['monnify', 'squad', 'bachs'] } },
+      orderBy: { priority: 'asc' }
     });
-    return { ...outcome, provider: 'SUMSUB' };
+    const dbName = primary?.provider?.trim().toUpperCase();
+    if (dbName === 'MONNIFY' || dbName === 'SQUAD' || dbName === 'BACHS') {
+      return dbName;
+    }
+  } catch {
+    // Fall back to config env
   }
 
-  // No provider configured — simulated mode only when explicitly allowed (non-prod)
-  if (isSimulatedAllowed()) {
-    return simulatedResult(params);
+  const envName = (apiConfig.ACTIVE_PAYMENT_PROVIDER || 'BACHS').toUpperCase();
+  if (envName === 'MONNIFY' || envName === 'SQUAD' || envName === 'BACHS') {
+    return envName;
   }
+  return 'BACHS';
+}
 
+function hasConfiguredProvider(): boolean {
+  return (
+    isMonnifyConfigured() ||
+    isRealCredential(apiConfig.SQUAD_SECRET_KEY) ||
+    isBachsConfigured()
+  );
+}
+
+function simulatedVirtualAccount(fullName: string, provider: NgnVaProviderName = 'BACHS'): ProvisionedVirtualAccount {
   return {
-    verified: false,
-    name: null,
-    dob: null,
-    photo: null,
-    message: `No ${params.checkType} verification provider configured (add DOJAH_API_KEY/DOJAH_APP_ID or SUMSUB_APP_TOKEN/SUMSUB_APP_SECRET)`
+    accountNumber: `99${Math.floor(10000000 + Math.random() * 90000000)}`,
+    accountName: `KUDI / ${fullName}`,
+    bankName: 'Kudi Sandbox Bank (Simulated)',
+    bankCode: '000',
+    provider
   };
 }
 
 /**
- * Provisions a real NGN virtual account with the active payment provider.
- * Throws VaProvisioningError on any failure — never returns a fabricated
- * account number. A simulated account is only issued in explicit dev mode
- * when no real provider is configured.
+ * Provisions a real NGN virtual account with the active payment provider
+ * (MONNIFY | SQUAD | BACHS). Throws VaProvisioningError on failure.
  */
 async function provisionVirtualAccount(params: {
   userId: string;
   email?: string;
   phone?: string;
+  address?: string;
   checkType?: IdentityCheckType;
   idNumber?: string;
   fullName: string;
   firstName?: string;
   lastName?: string;
   dob?: string;
-}): Promise<NonNullable<VerificationResult['virtualAccount']>> {
-  const preferredProvider = (apiConfig.ACTIVE_PAYMENT_PROVIDER || 'BACHS').toUpperCase();
+  activePaymentProvider?: string;
+}): Promise<ProvisionedVirtualAccount> {
+  const preferredProvider = await resolveActiveNgnProvider(params.activePaymentProvider);
   const customerEmail = params.email || `user_${params.userId}@kudi.app`;
 
   try {
+    if (preferredProvider === 'MONNIFY') {
+      if (!isMonnifyConfigured()) {
+        throw new VaProvisioningError(
+          'Monnify is the active provider but MONNIFY_API_KEY / MONNIFY_SECRET_KEY / MONNIFY_CONTRACT_CODE are not configured'
+        );
+      }
+      const monnifyAcc = await createMonnifyReservedAccount(
+        `KUDI_VA_${params.userId}`,
+        params.fullName,
+        customerEmail,
+        params.checkType === 'BVN' && params.idNumber ? params.idNumber : undefined,
+        params.checkType === 'NIN' && params.idNumber ? params.idNumber : undefined
+      );
+      return {
+        accountNumber: monnifyAcc.accountNumber,
+        accountName: monnifyAcc.accountName,
+        bankName: monnifyAcc.bankName,
+        bankCode: monnifyAcc.bankCode,
+        provider: 'MONNIFY'
+      };
+    }
+
     if (preferredProvider === 'SQUAD') {
       if (!isRealCredential(apiConfig.SQUAD_SECRET_KEY)) {
         throw new VaProvisioningError('Squad is the active provider but SQUAD_SECRET_KEY is not configured');
       }
+      const nameParts = params.fullName.trim().split(/\s+/).filter(Boolean);
       const squadAcc = await createSquadVirtualAccount({
         customerIdentifier: `KUDI_VA_${params.userId}`,
-        firstName: params.firstName || 'Kudi',
-        lastName: params.lastName || 'User',
-        mobileNum: params.phone || '08000000000',
+        firstName: params.firstName || nameParts[0] || '',
+        lastName: params.lastName || nameParts.slice(1).join(' ') || '',
+        mobileNum: params.phone,
         bvn: params.checkType === 'BVN' && params.idNumber ? params.idNumber : undefined,
         dob: params.dob,
         email: customerEmail,
-        address: 'Victoria Island, Lagos, Nigeria'
+        address: params.address
       });
       return {
         accountNumber: squadAcc.virtual_account_number,
@@ -370,7 +433,8 @@ async function provisionVirtualAccount(params: {
         accountName: bachsAcc.accountName,
         bankName: bachsAcc.bankName,
         bankCode: bachsAcc.bankCode,
-        provider: 'BACHS'
+        provider: 'BACHS',
+        bachsAccountId: bachsAcc.bachsAccountId
       };
     }
 
@@ -382,62 +446,33 @@ async function provisionVirtualAccount(params: {
   }
 }
 
-function hasConfiguredProvider(): boolean {
-  return isRealCredential(apiConfig.SQUAD_SECRET_KEY) || isBachsConfigured();
-}
-
-function simulatedVirtualAccount(fullName: string): NonNullable<VerificationResult['virtualAccount']> {
-  return {
-    accountNumber: `99${Math.floor(10000000 + Math.random() * 90000000)}`,
-    accountName: `KUDI / ${fullName}`,
-    bankName: 'Kudi Sandbox Bank (Simulated)',
-    bankCode: '000',
-    provider: 'BACHS'
-  };
-}
-
 export async function verifyIdentityAndProvisionVirtualAccount(params: {
   userId: string;
   email?: string;
   phone?: string;
+  address?: string;
   checkType: IdentityCheckType;
-  idNumber: string; // BVN or NIN
+  idNumber: string;
   firstName?: string;
   lastName?: string;
   dob?: string;
   preferredProvider?: IdentityProviderName;
+  activePaymentProvider?: string;
 }): Promise<VerificationResult> {
-  // 1. Format gatekeeper (not a verification step)
-  const formatError = formatCheck(params.checkType, params.idNumber);
-  if (formatError) {
-    return { verified: false, name: null, dob: null, photo: null, message: formatError };
-  }
-
-  // 2. Identity check via the configured provider chain
-  let verificationResult: VerificationResult;
-  try {
-    verificationResult = await runIdentityCheck(params);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { verified: false, name: null, dob: null, photo: null, message: `${params.checkType} verification failed: ${message}` };
-  }
-
+  const verificationResult = await verifyIdentityOnly(params);
   if (!verificationResult.verified) {
     return verificationResult;
   }
 
   const fullName = verificationResult.name || `${params.firstName ?? ''} ${params.lastName ?? ''}`.trim() || 'Kudi User';
-  // Prefer the NIBSS/NIMC-verified legal name & DOB over user-typed values so
-  // Bachs and Squad never reject virtual account creation for name/DOB mismatch.
   const verifiedParts = fullName.trim().split(/\s+/).filter(Boolean);
   const verifiedFirstName = verifiedParts[0] || params.firstName;
   const verifiedLastName = verifiedParts.slice(1).join(' ') || params.lastName;
   const verifiedDob = verificationResult.dob || params.dob;
 
-  // 3. Provision a real virtual account — failure aborts unless activation is async/pending
   if (!hasConfiguredProvider() && isSimulatedAllowed()) {
-    // Explicit dev sandbox: no payment provider keys at all
-    verificationResult.virtualAccount = simulatedVirtualAccount(fullName);
+    const activeProvider = await resolveActiveNgnProvider(params.activePaymentProvider);
+    verificationResult.virtualAccount = simulatedVirtualAccount(fullName, activeProvider);
     verificationResult.message = `${verificationResult.message ?? 'Verified'}; sandbox virtual account issued (dev only)`;
     return verificationResult;
   }
@@ -447,15 +482,27 @@ export async function verifyIdentityAndProvisionVirtualAccount(params: {
       userId: params.userId,
       email: params.email,
       phone: params.phone,
+      address: params.address,
       checkType: params.checkType,
       idNumber: params.idNumber,
       fullName,
       firstName: verifiedFirstName,
       lastName: verifiedLastName,
-      dob: verifiedDob
+      dob: verifiedDob,
+      activePaymentProvider: params.activePaymentProvider
     });
   } catch (err) {
     if (err instanceof BachsCapabilityPendingError) {
+      // Persist pending Bachs account mapping so capability.updated webhook can auto-provision
+      try {
+        await prisma.appConfig.upsert({
+          where: { key: `bachs_pending_va:${err.bachsAccountId}` },
+          update: { value: JSON.stringify({ userId: params.userId, fullName, email: params.email, createdAt: Date.now() }) },
+          create: { key: `bachs_pending_va:${err.bachsAccountId}`, value: JSON.stringify({ userId: params.userId, fullName, email: params.email, createdAt: Date.now() }) }
+        });
+      } catch {
+        // non-fatal
+      }
       verificationResult.vaPending = true;
       verificationResult.message = err.message;
       return verificationResult;
@@ -466,37 +513,55 @@ export async function verifyIdentityAndProvisionVirtualAccount(params: {
   return verificationResult;
 }
 
-/**
- * Provisions a virtual account for an already-verified user (KYC retry flow).
- * No ID number is required — the identity check already happened. Throws
- * VaProvisioningError on failure; never fabricates an account number outside
- * the explicit dev sandbox.
- */
 export async function provisionVirtualAccountForExistingKyc(params: {
   userId: string;
   email?: string;
   phone?: string;
+  address?: string;
   firstName?: string;
   lastName?: string;
   fullName?: string;
   dob?: string;
-}): Promise<NonNullable<VerificationResult['virtualAccount']>> {
+  checkType?: IdentityCheckType;
+  idNumber?: string;
+  activePaymentProvider?: string;
+}): Promise<ProvisionedVirtualAccount> {
   const fullName =
     params.fullName?.trim() ||
     `${params.firstName ?? ''} ${params.lastName ?? ''}`.trim() ||
     'Kudi User';
 
   if (!hasConfiguredProvider() && isSimulatedAllowed()) {
-    return simulatedVirtualAccount(fullName);
+    const activeProvider = await resolveActiveNgnProvider(params.activePaymentProvider);
+    return simulatedVirtualAccount(fullName, activeProvider);
   }
 
-  return provisionVirtualAccount({
-    userId: params.userId,
-    email: params.email,
-    phone: params.phone,
-    fullName,
-    firstName: params.firstName,
-    lastName: params.lastName,
-    dob: params.dob
-  });
+  try {
+    return await provisionVirtualAccount({
+      userId: params.userId,
+      email: params.email,
+      phone: params.phone,
+      address: params.address,
+      fullName,
+      firstName: params.firstName,
+      lastName: params.lastName,
+      dob: params.dob,
+      checkType: params.checkType,
+      idNumber: params.idNumber,
+      activePaymentProvider: params.activePaymentProvider
+    });
+  } catch (err) {
+    if (err instanceof BachsCapabilityPendingError) {
+      try {
+        await prisma.appConfig.upsert({
+          where: { key: `bachs_pending_va:${err.bachsAccountId}` },
+          update: { value: JSON.stringify({ userId: params.userId, fullName, email: params.email, createdAt: Date.now() }) },
+          create: { key: `bachs_pending_va:${err.bachsAccountId}`, value: JSON.stringify({ userId: params.userId, fullName, email: params.email, createdAt: Date.now() }) }
+        });
+      } catch {
+        // non-fatal
+      }
+    }
+    throw err;
+  }
 }

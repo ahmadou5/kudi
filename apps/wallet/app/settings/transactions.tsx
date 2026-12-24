@@ -58,7 +58,7 @@ function ListRow({ index, children }: { index: number; children: React.ReactNode
 export default function SettingsTransactionsScreen() {
   const palette = useAppPalette();
   const insets = useSafeAreaInsets();
-  const { userId, rateNGN } = useKudiWallet();
+  const { userId, rateNGN, fxRates } = useKudiWallet();
   const { data: apiTxs, isLoading, refetch, isRefetching } = useTransactions(100);
 
   const [query, setQuery] = useState('');
@@ -73,8 +73,8 @@ export default function SettingsTransactionsScreen() {
   const enterList = useEnterFadeInDown(3);
 
   const mapped = useMemo(
-    () => mapApiTransactions(apiTxs, userId, rateNGN),
-    [apiTxs, userId, rateNGN]
+    () => mapApiTransactions(apiTxs, userId, rateNGN, fxRates),
+    [apiTxs, userId, rateNGN, fxRates]
   );
 
   const filtersActive = filter !== 'all' || query.trim().length > 0;
@@ -140,7 +140,7 @@ export default function SettingsTransactionsScreen() {
             router.back();
           }}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,
@@ -236,7 +236,7 @@ export default function SettingsTransactionsScreen() {
               setSortSheetOpen(true);
             }}
             accessibilityRole="button"
-            accessibility-label={`Sort: ${activeSortLabel}`}
+            accessibilityLabel={`Sort: ${activeSortLabel}`}
             style={({ pressed }) => [
               styles.sortChip,
               { backgroundColor: palette.card, borderColor: palette.border },

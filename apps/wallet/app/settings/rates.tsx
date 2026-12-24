@@ -46,7 +46,7 @@ function RateRow({
       {showDivider && <View style={[styles.divider, { backgroundColor: palette.border }]} />}
       <View style={styles.rateRow}>
         <View style={[styles.flagTile, { backgroundColor: hexToRgba(palette.text, 0.07) }]}>
-          <CurrencyLogo currency={rate.name} size={36} />
+          <CurrencyLogo currency={rate.code} size={36} />
         </View>
 
         <View style={styles.rateCopy}>
@@ -213,7 +213,7 @@ export default function SettingsRatesScreen() {
             router.back();
           }}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,

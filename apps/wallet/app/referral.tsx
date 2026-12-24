@@ -88,7 +88,7 @@ export default function ReferralScreen() {
             router.back();
           }}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,
@@ -141,7 +141,7 @@ export default function ReferralScreen() {
               onPress={handleCopy}
               disabled={!referralCode}
               accessibilityRole="button"
-              accessibility-label="Copy referral code"
+              accessibilityLabel="Copy referral code"
               style={({ pressed }) => [
                 styles.primaryBtn,
                 { backgroundColor: palette.text },
@@ -156,7 +156,7 @@ export default function ReferralScreen() {
               onPress={handleShare}
               disabled={!referralCode}
               accessibilityRole="button"
-              accessibility-label="Share referral code"
+              accessibilityLabel="Share referral code"
               style={({ pressed }) => [
                 styles.secondaryBtn,
                 { backgroundColor: hexToRgba(palette.text, 0.04), borderColor: palette.border },

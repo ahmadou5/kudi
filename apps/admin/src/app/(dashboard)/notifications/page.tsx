@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect } from 'react';
 import { loadNotifications, AdminNotification } from '@/lib/admin-data';
-import { SESSION_COOKIE } from '@/lib/session';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -11,14 +10,6 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { PageHeader } from '@/components/ui/skeleton';
 import { PageReveal, StaggerItem, RelativeTime } from '@/components/motion/primitives';
 import { Megaphone, Send, CheckCircle2, AlertCircle, Smartphone, Mail, Bell, Link2 } from 'lucide-react';
-
-function getAuthToken(): string | null {
-  if (typeof document !== 'undefined') {
-    const match = document.cookie.match(new RegExp('(^| )' + SESSION_COOKIE + '=([^;]+)'));
-    return match ? decodeURIComponent(match[2]) : null;
-  }
-  return null;
-}
 
 const AUDIENCE_LABELS: Record<'ALL' | 'TIER_2' | 'ACTIVE_DEPOSITORS', string> = {
   ALL: 'All Active Customers',
@@ -67,12 +58,10 @@ export default function NotificationsPage() {
     setNotice(null);
 
     try {
-      const token = getAuthToken();
       const res = await fetch('/api/admin/broadcast', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
         body: JSON.stringify({
           title: trimmedTitle,

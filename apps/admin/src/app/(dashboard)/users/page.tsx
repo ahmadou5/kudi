@@ -33,9 +33,10 @@ export default function UsersPage() {
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       return (
-        u.fullName.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.phoneNumber.includes(q)
+        (u.fullName || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.phoneNumber || '').toLowerCase().includes(q) ||
+        (u.username || '').toLowerCase().includes(q)
       );
     }
     return true;
@@ -247,7 +248,7 @@ export default function UsersPage() {
                           {formatNGN(u.totalSpendNGN)}
                         </td>
                         <td className="px-3 py-3 text-center font-mono text-[11px] text-muted-foreground whitespace-nowrap">
-                          {pluralize(u.wallets.length, 'chain')}
+                          {pluralize(u.walletCount ?? u.wallets.length, 'wallet')}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
                           <Link href={`/users/${u.id}`}>

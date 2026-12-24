@@ -1,13 +1,14 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { CustodyManager } from '@kudi/chains';
+import { CustodyManager, computeUnbackedExposure, UNBACKED_CASHOUT_STATUSES } from '@kudi/chains';
 import { PaymentProviderRegistry } from '@kudi/payment-providers';
+import { KYCTier } from '@kudi/types';
 import { apiConfig } from '@kudi/config';
 import { prisma } from '../../lib/prisma';
 import { MaintenanceService } from '../../services/maintenanceService';
 import { ChainRegistryService } from '../../services/chainRegistryService';
 import { RateService } from '../../services/rateService';
-import { getFeeConfig } from '../../services/feeConfigService';
-import { computeUnbackedExposure, UNBACKED_CASHOUT_STATUSES } from '@kudi/chains';
+import { getFeeConfig, type FeeConfig } from '../../services/feeConfigService';
+import { dailyLimitForTier, loadComplianceLimitOverrides } from '../../utils/dailyLimits';
 
 interface PublicStatsPayload {
   activeChains: Array<{
@@ -25,6 +26,7 @@ interface PublicStatsPayload {
     spreadPercentage: number;
     lastUpdated: string;
     isStale: boolean;
+    paused?: boolean;
   };
   transactions: {
     totalCompleted: number;
@@ -36,6 +38,10 @@ interface PublicStatsPayload {
   medianSettlementSeconds: number;
   supportedBanksCount: number;
   activePaymentProvider: string;
+  fiatFeeNGN: number;
+  fees: FeeConfig;
+  tier1DailyLimitNGN: number;
+  tier2DailyLimitNGN: number;
   updatedAt: string;
 }
 
@@ -90,7 +96,7 @@ export class HealthController {
             // ignore parse error
           }
         }
-      } catch (err: any) {
+      } catch {
         // Safe fallback if database is not reachable
       }
     }
@@ -123,11 +129,6 @@ export class HealthController {
     });
   };
 
-  /**
-   * Public live telemetry for the Kudi marketing web app (cached 60s):
-   * active chains, live NGN rate, completed transaction counts, rail reliability %,
-   * median settlement time (seconds), and supported Nigerian bank count.
-   */
   public getPublicStats = async (_request: FastifyRequest, reply: FastifyReply) => {
     const now = Date.now();
     if (this.publicStatsCache && this.publicStatsCache.expiresAt > now) {
@@ -137,7 +138,7 @@ export class HealthController {
     }
 
     try {
-      const [publicChains, rateState, txMetrics, banksCount] = await Promise.all([
+      const [publicChains, rateState, txMetrics, banksCount, fees] = await Promise.all([
         this.chainRegistryService
           ? this.chainRegistryService.getPublicChains().catch(() => [])
           : Promise.resolve([]),
@@ -151,8 +152,9 @@ export class HealthController {
             rawP2PRateNGN: 1600,
             spreadPercentage: 0.9,
             lastUpdated: new Date().toISOString(),
-            isStale: false,
+            isStale: true,
             isManualOverride: false,
+            paused: false,
           };
         })(),
         (async () => {
@@ -160,8 +162,8 @@ export class HealthController {
             const [payoutStats, depositCount, withdrawalCount, medianRows] = await Promise.all([
               prisma.$queryRaw<Array<{ completed: number; failed: number }>>`
                 SELECT
-                  COUNT(*) FILTER (WHERE status IN ('COMPLETED', 'SUCCESS'))::int AS completed,
-                  COUNT(*) FILTER (WHERE status IN ('FAILED', 'REVERSED'))::int AS failed
+                  COUNT(*) FILTER (WHERE UPPER(status) IN ('COMPLETED', 'SUCCESS'))::int AS completed,
+                  COUNT(*) FILTER (WHERE UPPER(status) IN ('FAILED', 'REVERSED'))::int AS failed
                 FROM "SpendTransaction"
               `,
               prisma.deposit.count().catch(() => 0),
@@ -173,7 +175,7 @@ export class HealthController {
                   ORDER BY EXTRACT(EPOCH FROM ("updatedAt" - "createdAt"))
                 ) AS median_sec
                 FROM "SpendTransaction"
-                WHERE status IN ('COMPLETED', 'SUCCESS')
+                WHERE UPPER(status) IN ('COMPLETED', 'SUCCESS')
                   AND "updatedAt" >= "createdAt"
               `,
             ]);
@@ -226,7 +228,10 @@ export class HealthController {
           }
           return 284;
         })(),
+        getFeeConfig(),
       ]);
+
+      await loadComplianceLimitOverrides();
 
       const enabledChains = publicChains
         .filter((c) => c.enabled)
@@ -250,6 +255,7 @@ export class HealthController {
           spreadPercentage: rateState.spreadPercentage,
           lastUpdated: rateState.lastUpdated,
           isStale: rateState.isStale,
+          paused: Boolean((rateState as any).paused),
         },
         transactions: {
           totalCompleted: txMetrics.totalCompleted,
@@ -260,7 +266,11 @@ export class HealthController {
         railReliabilityPct: txMetrics.railReliabilityPct,
         medianSettlementSeconds: txMetrics.medianSettlementSeconds,
         supportedBanksCount: banksCount,
-        activePaymentProvider: this.paymentRegistry.getActiveProviderId(),
+        activePaymentProvider: this.paymentRegistry.getActiveProviderId().toUpperCase(),
+        fiatFeeNGN: fees.fiatWithdrawal.flatNGN,
+        fees,
+        tier1DailyLimitNGN: dailyLimitForTier(KYCTier.TIER_1),
+        tier2DailyLimitNGN: dailyLimitForTier(KYCTier.TIER_2),
         updatedAt: new Date().toISOString(),
       };
 
@@ -287,7 +297,7 @@ export class HealthController {
 
       const { totalUSDC, byStatus } = computeUnbackedExposure(rows);
 
-      const statusCounts: Array<{ cashOutStatus: string; count: string }> = await prisma.$queryRaw`
+      const statusCounts: Array<{ cashOutStatus: string | null; count: number }> = await prisma.$queryRaw`
         SELECT "cashOutStatus", COUNT(*)::int AS count
         FROM "Deposit"
         GROUP BY "cashOutStatus"
@@ -295,11 +305,13 @@ export class HealthController {
 
       const counts: Record<string, number> = {};
       for (const r of statusCounts) {
-        counts[r.cashOutStatus] = Number(r.count);
+        const key = String(r.cashOutStatus || 'NULL').toUpperCase();
+        counts[key] = Number(r.count || 0);
       }
 
+      // Read unbackedExposureUSDC column directly (NOT metadata->> on TEXT column)
       const latestSnapshot: Array<{ unbackedExposureUSDC: number; createdAt: Date }> = await prisma.$queryRaw`
-        SELECT metadata->>'unbackedExposureUSDC' as "unbackedExposureUSDC", "createdAt"
+        SELECT "unbackedExposureUSDC", "createdAt"
         FROM "ReconciliationSnapshot"
         ORDER BY "createdAt" DESC
         LIMIT 1
@@ -312,12 +324,12 @@ export class HealthController {
         data: {
           sweepQueue: {
             pending: counts['PENDING'] ?? 0,
-            processing: counts['PENDING'] ?? 0,
+            processing: counts['PROCESSING'] ?? 0,
             failed: counts['FAILED'] ?? 0,
-            blocked: counts['FAILED'] ?? 0,
+            blocked: counts['BLOCKED'] ?? 0,
             swept: counts['CONFIRMED'] ?? 0,
-            floatExposure: 0,
-            unsupported: 0
+            floatExposure: counts['FLOAT_MODEL'] ?? 0,
+            unsupported: counts['SWEEP_UNSUPPORTED'] ?? 0,
           },
           unbackedExposureUSDC: totalUSDC,
           unbackedByStatus: byStatus,

@@ -40,10 +40,11 @@ export class CustodyManager {
       config.ausdTokenAddress,
       config.monadChainId
     );
-    if (config.partnerApiKey) {
+    const partnerApiUrl = config.partnerApiUrl || process.env.VASP_PARTNER_API_URL || '';
+    if (config.partnerApiKey && partnerApiUrl) {
       this.partnerCustody = new PartnerCustodyProvider(
         config.partnerApiKey,
-        config.partnerApiUrl
+        partnerApiUrl
       );
     }
     const envTrack = process.env.CUSTODY_TRACK as CustodyTrack | undefined;

@@ -31,9 +31,14 @@ socket.on('system:fees', (fees: FeeConfig) => {
 });
 
 export const connectSocket = (userId: string, token?: string | null) => {
-  if (!userId) return;
-  socket.auth = { token: token || '', userId };
+  if (!userId || !token) return;
+  const prevToken = (socket.auth as any)?.token;
+  socket.auth = { token, userId };
   if (!socket.connected) {
+    socket.connect();
+  } else if (prevToken !== token) {
+    // Re-authenticate socket handshake when JWT refreshes
+    socket.disconnect();
     socket.connect();
   } else {
     socket.emit('join:room', userId);

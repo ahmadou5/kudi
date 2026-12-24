@@ -4,8 +4,13 @@ import fastifyJwt from '@fastify/jwt';
 import { apiConfig } from '@kudi/config';
 
 const jwtPlugin: FastifyPluginAsync = async (fastify) => {
+  const secret = apiConfig.JWT_SECRET?.trim();
+  if (apiConfig.NODE_ENV === 'production' && !secret) {
+    throw new Error('[JWT] JWT_SECRET is required in production (no dev fallback allowed)');
+  }
+
   await fastify.register(fastifyJwt, {
-    secret: apiConfig.JWT_SECRET || 'kudi-local-dev-jwt-secret',
+    secret: secret || 'kudi-local-dev-jwt-secret',
   });
 };
 

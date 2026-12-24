@@ -5,14 +5,18 @@ console.log('🚀 Starting Metropolis (Kudi) Monorepo End-to-End & Feature Test 
 
 const testSuites = [
   { name: '@kudi/chains-core (Address Validation)', path: 'packages/chains-core/tests/chains-core.test.mjs' },
-  { name: '@kudi/payment-providers (Failover Registry)', path: 'packages/payment-providers/tests/payment-providers.test.mjs' },
-  { name: '@kudi/receipts (Digital Receipts)', path: 'packages/receipts/tests/receipts.test.mjs' },
+  { name: '@kudi/chains (Listeners, Custody & Providers)', path: 'packages/chains/tests/chains-remediation.test.mjs' },
+  { name: '@kudi/config (Env & Production Safety)', path: 'packages/config/tests/config.test.mjs' },
+  { name: '@kudi/database (Gas Drip Guards)', path: 'packages/database/tests/drips.test.mjs' },
+  { name: '@kudi/payment-providers (Monnify/Squad/Bachs & Global Rails)', path: 'packages/payment-providers/tests/payment-providers.test.mjs' },
+  { name: '@kudi/receipts (Digital Receipts & XSS Escaping)', path: 'packages/receipts/tests/receipts.test.mjs' },
   { name: '@kudi/sdk (Client SDK Contracts)', path: 'packages/sdk/tests/sdk.test.mjs' },
+  { name: 'Worker Systems (Sweep, P2P Rates & Metadata)', path: 'apps/worker/tests/worker-remediation.test.mjs' },
   { name: 'API Auth & PIN Security Module', path: 'apps/api/tests/auth.test.mjs' },
   { name: 'API Balance & Float Ledger Engine', path: 'apps/api/tests/balance-ledger.test.mjs' },
   { name: 'API Payout & Multi-Provider Failover', path: 'apps/api/tests/payout-failover.test.mjs' },
   { name: 'API KYC & Tier Verification Engine', path: 'apps/api/tests/kyc.test.mjs' },
-  { name: 'API Virtual Cards & Utility Bills', path: 'apps/api/tests/cards-bills.test.mjs' },
+  { name: 'API Virtual Cards & Utility Bills (501 Guard)', path: 'apps/api/tests/cards-bills.test.mjs' },
   { name: 'API Sweep & Treasury Backing Engine', path: 'apps/api/tests/sweep-treasury.test.mjs' },
   { name: 'API Admin Ops & SEC/CBN Audit Engine', path: 'apps/api/tests/admin-ops.test.mjs' }
 ];

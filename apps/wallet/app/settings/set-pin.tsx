@@ -9,10 +9,11 @@ import {
   Platform
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router } from 'expo-router';
 import { ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react-native';
 import { useAppPalette, isLight } from '../../src/lib/theme';
 import { useAuthStore } from '../../src/store/auth.store';
+import { sdk } from '../../src/lib/sdk';
 import { Typography } from '../../src/constants/typography';
 import { CustomNumericKeypad } from '../../src/components/ui/CustomNumericKeypad';
 import { EnterSection } from '../../src/lib/animations';
@@ -45,14 +46,22 @@ const STEP_SUBTITLES: Record<Step, string> = {
 export default function SetPinScreen() {
   const palette = useAppPalette();
   const light = isLight(palette.bg);
-  const hasPin = useAuthStore((s) => s.hasPin);
-  const verifyPin = useAuthStore((s) => s.verifyPin);
+  const user = useAuthStore((s) => s.user);
+  const localHasPin = useAuthStore((s) => s.hasPin);
+  const verifyLocalPin = useAuthStore((s) => s.verifyPin);
   const setPin = useAuthStore((s) => s.setPin);
 
-  const firstStep: Step = hasPin ? 'verify_old' : 'enter_new';
+  // Capture editing state BEFORE setPin() flips hasPin to true so the success
+  // screen accurately shows "PIN Created!" on first-time setup and "PIN Changed!"
+  // on updates, and require server-side verification if the account already has a
+  // PIN (even on a new device where localHasPin is false).
+  const [isEditing] = useState<boolean>(() => localHasPin || user?.hasPin === true);
+
+  const firstStep: Step = isEditing ? 'verify_old' : 'enter_new';
   const [step, setStep] = useState<Step>(firstStep);
   const [pin, setLocalPin] = useState('');
   const [newPin, setNewPin] = useState('');
+  const [verifiedCurrentPin, setVerifiedCurrentPin] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -72,20 +81,43 @@ export default function SetPinScreen() {
   // Auto-advance when 4 digits entered
   useEffect(() => {
     if (pin.length === 4 && !saving) {
-      handlePinComplete();
+      void handlePinComplete();
     }
   }, [pin]);
 
   const handlePinComplete = async () => {
     if (step === 'verify_old') {
-      if (verifyPin(pin)) {
+      setSaving(true);
+      try {
+        let verified = false;
+        if (user?.id) {
+          const res: any = await sdk.verifyPin(user.id, pin);
+          verified = Boolean(res?.success && res?.data?.verified !== false);
+          if (!verified) {
+            setError(res?.error?.message || res?.message || 'Incorrect PIN. Please try again.');
+            shake();
+            setLocalPin('');
+            return;
+          }
+        } else {
+          verified = verifyLocalPin(pin);
+          if (!verified) {
+            setError('Incorrect PIN. Please try again.');
+            shake();
+            setLocalPin('');
+            return;
+          }
+        }
+        setVerifiedCurrentPin(pin);
         setError(null);
         setLocalPin('');
         setStep('enter_new');
-      } else {
-        setError('Incorrect PIN. Please try again.');
+      } catch {
+        setError('Could not verify your current PIN. Please check your connection and try again.');
         shake();
         setLocalPin('');
+      } finally {
+        setSaving(false);
       }
       return;
     }
@@ -101,10 +133,10 @@ export default function SetPinScreen() {
       if (pin === newPin) {
         setSaving(true);
         try {
-          await setPin(pin);
+          await setPin(pin, verifiedCurrentPin || undefined);
           setStep('success');
-        } catch (e) {
-          setError('Failed to save PIN. Please try again.');
+        } catch (e: any) {
+          setError(e?.message || 'Failed to save PIN. Please try again.');
           shake();
         } finally {
           setSaving(false);
@@ -145,7 +177,7 @@ export default function SetPinScreen() {
             <ShieldCheck size={52} color="#10B981" />
           </View>
           <Text style={[Typography.title2, { color: palette.text, textAlign: 'center', marginTop: 24 }]}>
-            {hasPin ? 'PIN Changed!' : 'PIN Created!'}
+            {isEditing ? 'PIN Changed!' : 'PIN Created!'}
           </Text>
           <Text style={[Typography.subhead, { color: palette.textSecondary, textAlign: 'center', marginTop: 8 }]}>
             Your 4-digit PIN has been saved securely on this device.
@@ -170,8 +202,8 @@ export default function SetPinScreen() {
   const subtitle = STEP_SUBTITLES[step];
 
   // Step indicator (only for create: 1/2, or change: 1/2/3)
-  const totalSteps = hasPin ? 3 : 2;
-  const currentStepIdx = step === 'verify_old' ? 1 : step === 'enter_new' ? (hasPin ? 2 : 1) : (hasPin ? 3 : 2);
+  const totalSteps = isEditing ? 3 : 2;
+  const currentStepIdx = step === 'verify_old' ? 1 : step === 'enter_new' ? (isEditing ? 2 : 1) : (isEditing ? 3 : 2);
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.bg }]}>
@@ -188,7 +220,7 @@ export default function SetPinScreen() {
           <ArrowLeft size={20} color={palette.text} />
         </TouchableOpacity>
         <Text style={[Typography.title2, { color: palette.text }]}>
-          {hasPin ? 'Change PIN' : 'Create PIN'}
+          {isEditing ? 'Change PIN' : 'Create PIN'}
         </Text>
         <View style={{ width: 40 }} />
       </View>

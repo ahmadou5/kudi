@@ -18,11 +18,13 @@ type BachsErrorBody = {
   message?: string;
 };
 
-const bachs = axios.create({
-  baseURL: apiConfig.BACHS_BASE_URL,
-  timeout: 20000,
-  headers: { 'Content-Type': 'application/json' }
-});
+function getBachsClient() {
+  return axios.create({
+    baseURL: apiConfig.BACHS_BASE_URL,
+    timeout: 20000,
+    headers: { 'Content-Type': 'application/json' }
+  });
+}
 
 function bachsError(error: unknown, fallback: string): Error {
   if (error instanceof AxiosError) {
@@ -97,6 +99,7 @@ export async function createBachsVirtualAccount(params: {
   const lastName = params.lastName || nameParts.slice(1).join(' ') || 'User';
 
   // 1. Connected recipient account per user (auto-activates virtual_accounts once BVN clears)
+  const bachs = getBachsClient();
   let accountId: string;
   try {
     const accountRes = await bachs.post(

@@ -46,82 +46,117 @@ import {
   TokenLogoAvatar,
   useNigerianBanks,
 } from '@/components/ecosystem-logos';
-import { usePublicStats } from '@/hooks/use-public-stats';
+import {
+  formatCompactNGN,
+  formatPayoutRailLabel,
+  usePublicStats,
+} from '@/hooks/use-public-stats';
 
-const FEATURES: Array<{
-  tag: string;
-  title: string;
-  description: string;
-  metric: string;
-  pattern: CardPatternVariant;
-  Icon: React.ElementType;
-}> = [
-  {
-    tag: 'CUSTODY',
-    title: 'Multi-Chain Self-Custody',
-    description:
-      'Deposit Solana USDC, Monad AUSD, or Stellar USDC. Gas is sponsored automatically.',
-    metric: 'Solana · Monad · Stellar',
-    pattern: 'chains',
-    Icon: Layers,
-  },
-  {
-    tag: 'PAYOUT RAILS',
-    title: 'Multi-Rail Failover',
-    description:
-      'Routes across Bachs VA and Squad GTCO with automatic reversal safety.',
-    metric: '99.5% uptime',
-    pattern: 'rails',
-    Icon: Zap,
-  },
-  {
-    tag: 'FX ORACLE',
-    title: 'Live P2P FX Oracle',
-    description:
-      'Blended Binance & Bybit depth locked upfront on every receipt.',
-    metric: '60s refresh',
-    pattern: 'fx',
-    Icon: Globe,
-  },
-  {
-    tag: 'COMPLIANCE',
-    title: 'Fast BVN / NIN KYC',
-    description:
-      'Verify in under 60s via Dojah or Sumsub to unlock ₦10M daily limits.',
-    metric: 'Up to ₦10M/day',
-    pattern: 'compliance',
-    Icon: Shield,
-  },
-];
-
-const FAQS = [
-  {
-    q: 'How fast do Naira payouts arrive?',
-    a: 'Most payouts settle via NIP in under 10 seconds with automatic rail failover.',
-  },
-  {
-    q: 'How do I install the Android APK?',
-    a: 'Tap Download APK, open kudi-android.apk, allow browser installs if prompted, and launch Kudi.',
-  },
-  {
-    q: 'Which networks and stablecoins are supported?',
-    a: 'USDC on Solana and Stellar, plus AUSD/USDC on Monad EVM.',
-  },
-  {
-    q: 'Are there P2P merchants or hidden fees?',
-    a: 'No merchants, no chats, no waiting. Your exact Naira payout is locked before you confirm.',
-  },
-];
+function formatChainNamesList(names: string[]): string {
+  if (names.length === 0) return 'Solana, Monad, and Stellar';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} and ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+}
 
 export default function LandingPage() {
   const { theme } = useTheme();
   const stats = usePublicStats();
-  const { totalCount: directoryBanksCount } = useNigerianBanks();
+  const { totalCount: directoryBanksCount } = useNigerianBanks(stats.supportedBanksCount);
   const liveBanksCount = Math.max(stats.supportedBanksCount, directoryBanksCount);
   const [apkModalOpen, setApkModalOpen] = React.useState(false);
   const [openFaq, setOpenFaq] = React.useState<number | null>(0);
   const heroRef = React.useRef<HTMLElement>(null);
   const reduced = useReducedMotion();
+
+  const chainNamesList = React.useMemo(
+    () => formatChainNamesList(stats.activeChains.map((c) => c.name)),
+    [stats.activeChains]
+  );
+  const chainDotMetric = React.useMemo(
+    () => stats.activeChains.map((c) => c.name).join(' · '),
+    [stats.activeChains]
+  );
+  const payoutRailLabel = React.useMemo(
+    () => formatPayoutRailLabel(stats.activePaymentProvider),
+    [stats.activePaymentProvider]
+  );
+  const tier2LimitCompact = React.useMemo(
+    () => formatCompactNGN(stats.tier2DailyLimitNGN),
+    [stats.tier2DailyLimitNGN]
+  );
+
+  const features: Array<{
+    tag: string;
+    title: string;
+    description: string;
+    metric: string;
+    pattern: CardPatternVariant;
+    Icon: React.ElementType;
+  }> = React.useMemo(
+    () => [
+      {
+        tag: 'MULTI-CHAIN',
+        title: 'Gasless Multi-Chain Deposits',
+        description: `Deposit USDC or AUSD across ${chainNamesList}. Gas sponsorship and sweeping run automatically.`,
+        metric: chainDotMetric,
+        pattern: 'chains',
+        Icon: Layers,
+      },
+      {
+        tag: 'PAYOUT RAILS',
+        title: 'Multi-Rail Failover',
+        description: `Routes across ${payoutRailLabel} with automatic failover and reversal safety.`,
+        metric: `${stats.railReliabilityPct.toFixed(1)}% uptime`,
+        pattern: 'rails',
+        Icon: Zap,
+      },
+      {
+        tag: 'FX ORACLE',
+        title: 'Live P2P FX Oracle',
+        description:
+          'Blended Binance & Bybit depth locked upfront on every receipt.',
+        metric: '60s refresh',
+        pattern: 'fx',
+        Icon: Globe,
+      },
+      {
+        tag: 'COMPLIANCE',
+        title: 'Fast BVN / NIN KYC',
+        description: `Verify in under 60s via Dojah or Sumsub to unlock ${tier2LimitCompact} daily Tier 2 limits.`,
+        metric: `Up to ${tier2LimitCompact}/day`,
+        pattern: 'compliance',
+        Icon: Shield,
+      },
+    ],
+    [chainNamesList, chainDotMetric, payoutRailLabel, stats.railReliabilityPct, tier2LimitCompact]
+  );
+
+  const faqs = React.useMemo(
+    () => [
+      {
+        q: 'How fast do Naira payouts arrive?',
+        a: `Most payouts settle via NIP in under ${stats.medianSettlementSeconds} seconds with automatic rail failover across ${payoutRailLabel}.`,
+      },
+      {
+        q: 'How do I get the Kudi Android app?',
+        a: APK_CONFIG.isApkAvailable
+          ? 'Tap Download Android APK, open kudi-android.apk from your downloads notification, allow browser installs if prompted, and launch Kudi.'
+          : 'Our signed Android release build is currently in final verification. Use Request Early Access on the Download or Support page to be notified as soon as the verified APK is published.',
+      },
+      {
+        q: 'Which networks and stablecoins are supported?',
+        a: `Currently active networks include ${stats.activeChains
+          .map((c) => `${c.name} (${c.token})`)
+          .join(', ')}.`,
+      },
+      {
+        q: 'Are there P2P merchants or hidden fees?',
+        a: 'No merchants, no chats, no waiting. Your exact net Naira payout, live rate, and transparent settlement fee are shown upfront before you confirm.',
+      },
+    ],
+    [stats.medianSettlementSeconds, payoutRailLabel, stats.activeChains]
+  );
 
   const { scrollYProgress: heroScroll } = useScroll({
     target: heroRef,
@@ -190,8 +225,8 @@ export default function LandingPage() {
                   transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : 0.1, ease: MOTION_EASE }}
                   className="max-w-lg text-sm sm:text-base text-muted-foreground leading-relaxed"
                 >
-                  Hold USDC or AUSD on Solana, Monad, and Stellar. Pay any of 284 Nigerian banks
-                  in seconds at live P2P rates.
+                  Hold USDC or AUSD on {chainNamesList}. Pay any of {liveBanksCount}+ Nigerian
+                  banks in seconds at live P2P rates.
                 </motion.p>
 
                 <motion.div
@@ -203,7 +238,6 @@ export default function LandingPage() {
                   <ApkDownloadButton
                     onOpen={() => setApkModalOpen(true)}
                     size="lg"
-                    label="Download Android APK"
                   />
                   <Link
                     href="/download"
@@ -232,7 +266,11 @@ export default function LandingPage() {
                     ))}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-muted-foreground">
-                    <span>{APK_CONFIG.version} · {APK_CONFIG.minAndroid}</span>
+                    <span>
+                      {APK_CONFIG.isApkAvailable
+                        ? `${APK_CONFIG.version} · ${APK_CONFIG.minAndroid}`
+                        : `Android Release Coming Soon · ${APK_CONFIG.minAndroid}`}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <span>{liveBanksCount}+ NIP Banks</span>
                     {stats.totalCompletedTransactions !== null && stats.totalCompletedTransactions > 0 && (
@@ -244,7 +282,7 @@ export default function LandingPage() {
                       </>
                     )}
                     <span aria-hidden="true">·</span>
-                    <span>Self-Custody Wallets</span>
+                    <span>Gas-Sponsored Wallets</span>
                   </div>
                 </motion.div>
               </motion.div>
@@ -291,10 +329,10 @@ export default function LandingPage() {
                   transition={{ duration: reduced ? 0 : 0.45, delay: reduced ? 0 : 0.28, ease: MOTION_EASE }}
                   className="hidden sm:flex absolute right-0 lg:-right-4 bottom-16 z-20 items-center gap-2.5 rounded-xl border border-border kudi-glass-chrome px-3.5 py-2.5 text-[11px] shadow-sm will-change-transform"
                 >
-                  <ChainLogoStack size="sm" />
+                  <ChainLogoStack size="sm" chains={stats.activeChains} />
                   <div>
-                    <p className="font-bold text-foreground">Solana · Monad · Stellar</p>
-                    <p className="text-[10px] text-muted-foreground">USDC &amp; AUSD · Zero gas</p>
+                    <p className="font-bold text-foreground">{chainDotMetric}</p>
+                    <p className="text-[10px] text-muted-foreground">USDC &amp; AUSD · Gas sponsored</p>
                   </div>
                 </motion.div>
               </div>
@@ -340,7 +378,7 @@ export default function LandingPage() {
                   <CountUpMetric value={stats.railReliabilityPct} decimals={1} suffix="%" />
                 </span>
                 <span className="mt-1 block text-[11px] text-muted-foreground">
-                  Auto failover Bachs → Squad
+                  {payoutRailLabel}
                 </span>
               </div>
 
@@ -350,10 +388,10 @@ export default function LandingPage() {
                 </span>
                 <span className="mt-2 flex items-center gap-2.5 text-2xl sm:text-3xl font-bold text-foreground">
                   <CountUpMetric value={stats.activeChainCount} />
-                  <ChainLogoStack size="sm" />
+                  <ChainLogoStack size="sm" chains={stats.activeChains} />
                 </span>
                 <span className="mt-1 block text-[11px] text-muted-foreground">
-                  {stats.activeChains.map((c) => c.name).join(' · ')}
+                  {chainDotMetric}
                 </span>
               </div>
             </div>
@@ -361,12 +399,21 @@ export default function LandingPage() {
         </section>
 
         {/* ─── STICKY-PHONE SCROLL WALKTHROUGH ─── */}
-        <ScrollWalkthrough theme={theme} />
+        <ScrollWalkthrough
+          theme={theme}
+          activeChains={stats.activeChains}
+          supportedBanksCount={liveBanksCount}
+          activePaymentProvider={stats.activePaymentProvider}
+          medianSettlementSeconds={stats.medianSettlementSeconds}
+        />
 
         {/* ─── LIVE SPEND CALCULATOR ─── */}
         <SpendCalculator
           rateNGN={stats.rateNGN}
           spreadPercentage={stats.spreadPercentage}
+          fiatWithdrawalFee={stats.fiatWithdrawalFee}
+          activePaymentProvider={stats.activePaymentProvider}
+          activeChains={stats.activeChains}
           onDownloadClick={() => setApkModalOpen(true)}
         />
 
@@ -385,11 +432,11 @@ export default function LandingPage() {
             </ScrollReveal>
 
             <div className="grid gap-8 md:grid-cols-2 lg:gap-10">
-              {FEATURES.map((feat, idx) => {
+              {features.map((feat, idx) => {
                 const Icon = feat.Icon;
                 const parallaxOffset = idx % 2 === 0 ? 44 : -32;
                 return (
-                  <ParallaxLayer key={feat.title} offset={parallaxOffset}>
+                  <ParallaxLayer key={feat.tag} offset={parallaxOffset}>
                     <ScrollReveal delay={idx * 0.05} className="h-full">
                       <div className="group relative overflow-hidden h-full rounded-xl border border-border bg-surface/95 p-6 flex flex-col justify-between transition-colors hover:border-success/50">
                         <CardLogoPattern variant={feat.pattern} />
@@ -451,7 +498,7 @@ export default function LandingPage() {
                 </div>
               </div>
 
-              <SupportedBanksPanel />
+              <SupportedBanksPanel supportedBanksCount={stats.supportedBanksCount} />
             </ScrollReveal>
           </div>
         </section>
@@ -478,7 +525,7 @@ export default function LandingPage() {
             </ScrollReveal>
 
             <div className="rounded-xl border border-border bg-surface divide-y divide-border overflow-hidden">
-              {FAQS.map((item, idx) => {
+              {faqs.map((item, idx) => {
                 const isOpen = openFaq === idx;
                 return (
                   <div key={item.q}>
@@ -520,7 +567,7 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* ─── FINAL APK DOWNLOAD BANNER WITH ANIMATED LOGO PATTERN ─── */}
+        {/* ─── FINAL APK DOWNLOAD / EARLY ACCESS BANNER ─── */}
         <section className="border-t border-border py-24 lg:py-32">
           <div className="mx-auto max-w-6xl px-5 sm:px-8">
             <ScrollReveal>
@@ -530,14 +577,17 @@ export default function LandingPage() {
                 <div className="relative z-10 max-w-xl space-y-3">
                   <span className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-widest text-success">
                     <LiveDot />
-                    Android Direct Release · {APK_CONFIG.version}
+                    {APK_CONFIG.isApkAvailable
+                      ? `Android Direct Release · ${APK_CONFIG.version}`
+                      : `Android Release Coming Soon · ${APK_CONFIG.minAndroid}`}
                   </span>
                   <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-foreground">
                     Ready to spend stablecoins like Naira?
                   </h2>
                   <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                    Signed Android APK ({APK_CONFIG.size}, {APK_CONFIG.minAndroid}). Send your
-                    first instant bank payout in minutes.
+                    {APK_CONFIG.isApkAvailable
+                      ? `Signed Android APK (${APK_CONFIG.size}, ${APK_CONFIG.minAndroid}). Send your first instant bank payout in minutes.`
+                      : `Signed Android release (${APK_CONFIG.minAndroid}) is in final verification. Request early access to start sending instant Naira payouts first.`}
                   </p>
                 </div>
 
@@ -545,7 +595,6 @@ export default function LandingPage() {
                   <ApkDownloadButton
                     onOpen={() => setApkModalOpen(true)}
                     size="lg"
-                    label="Download Android APK"
                   />
                   <Link
                     href="/download"
@@ -561,9 +610,9 @@ export default function LandingPage() {
         </section>
       </main>
 
-      <SiteFooter />
+      <SiteFooter supportedBanksCount={liveBanksCount} />
 
-      {/* ─── APK DOWNLOAD MODAL ─── */}
+      {/* ─── APK DOWNLOAD / EARLY ACCESS MODAL ─── */}
       <ApkDownloadModal open={apkModalOpen} onClose={() => setApkModalOpen(false)} />
     </div>
   );

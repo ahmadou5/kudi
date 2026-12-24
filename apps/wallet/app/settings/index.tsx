@@ -155,10 +155,10 @@ export default function SettingsScreen() {
     }
   ];
 
-  const confirmLogout = () => {
+  const confirmLogout = async () => {
     haptics.impact('medium');
     setLogoutModalVisible(false);
-    logout();
+    await logout();
     router.replace('/(auth)/welcome');
   };
 
@@ -255,7 +255,7 @@ export default function SettingsScreen() {
             safeGoBack(router);
           }}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,
@@ -315,7 +315,7 @@ export default function SettingsScreen() {
               setLogoutModalVisible(true);
             }}
             accessibilityRole="button"
-            accessibility-label="Log out"
+            accessibilityLabel="Log out"
             style={({ pressed }) => [
               styles.logoutRow,
               {
@@ -367,7 +367,7 @@ export default function SettingsScreen() {
               </Pressable>
 
               <Pressable
-                onPress={confirmLogout}
+                onPress={() => void confirmLogout()}
                 style={({ pressed }) => [
                   styles.sheetButton,
                   { backgroundColor: palette.error, borderColor: palette.error },

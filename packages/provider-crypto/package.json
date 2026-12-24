@@ -18,6 +18,7 @@
     "build:runtime": "tsup src/index.ts --format cjs,esm"
   },
   "dependencies": {
+    "@kudi/chains-core": "workspace:*",
     "@kudi/types": "workspace:*"
   },
   "devDependencies": {

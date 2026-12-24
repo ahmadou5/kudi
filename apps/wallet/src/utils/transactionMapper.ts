@@ -33,15 +33,44 @@ const fmtCurrencyAmount = (amount: number, code: string) => {
   })}`;
 };
 
+export interface TransactionFxRates {
+  USDC?: number;
+  USD?: number;
+  EUR?: number;
+  GBP?: number;
+  NGN?: number;
+}
+
+const toUsdEquivalent = (
+  amount: number,
+  asset: string,
+  rateNGN: number,
+  fxRates?: TransactionFxRates
+): number => {
+  const code = asset.toUpperCase();
+  if (!Number.isFinite(amount) || amount === 0) return 0;
+  if (code === 'USDC' || code === 'USD' || code === 'AUSD' || code === 'USDT') return amount;
+  if (code === 'NGN') {
+    const ngnRate = fxRates?.NGN && fxRates.NGN > 0 ? fxRates.NGN : rateNGN;
+    return ngnRate > 0 ? amount / ngnRate : 0;
+  }
+  const perUsd = fxRates?.[code as keyof TransactionFxRates];
+  if (typeof perUsd === 'number' && perUsd > 0) return amount / perUsd;
+  if (code === 'EUR') return amount / 0.92;
+  if (code === 'GBP') return amount / 0.79;
+  return amount;
+};
+
 /**
  * Maps raw API transaction items (ledger shape) into display-ready
  * TransactionCard data, classified by direction for filtering/sorting.
- * Shared by Home, Activities tab, and Settings History.
+ * Shared by Home, Activities tab, Insights, and Settings History.
  */
 export function mapApiTransactions(
   apiTxs: TransactionItem[] | null | undefined,
   userId: string | undefined,
-  rateNGN: number
+  rateNGN: number,
+  fxRates?: TransactionFxRates
 ): MappedTransaction[] {
   return (apiTxs || []).map((tx: any, idx: number): MappedTransaction => {
     const metaType = String(tx.metadata?.type || '').toUpperCase();
@@ -83,7 +112,22 @@ export function mapApiTransactions(
       const toAsset = String(tx.metadata?.toAsset || tx.currency || 'USD').toUpperCase();
       const fromAmount = Math.abs(Number(tx.metadata?.fromAmount ?? tx.amount ?? 0)) || 0;
       const toAmount = Math.abs(Number(tx.metadata?.toAmount ?? tx.amount ?? 0)) || 0;
-      const amountUSDC = fromAsset === 'USDC' ? fromAmount : toAsset === 'USDC' ? toAmount : fromAmount;
+      const amountUSDC =
+        fromAsset === 'USDC'
+          ? fromAmount
+          : toAsset === 'USDC'
+            ? toAmount
+            : toAsset === 'USD'
+              ? toAmount
+              : fromAsset === 'USD'
+                ? fromAmount
+                : toUsdEquivalent(fromAmount, fromAsset, rateNGN, fxRates);
+      const amountNGN =
+        fromAsset === 'NGN'
+          ? fromAmount
+          : toAsset === 'NGN'
+            ? toAmount
+            : amountUSDC * rateNGN;
 
       return {
         id: ref || `tx_${idx}`,
@@ -110,7 +154,7 @@ export function mapApiTransactions(
         direction: 'convert',
         amountValue: amountUSDC,
         amountUSDC,
-        amountNGN: amountUSDC * rateNGN,
+        amountNGN,
         timestampMs,
       };
     }
@@ -154,7 +198,11 @@ export function mapApiTransactions(
 
     const rawAmount =
       typeof tx.amount === 'number' ? tx.amount.toFixed(6) : String(tx.amount || '0.00');
-    const amountUSDC = Math.abs(parseFloat(rawAmount) || 0);
+    const rawNumericAmount = Math.abs(parseFloat(rawAmount) || 0);
+    const isGlobalFiatPayout = isBankPayout && ['USD', 'GBP', 'EUR'].includes(tokenSymbol);
+    const amountUSDC = isGlobalFiatPayout
+      ? toUsdEquivalent(rawNumericAmount, tokenSymbol, rateNGN, fxRates)
+      : rawNumericAmount;
     const metaAmountNGN = Number(tx.metadata?.amountNGN);
     const amountNGN =
       Number.isFinite(metaAmountNGN) && metaAmountNGN > 0
@@ -171,7 +219,7 @@ export function mapApiTransactions(
     const defaultDepositSubtitle = isStellar
       ? 'Stellar Network'
       : isMonad
-        ? 'Monad Testnet'
+        ? 'Monad Network'
         : isCustomChain
           ? `${rawChain.toUpperCase()} Network`
           : 'Solana Network';
@@ -179,7 +227,7 @@ export function mapApiTransactions(
     const payoutDisplayAmount =
       tokenSymbol === 'NGN'
         ? `-₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-        : `-${fmtCurrencyAmount(amountUSDC, tokenSymbol)} ${tokenSymbol}`;
+        : `-${fmtCurrencyAmount(rawNumericAmount, tokenSymbol)} ${tokenSymbol}`;
 
     return {
       id: ref || `tx_${idx}`,
@@ -199,7 +247,7 @@ export function mapApiTransactions(
       secondaryAmount: isBankPayout
         ? tokenSymbol === 'NGN'
           ? `≈ $${amountUSDC.toFixed(2)} USDC`
-          : `${tokenSymbol} Bank Transfer`
+          : `≈ $${amountUSDC.toFixed(2)} USDC`
         : `≈ ₦${amountNGN.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} NGN`,
       status:
         tx.metadata?.status && ['SUCCESS', 'COMPLETED'].includes(String(tx.metadata.status).toUpperCase())

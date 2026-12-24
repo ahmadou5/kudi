@@ -17,9 +17,24 @@ assert(!apiServer.includes('startPolling('), 'API server must not start polling 
 assert(!apiServer.includes('setInterval(() => processCryptoWithdrawals'), 'API server must not run withdrawal intervals');
 
 const workerIndex = read('apps/worker/src/index.ts');
-assert(workerIndex.includes('WorkerHeartbeat'), 'Worker must update liveness heartbeat');
-assert(workerIndex.includes('ratePoller') || workerIndex.includes('startRatePolling'), 'Worker must own rate polling startup');
-assert(workerIndex.includes('chainDeposit') || workerIndex.includes('processChainDeposits'), 'Worker must own chain deposit processing startup');
+const workerFactory = read('apps/worker/src/workers/index.ts');
+const workerCombined = `${workerIndex}\n${workerFactory}`;
+assert(
+  workerCombined.includes('WorkerHeartbeat') || workerCombined.includes('workerHeartbeat'),
+  'Worker must update liveness heartbeat'
+);
+assert(
+  workerCombined.includes('ratePoller') || workerCombined.includes('startRatePolling') || workerCombined.includes('pollRateEngine'),
+  'Worker must own rate polling startup'
+);
+assert(
+  workerCombined.includes('chainDeposit') || workerCombined.includes('processChainDeposits') || workerCombined.includes('ChainDepositProcessor'),
+  'Worker must own chain deposit processing startup'
+);
+assert(
+  workerCombined.includes('processSweepRetries'),
+  'Worker must own automated deposit sweep retries (ADR-0001)'
+);
 
 const sdk = read('packages/sdk/src/index.ts');
 assert(sdk.includes('@kudi/api-contracts'), 'SDK must consume shared API contracts');

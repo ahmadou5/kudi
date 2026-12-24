@@ -1,16 +1,104 @@
 import { KYCTier } from '@kudi/types';
+import { prisma } from '@kudi/database';
 
-const DAILY_LIMITS_NGN: Record<KYCTier, number> = {
+const DEFAULT_DAILY_LIMITS_NGN: Record<KYCTier, number> = {
   [KYCTier.UNVERIFIED]: 0,
-  [KYCTier.TIER_1]: 100000,
-  [KYCTier.TIER_2]: 5000000
+  [KYCTier.TIER_1]: 100_000,
+  [KYCTier.TIER_2]: 5_000_000
 };
 
-const SINGLE_LIMITS_NGN: Record<KYCTier, number> = {
+const DEFAULT_SINGLE_LIMITS_NGN: Record<KYCTier, number> = {
   [KYCTier.UNVERIFIED]: 0,
-  [KYCTier.TIER_1]: 200000,
-  [KYCTier.TIER_2]: 2000000
+  [KYCTier.TIER_1]: 100_000,
+  [KYCTier.TIER_2]: 2_000_000
 };
+
+export interface ComplianceLimitsConfig {
+  tier1DailyLimitNGN?: number;
+  tier2DailyLimitNGN?: number;
+  tier1SingleLimitNGN?: number;
+  tier2SingleLimitNGN?: number;
+}
+
+let liveDailyLimits: Record<KYCTier, number> = { ...DEFAULT_DAILY_LIMITS_NGN };
+let liveSingleLimits: Record<KYCTier, number> = { ...DEFAULT_SINGLE_LIMITS_NGN };
+let lastLoadedAt = 0;
+const OVERRIDES_TTL_MS = 30_000;
+
+export function setComplianceLimitOverrides(config: ComplianceLimitsConfig): void {
+  const tier1Daily =
+    typeof config.tier1DailyLimitNGN === 'number' && Number.isFinite(config.tier1DailyLimitNGN) && config.tier1DailyLimitNGN > 0
+      ? Math.floor(config.tier1DailyLimitNGN)
+      : DEFAULT_DAILY_LIMITS_NGN[KYCTier.TIER_1];
+
+  const tier2Daily =
+    typeof config.tier2DailyLimitNGN === 'number' && Number.isFinite(config.tier2DailyLimitNGN) && config.tier2DailyLimitNGN > 0
+      ? Math.floor(config.tier2DailyLimitNGN)
+      : DEFAULT_DAILY_LIMITS_NGN[KYCTier.TIER_2];
+
+  const rawTier1Single =
+    typeof config.tier1SingleLimitNGN === 'number' && Number.isFinite(config.tier1SingleLimitNGN) && config.tier1SingleLimitNGN > 0
+      ? Math.floor(config.tier1SingleLimitNGN)
+      : Math.min(DEFAULT_SINGLE_LIMITS_NGN[KYCTier.TIER_1], tier1Daily);
+
+  const rawTier2Single =
+    typeof config.tier2SingleLimitNGN === 'number' && Number.isFinite(config.tier2SingleLimitNGN) && config.tier2SingleLimitNGN > 0
+      ? Math.floor(config.tier2SingleLimitNGN)
+      : Math.min(DEFAULT_SINGLE_LIMITS_NGN[KYCTier.TIER_2], tier2Daily);
+
+  liveDailyLimits = {
+    [KYCTier.UNVERIFIED]: 0,
+    [KYCTier.TIER_1]: tier1Daily,
+    [KYCTier.TIER_2]: tier2Daily,
+  };
+  liveSingleLimits = {
+    [KYCTier.UNVERIFIED]: 0,
+    [KYCTier.TIER_1]: Math.min(rawTier1Single, tier1Daily),
+    [KYCTier.TIER_2]: Math.min(rawTier2Single, tier2Daily),
+  };
+  lastLoadedAt = Date.now();
+}
+
+export function resetComplianceLimitOverrides(): void {
+  liveDailyLimits = { ...DEFAULT_DAILY_LIMITS_NGN };
+  liveSingleLimits = { ...DEFAULT_SINGLE_LIMITS_NGN };
+  lastLoadedAt = 0;
+}
+
+export async function loadComplianceLimitOverrides(force = false): Promise<{
+  tier1DailyLimitNGN: number;
+  tier2DailyLimitNGN: number;
+  tier1SingleLimitNGN: number;
+  tier2SingleLimitNGN: number;
+}> {
+  if (!force && lastLoadedAt > 0 && Date.now() - lastLoadedAt < OVERRIDES_TTL_MS) {
+    return {
+      tier1DailyLimitNGN: liveDailyLimits[KYCTier.TIER_1],
+      tier2DailyLimitNGN: liveDailyLimits[KYCTier.TIER_2],
+      tier1SingleLimitNGN: liveSingleLimits[KYCTier.TIER_1],
+      tier2SingleLimitNGN: liveSingleLimits[KYCTier.TIER_2],
+    };
+  }
+
+  try {
+    const row = await prisma.appConfig.findUnique({ where: { key: 'compliance_limits' } });
+    if (row?.value) {
+      const parsed = JSON.parse(row.value) as ComplianceLimitsConfig;
+      setComplianceLimitOverrides(parsed);
+    } else {
+      lastLoadedAt = Date.now();
+    }
+  } catch {
+    // Keep current in-memory limits if DB is unavailable
+  }
+
+  return {
+    tier1DailyLimitNGN: liveDailyLimits[KYCTier.TIER_1],
+    tier2DailyLimitNGN: liveDailyLimits[KYCTier.TIER_2],
+    tier1SingleLimitNGN: liveSingleLimits[KYCTier.TIER_1],
+    tier2SingleLimitNGN: liveSingleLimits[KYCTier.TIER_2],
+  };
+}
 
 interface DailyLimitCheck {
   amountNGN: number;
@@ -18,11 +106,11 @@ interface DailyLimitCheck {
 }
 
 export function dailyLimitForTier(tier: KYCTier): number {
-  return DAILY_LIMITS_NGN[tier] ?? 0;
+  return liveDailyLimits[tier] ?? 0;
 }
 
 export function singleLimitForTier(tier: KYCTier): number {
-  return SINGLE_LIMITS_NGN[tier] ?? 0;
+  return liveSingleLimits[tier] ?? 0;
 }
 
 export function buildSingleLimitCheck(tier: KYCTier, amountNGN: number): { amountNGN: number; singleLimitNGN: number } {

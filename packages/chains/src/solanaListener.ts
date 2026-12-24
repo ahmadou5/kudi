@@ -1,11 +1,13 @@
 import { ChainTokenConfig, SolanaChainConfig, ChainType } from '@kudi/types';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const RPC_TIMEOUT_MS = 15_000;
+const DEVNET_RPC_URL = 'https://api.devnet.solana.com';
+const DEVNET_USDC_MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
 
 interface SolanaListenerConfig extends SolanaChainConfig {
   rpcUrlFallback?: string;
 }
-
 
 export interface SolanaDepositEvent {
   signature: string;
@@ -27,16 +29,30 @@ export class SolanaListener {
   private config: SolanaListenerConfig;
 
   constructor(config?: Partial<SolanaListenerConfig>) {
+    const isProd = process.env.NODE_ENV === 'production';
+    const rpcUrl = (config?.rpcUrl || process.env.SOLANA_RPC_URL || (isProd ? '' : DEVNET_RPC_URL)).trim();
+    const usdcMintAddress = (
+      config?.usdcMintAddress ||
+      process.env.USDC_MINT_ADDRESS ||
+      (isProd ? '' : DEVNET_USDC_MINT)
+    ).trim();
+
+    if (isProd && (!rpcUrl || !usdcMintAddress)) {
+      throw new Error(
+        '[SolanaListener] SOLANA_RPC_URL and USDC_MINT_ADDRESS must be explicitly configured in production (refusing silent devnet defaults).'
+      );
+    }
+
     this.config = {
-      id: 'solana-devnet',
-      name: 'Solana Devnet',
+      id: config?.id || (isProd ? 'solana' : 'solana-devnet'),
+      name: config?.name || (isProd ? 'Solana Mainnet' : 'Solana Devnet'),
       type: ChainType.SOLANA,
-      rpcUrl: config?.rpcUrl || 'https://api.devnet.solana.com',
-      rpcUrlFallback: config?.rpcUrlFallback,
-      usdcMintAddress: config?.usdcMintAddress || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+      rpcUrl,
+      rpcUrlFallback: config?.rpcUrlFallback ?? process.env.SOLANA_RPC_URL_FALLBACK,
+      usdcMintAddress,
       tokens: config?.tokens,
-      confirmationThreshold: 1,
-      enabled: true
+      confirmationThreshold: config?.confirmationThreshold ?? 1,
+      enabled: config?.enabled ?? true
     };
   }
 
@@ -55,7 +71,9 @@ export class SolanaListener {
         }));
       if (enabled.length > 0) return enabled;
     }
-    return [{ symbol: 'USDC', mint: this.config.usdcMintAddress, decimals: 6 }];
+    return this.config.usdcMintAddress
+      ? [{ symbol: 'USDC', mint: this.config.usdcMintAddress, decimals: 6 }]
+      : [];
   }
 
   public getConfig(): SolanaChainConfig {
@@ -64,43 +82,79 @@ export class SolanaListener {
   }
 
   /**
-   * Helper to perform RPC calls with safe JSON response parsing and fallback support.
-   * Prevents raw HTML/text error strings (e.g., "max usage reached") from causing unhandled JSON parse exceptions.
-   * Falls back to rpcUrlFallback on rate limit (429) or network errors.
+   * Helper to perform RPC calls with safe JSON response parsing, 15s timeout,
+   * 429 retry/backoff, and failover to `rpcUrlFallback`.
    */
   private async safeRpcFetch(payload: any): Promise<any> {
-    const urls = [this.config.rpcUrl, this.config.rpcUrlFallback].filter(Boolean) as string[];
+    const urls = [this.config.rpcUrl, this.config.rpcUrlFallback].filter(
+      (u): u is string => Boolean(u && u.trim())
+    );
+    if (urls.length === 0) {
+      throw new Error('[SolanaListener] No Solana RPC endpoint configured');
+    }
     let lastError: Error | undefined;
 
-    for (const url of urls) {
-      try {
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-        const text = await res.text();
-        if (!res.ok) {
-          const status = res.status;
-          lastError = new Error(`Solana RPC HTTP ${status}: ${text.slice(0, 100)}`);
-          if (status === 429 && url !== urls[urls.length - 1]) {
-            console.warn(`[SolanaListener] Rate limited on ${url}, trying fallback...`);
+    for (let i = 0; i < urls.length; i += 1) {
+      const url = urls[i];
+      const hasMore = i < urls.length - 1;
+
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+          });
+          const text = await res.text();
+          if (!res.ok) {
+            const status = res.status;
+            lastError = new Error(`Solana RPC HTTP ${status}: ${text.slice(0, 100)}`);
+            if (status === 429) {
+              if (hasMore) {
+                console.warn(`[SolanaListener] Rate limited (HTTP 429) on ${url}, trying fallback...`);
+                break; // advance to fallback endpoint
+              }
+              if (attempt === 0) {
+                await sleep(750);
+                continue;
+              }
+            }
+            throw lastError;
+          }
+
+          let parsed: any;
+          try {
+            parsed = JSON.parse(text);
+          } catch {
+            throw new Error(`Solana RPC non-JSON response: ${text.slice(0, 100)}`);
+          }
+
+          if (parsed?.error?.code === 429) {
+            lastError = new Error(`Solana RPC 429: ${parsed.error.message ?? 'Too Many Requests'}`);
+            if (hasMore) {
+              console.warn(`[SolanaListener] Rate limited (JSON-RPC 429) on ${url}, trying fallback...`);
+              break; // advance to fallback endpoint
+            }
+            if (attempt === 0) {
+              await sleep(750);
+              continue;
+            }
+          }
+
+          return parsed;
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+          if (hasMore) {
+            console.warn(`[SolanaListener] RPC error on ${url}: ${lastError.message}, trying fallback...`);
+            break;
+          }
+          if (attempt === 0) {
+            await sleep(400);
             continue;
           }
           throw lastError;
         }
-        try {
-          return JSON.parse(text);
-        } catch {
-          throw new Error(`Solana RPC non-JSON response: ${text.slice(0, 100)}`);
-        }
-      } catch (err) {
-        lastError = err instanceof Error ? err : new Error(String(err));
-        if (url !== urls[urls.length - 1]) {
-          console.warn(`[SolanaListener] RPC error on ${url}: ${lastError.message}, trying fallback...`);
-          continue;
-        }
-        throw lastError;
       }
     }
 
@@ -108,36 +162,55 @@ export class SolanaListener {
   }
 
   /**
-   * Gets the actual on-chain USDC balance for a wallet address.
-   * Calls getTokenAccountsByOwner to find the USDC SPL token account
-   * and reads its balance directly.
+   * Returns individual on-chain balances for every configured/enabled SPL token mint.
    */
-  public async getSolanaUSDCBalance(address: string): Promise<number> {
-    try {
-      const data = await this.safeRpcFetch({
-        jsonrpc: '2.0',
-        method: 'getTokenAccountsByOwner',
-        params: [address, { mint: this.config.usdcMintAddress }, { encoding: 'jsonParsed' }],
-        id: 1
-      });
-      const accounts = data.result?.value || [];
-      if (accounts.length > 0) {
-        const tokenAmount = accounts[0].account?.data?.parsed?.info?.tokenAmount;
-        return Number(tokenAmount?.uiAmountString || tokenAmount?.uiAmount || 0);
+  public async getSolanaTokenBalances(
+    address: string
+  ): Promise<Array<{ symbol: string; mint: string; balance: number }>> {
+    const enabledMints = this.getEnabledDepositMints();
+    const results: Array<{ symbol: string; mint: string; balance: number }> = [];
+
+    for (const tokenSpec of enabledMints) {
+      let mintTotal = 0;
+      try {
+        const data = await this.safeRpcFetch({
+          jsonrpc: '2.0',
+          method: 'getTokenAccountsByOwner',
+          params: [address, { mint: tokenSpec.mint }, { encoding: 'jsonParsed' }],
+          id: 1
+        });
+        const accounts: any[] = data.result?.value || [];
+        for (const acc of accounts) {
+          const tokenAmount = acc?.account?.data?.parsed?.info?.tokenAmount;
+          const val = Number(tokenAmount?.uiAmountString ?? tokenAmount?.uiAmount ?? 0);
+          if (Number.isFinite(val) && val > 0) {
+            mintTotal += val;
+          }
+        }
+      } catch (err) {
+        console.warn(
+          `[SolanaListener] Balance check failed for ${address} (${tokenSpec.symbol}):`,
+          err instanceof Error ? err.message : err
+        );
       }
-    } catch (err) {
-      console.warn(`[SolanaListener] Balance check failed for ${address}:`, err instanceof Error ? err.message : err);
+      results.push({ symbol: tokenSpec.symbol, mint: tokenSpec.mint, balance: mintTotal });
     }
-    return 0;
+
+    return results;
   }
 
   /**
-   * Resolves the USDC SPL token account address for a given wallet owner.
-   * Returns null if no USDC token account exists yet (wallet has never received USDC).
-   * 
-   * Why we need this: On Solana, USDC is an SPL token. Each user has a separate
-   * "token account" for USDC (different from their main wallet address). Deposit
-   * transactions appear on the TOKEN account, not on the main wallet address.
+   * Gets the total on-chain stablecoin balance across all configured `tokens[]` mints
+   * (or `usdcMintAddress` when `tokens[]` is not configured).
+   */
+  public async getSolanaUSDCBalance(address: string): Promise<number> {
+    const balances = await this.getSolanaTokenBalances(address);
+    return balances.reduce((sum, entry) => sum + entry.balance, 0);
+  }
+
+  /**
+   * Resolves the SPL token account address for a given wallet owner + mint.
+   * Returns null if no token account exists yet.
    */
   private async getTokenAccountAddress(walletAddress: string, mintAddress: string): Promise<string | null> {
     try {
@@ -160,7 +233,6 @@ export class SolanaListener {
     }
     return null;
   }
-
 
   private async getTransactionWithRetry(signature: string): Promise<any | null> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -197,13 +269,6 @@ export class SolanaListener {
   /**
    * Reads live confirmation statuses in ONE batched RPC call (up to 256
    * signatures) with retry/backoff. Returns a map signature → status string.
-   * Unknown/failed entries resolve to null (fail closed — not credited), but a
-   * total RPC failure after retries returns null for the whole batch so the
-   * caller can distinguish "unknown" from "checked and unfinalized".
-   *
-   * Why batched: per-signature status calls multiply RPC pressure (poll ×
-   * wallets × signatures) and public endpoints 429, which fail-closed into
-   * "listener hears nothing". One call per wallet per poll stays far under limits.
    */
   private async getConfirmationStatuses(signatures: string[]): Promise<Map<string, string | null> | null> {
     const out = new Map<string, string | null>();
@@ -244,13 +309,7 @@ export class SolanaListener {
   }
 
   /**
-   * Polls Solana for incoming USDC deposits to the given wallet addresses.
-   * 
-   * Correct flow:
-   * 1. Resolve the USDC SPL token account for each watched wallet
-   * 2. Get recent transaction signatures for that TOKEN account (not the wallet)
-   * 3. For each signature, fetch the full transaction and compute the token balance delta
-   * 4. Return events where delta > 0 (incoming USDC)
+   * Polls Solana for incoming SPL stablecoin deposits to the given wallet addresses.
    */
   public async pollSolanaForDeposits(watchedAddresses: string[], processedSignatures: Set<string> = new Set()): Promise<SolanaDepositEvent[]> {
     const events: SolanaDepositEvent[] = [];
@@ -270,30 +329,24 @@ export class SolanaListener {
 
           console.log(`[SolanaListener] Scanning ${tokenSpec.symbol} token account ${tokenAccountAddress.slice(0, 8)}... for wallet ${walletAddress.slice(0, 8)}...`);
 
-          // Step 2: Get recent transaction signatures for both the TOKEN account and owner wallet.
+          // Step 2: Get recent transaction signatures via safeRpcFetch (fallback, 429 retry, timeout, safe JSON)
           const signatureMap = new Map<string, any>();
           let fetchFailed = false;
           for (const addressToScan of [tokenAccountAddress, walletAddress]) {
             try {
-              const sigRes = await fetch(this.config.rpcUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  jsonrpc: '2.0',
-                  method: 'getSignaturesForAddress',
-                  params: [addressToScan, { limit: 25, commitment: 'finalized' }],
-                  id: 1
-                })
+              const sigData = await this.safeRpcFetch({
+                jsonrpc: '2.0',
+                method: 'getSignaturesForAddress',
+                params: [addressToScan, { limit: 25, commitment: 'finalized' }],
+                id: 1
               });
-
-              const sigData = await sigRes.json() as any;
-              if (sigData.error) {
+              if (sigData?.error) {
                 fetchFailed = true;
                 console.warn(`[SolanaListener] getSignaturesForAddress failed for ${addressToScan.slice(0, 8)}...:`, sigData.error);
                 continue;
               }
 
-              for (const sigInfo of sigData.result || []) {
+              for (const sigInfo of sigData?.result || []) {
                 if (sigInfo?.signature) signatureMap.set(sigInfo.signature, sigInfo);
               }
             } catch (err) {

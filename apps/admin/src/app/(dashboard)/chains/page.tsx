@@ -3,7 +3,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   loadChainsState,
+  loadListenerHealth,
+  loadCustodySummary,
   toggleChainConfig,
+  updateChainConfig,
   toggleChainToken,
   addChainToken,
   removeChainToken,
@@ -13,8 +16,12 @@ import {
   testChainRpc,
   AdminChainItem,
   AdminChainToken,
+  AdminCustodySummary,
+  AdminListenerHealthResponse,
+  AdminListenerHeartbeat,
   ChainMode,
   AddEvmChainPayload,
+  UpdateChainPayload,
 } from '@/lib/admin-data';
 import { ChainLogo, TokenLogo } from '@/components/ui/ChainTokenLogo';
 import { Card } from '@/components/ui/card';
@@ -29,8 +36,9 @@ import {
   ToggleSwitch,
   CopyButton,
   ModalDialog,
+  RelativeTime,
 } from '@/components/motion/primitives';
-import { truncateHash } from '@/lib/format';
+import { formatRelativeTime, formatUSDC, truncateHash } from '@/lib/format';
 import {
   CheckCircle2,
   Shield,
@@ -44,6 +52,8 @@ import {
   Power,
   Zap,
   Coins,
+  Pencil,
+  Activity,
 } from 'lucide-react';
 
 type EvmPreset = {
@@ -217,9 +227,58 @@ function getRpcHost(rpcUrl: string): string {
   }
 }
 
+function findListenerHeartbeat(
+  chain: AdminChainItem,
+  health: AdminListenerHealthResponse | null
+): AdminListenerHeartbeat | null {
+  if (!health) return null;
+  const candidates = [
+    chain.id.toLowerCase(),
+    (chain.shortName || '').toLowerCase(),
+    chain.name.toLowerCase(),
+    chain.type.toLowerCase(),
+  ].filter(Boolean);
+
+  for (const key of candidates) {
+    if (health.chains[key]) return health.chains[key];
+  }
+  for (const [k, v] of Object.entries(health.chains)) {
+    if (candidates.some((c) => k.includes(c) || c.includes(k))) {
+      return v;
+    }
+  }
+  for (const w of health.workers) {
+    const wName = w.workerName.toLowerCase();
+    const wChain = (w.chain || '').toLowerCase();
+    if (
+      candidates.some(
+        (c) =>
+          (wChain && (wChain === c || wChain.includes(c) || c.includes(wChain))) ||
+          wName.includes(c)
+      )
+    ) {
+      return w;
+    }
+  }
+  return null;
+}
+
+type EditChainFormState = {
+  name: string;
+  rpcUrl: string;
+  rpcUrlFallback: string;
+  tokenContractAddress: string;
+  treasuryAddress: string;
+  confirmationThreshold: string;
+  explorerTxUrlTemplate: string;
+  minDeposit: string;
+};
+
 export default function ChainsConfigPage() {
   const [chains, setChains] = useState<AdminChainItem[]>([]);
   const [mode, setMode] = useState<ChainMode>('MULTI');
+  const [listenerHealth, setListenerHealth] = useState<AdminListenerHealthResponse | null>(null);
+  const [custodySummary, setCustodySummary] = useState<AdminCustodySummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -229,7 +288,27 @@ export default function ChainsConfigPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmSuspendChain, setConfirmSuspendChain] = useState<AdminChainItem | null>(null);
 
-  const [track, setTrack] = useState<'TRACK_A' | 'TRACK_B'>('TRACK_A');
+  // Edit Chain modal state
+  const [editingChain, setEditingChain] = useState<AdminChainItem | null>(null);
+  const [editForm, setEditForm] = useState<EditChainFormState>({
+    name: '',
+    rpcUrl: '',
+    rpcUrlFallback: '',
+    tokenContractAddress: '',
+    treasuryAddress: '',
+    confirmationThreshold: '12',
+    explorerTxUrlTemplate: '',
+    minDeposit: '',
+  });
+  const [editRpcTesting, setEditRpcTesting] = useState(false);
+  const [editRpcResult, setEditRpcResult] = useState<{
+    ok: boolean;
+    chainId?: number;
+    latencyMs: number;
+    error: string | null;
+  } | null>(null);
+  const [submittingEdit, setSubmittingEdit] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   // Add EVM Chain modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -272,14 +351,135 @@ export default function ChainsConfigPage() {
   const fetchChains = useCallback(async (isRefresh = false) => {
     if (isRefresh) setRefreshing(true);
     try {
-      const state = await loadChainsState();
+      const [state, health, custody] = await Promise.all([
+        loadChainsState(),
+        loadListenerHealth(),
+        loadCustodySummary(),
+      ]);
       setChains(state.chains);
       setMode(state.mode);
+      setListenerHealth(health);
+      setCustodySummary(custody);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, []);
+
+  const openEditModal = (chain: AdminChainItem) => {
+    setEditingChain(chain);
+    setEditError(null);
+    setEditRpcResult(null);
+    setEditForm({
+      name: chain.name || '',
+      rpcUrl: chain.rpcUrl || '',
+      rpcUrlFallback: chain.rpcUrlFallback || '',
+      tokenContractAddress: chain.tokenContractAddress || chain.contractAddress || '',
+      treasuryAddress: chain.treasuryAddress || '',
+      confirmationThreshold: String(chain.confirmationThreshold ?? 12),
+      explorerTxUrlTemplate: chain.explorerTxUrlTemplate || '',
+      minDeposit:
+        chain.minDeposit !== undefined && chain.minDeposit !== null
+          ? String(chain.minDeposit)
+          : '',
+    });
+  };
+
+  const handleEditTestRpc = async () => {
+    if (!editForm.rpcUrl.trim()) return;
+    setEditRpcTesting(true);
+    setEditRpcResult(null);
+    try {
+      const res = await testChainRpc(
+        editForm.rpcUrl.trim(),
+        editingChain?.evmChainId ?? undefined
+      );
+      setEditRpcResult(res);
+    } catch (err) {
+      setEditRpcResult({
+        ok: false,
+        latencyMs: 0,
+        error: err instanceof Error ? err.message : 'RPC test failed',
+      });
+    } finally {
+      setEditRpcTesting(false);
+    }
+  };
+
+  const handleEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingChain) return;
+    setEditError(null);
+
+    const name = editForm.name.trim();
+    const rpcUrl = editForm.rpcUrl.trim();
+    const rpcUrlFallback = editForm.rpcUrlFallback.trim();
+    const tokenContractAddress = editForm.tokenContractAddress.trim();
+    const treasuryAddress = editForm.treasuryAddress.trim();
+    const confirmationThreshold = Number(editForm.confirmationThreshold);
+    const explorerTxUrlTemplate = editForm.explorerTxUrlTemplate.trim();
+    const minDepositRaw = editForm.minDeposit.trim();
+    const minDeposit = minDepositRaw !== '' ? Number(minDepositRaw) : undefined;
+
+    if (!name) return setEditError('Chain name is required.');
+    if (rpcUrl && !/^https?:\/\/.+/.test(rpcUrl)) {
+      return setEditError('Primary RPC URL must be a valid HTTP(S) URL.');
+    }
+    if (rpcUrlFallback && !/^https?:\/\/.+/.test(rpcUrlFallback)) {
+      return setEditError('Fallback RPC URL must be a valid HTTP(S) URL.');
+    }
+    if (
+      editingChain.type === 'EVM' &&
+      tokenContractAddress &&
+      !/^0x[a-fA-F0-9]{40}$/.test(tokenContractAddress)
+    ) {
+      return setEditError('Token contract address must be a valid 42-character 0x EVM address.');
+    }
+    if (
+      editingChain.type === 'EVM' &&
+      treasuryAddress &&
+      !/^0x[a-fA-F0-9]{40}$/.test(treasuryAddress)
+    ) {
+      return setEditError('Treasury address must be a valid 42-character 0x EVM address.');
+    }
+    if (!Number.isInteger(confirmationThreshold) || confirmationThreshold < 1) {
+      return setEditError('Confirmation threshold must be a positive integer.');
+    }
+    if (explorerTxUrlTemplate && !/^https?:\/\/.+/.test(explorerTxUrlTemplate)) {
+      return setEditError('Explorer Tx URL template must be a valid HTTP(S) URL.');
+    }
+    if (minDeposit !== undefined && (!Number.isFinite(minDeposit) || minDeposit < 0)) {
+      return setEditError('Minimum deposit must be a non-negative number.');
+    }
+
+    const payload: UpdateChainPayload = {
+      name,
+      ...(rpcUrl ? { rpcUrl } : {}),
+      rpcUrlFallback: rpcUrlFallback || null,
+      ...(tokenContractAddress ? { tokenContractAddress } : {}),
+      treasuryAddress: treasuryAddress || null,
+      confirmationThreshold,
+      ...(explorerTxUrlTemplate ? { explorerTxUrlTemplate } : {}),
+      ...(minDeposit !== undefined ? { minDeposit } : {}),
+    };
+
+    setSubmittingEdit(true);
+    try {
+      const res = await updateChainConfig(editingChain.id, payload);
+      if (res.chains.length > 0) {
+        setChains(res.chains);
+        setMode(res.mode);
+      } else {
+        await fetchChains(true);
+      }
+      setEditingChain(null);
+      showBanner('success', `Updated configuration for ${name}.`);
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Failed to update chain configuration.');
+    } finally {
+      setSubmittingEdit(false);
+    }
+  };
 
   useEffect(() => {
     void fetchChains(false);
@@ -953,15 +1153,56 @@ export default function ChainsConfigPage() {
                           </div>
                         </div>
 
-                        {/* Right: Live Status, Animated Toggle Switches, Enable/Suspend */}
+                        {/* Right: Live Listener Telemetry, Animated Toggle Switches, Edit & Enable/Suspend */}
                         <div className="flex flex-wrap items-center gap-4 shrink-0">
-                          <Badge
-                            variant={chain.enabled ? 'success' : 'destructive'}
-                            live={chain.enabled}
-                            dot={!chain.enabled}
-                          >
-                            {chain.enabled ? 'ONLINE & POLLING' : 'SUSPENDED'}
-                          </Badge>
+                          {(() => {
+                            if (!chain.enabled) {
+                              return (
+                                <Badge variant="destructive" dot>
+                                  SUSPENDED
+                                </Badge>
+                              );
+                            }
+                            const hb = findListenerHeartbeat(chain, listenerHealth);
+                            if (!hb) {
+                              return (
+                                <Badge
+                                  variant="warning"
+                                  dot
+                                  title="No WorkerHeartbeat received for this chain yet"
+                                >
+                                  NO HEARTBEAT
+                                </Badge>
+                              );
+                            }
+                            const statusUpper = hb.status.toUpperCase();
+                            const isHealthy =
+                              statusUpper === 'HEALTHY' ||
+                              statusUpper === 'ONLINE' ||
+                              statusUpper === 'ACTIVE';
+                            const isStale = statusUpper === 'STALE' || statusUpper === 'DEGRADED';
+                            const seenLabel = hb.lastHeartbeatAt
+                              ? formatRelativeTime(hb.lastHeartbeatAt)
+                              : 'never';
+                            const tooltip = hb.lastError
+                              ? `Worker: ${hb.workerName} · Errors: ${hb.errorCount ?? 0} · Last error: ${hb.lastError}`
+                              : `Worker: ${hb.workerName} · Last heartbeat: ${seenLabel}${hb.lastBlock ? ` · Block ${hb.lastBlock}` : ''}`;
+
+                            return (
+                              <Badge
+                                variant={isHealthy ? 'success' : isStale ? 'warning' : 'destructive'}
+                                live={isHealthy}
+                                dot={!isHealthy}
+                                title={tooltip}
+                              >
+                                {isHealthy
+                                  ? `POLLING · ${seenLabel}`
+                                  : isStale
+                                    ? `STALE · ${seenLabel}`
+                                    : `ERROR${hb.errorCount ? ` (${hb.errorCount})` : ''}`}
+                              </Badge>
+                            );
+                          })()}
 
                           <div className="flex items-center gap-4 border-l border-border pl-4">
                             <div className="flex items-center gap-2">
@@ -990,6 +1231,17 @@ export default function ChainsConfigPage() {
                           </div>
 
                           <div className="flex items-center gap-1.5 border-l border-border pl-4">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={busyChainKey !== null}
+                              onClick={() => openEditModal(chain)}
+                              title={`Edit ${chain.name} configuration`}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              <span>Edit</span>
+                            </Button>
+
                             <Button
                               size="sm"
                               variant={chain.enabled ? 'destructive' : 'success'}
@@ -1119,51 +1371,396 @@ export default function ChainsConfigPage() {
         )}
       </StaggerItem>
 
-      {/* Custody Architecture Mode Card (Flat surface, no blur) */}
-      <StaggerItem index={2}>
-        <Card className="p-5">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <Shield className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <h3 className="font-mono text-[14px] font-bold text-foreground">
-                  Custody Architecture Mode
-                </h3>
-                <Badge variant="silver">SRS §1.6 Compliant</Badge>
+      {/* Listener Worker Heartbeats Telemetry (SRS FR-8.7) */}
+      {listenerHealth && listenerHealth.workers.length > 0 && (
+        <StaggerItem index={2}>
+          <Card
+            noPadding
+            className="overflow-hidden"
+            title={
+              <span className="inline-flex items-center gap-2">
+                <Activity className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                <span>Deposit Listener Heartbeats</span>
+              </span>
+            }
+            subtitle="Live WorkerHeartbeat telemetry reported by on-chain deposit listeners"
+            headerAction={
+              <div className="flex items-center gap-1.5">
+                <Badge variant="success" dot>
+                  {listenerHealth.healthyCount} healthy
+                </Badge>
+                {listenerHealth.staleCount > 0 && (
+                  <Badge variant="warning" dot>
+                    {listenerHealth.staleCount} stale
+                  </Badge>
+                )}
+                {listenerHealth.errorCount > 0 && (
+                  <Badge variant="destructive" dot>
+                    {listenerHealth.errorCount} error
+                  </Badge>
+                )}
               </div>
-              <p className="text-[11.5px] text-muted-foreground mt-1 max-w-2xl leading-relaxed">
-                Track A leverages self-custodied Privy embedded server keys for immediate operations.
-                Track B transitions to a licensed VASP partner for scaled institutional custody.
+            }
+          >
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] text-left text-[12px]">
+                <thead className="border-b border-border bg-muted/50 font-mono text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="px-5 py-2.5">Worker</th>
+                    <th className="px-3 py-2.5">Chain</th>
+                    <th className="px-3 py-2.5 text-center">Status</th>
+                    <th className="px-3 py-2.5 text-right">Last Block</th>
+                    <th className="px-3 py-2.5 text-right">Errors</th>
+                    <th className="px-5 py-2.5 text-right">Last Heartbeat</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {listenerHealth.workers.map((w) => {
+                    const upper = w.status.toUpperCase();
+                    const ok = upper === 'HEALTHY' || upper === 'ONLINE' || upper === 'ACTIVE';
+                    const stale = upper === 'STALE' || upper === 'DEGRADED';
+                    return (
+                      <tr key={w.workerName} className="hover:bg-muted/30 transition-colors">
+                        <td className="px-5 py-2.5 font-mono font-bold text-foreground">
+                          <div>{w.workerName}</div>
+                          {w.lastError && (
+                            <div className="text-[10.5px] font-normal text-red-700 dark:text-destructive truncate max-w-md" title={w.lastError}>
+                              {w.lastError}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-muted-foreground">
+                          {w.chain || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <Badge
+                            variant={ok ? 'success' : stale ? 'warning' : 'destructive'}
+                            live={ok}
+                            dot={!ok}
+                          >
+                            {upper}
+                          </Badge>
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-foreground">
+                          {w.lastBlock !== null && w.lastBlock !== undefined ? String(w.lastBlock) : '—'}
+                        </td>
+                        <td className="px-3 py-2.5 text-right font-mono tabular-nums text-muted-foreground">
+                          {w.errorCount ?? 0}
+                        </td>
+                        <td className="px-5 py-2.5 text-right font-mono text-[11px] text-muted-foreground">
+                          {w.lastHeartbeatAt ? (
+                            <RelativeTime value={w.lastHeartbeatAt} showAbsolute />
+                          ) : (
+                            'Never'
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+        </StaggerItem>
+      )}
+
+      {/* Live Custody Architecture & Wallet Summary (SRS FR-2.10 & FR-8.8) */}
+      <StaggerItem index={3}>
+        <Card
+          noPadding
+          className="overflow-hidden"
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Shield className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <span>Custody Architecture &amp; Wallet Summary</span>
+            </span>
+          }
+          subtitle="Live CustodyProvider operational mode, provisioned user wallets, aggregate balances, and unswept totals"
+          headerAction={
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant="success" dot>
+                {custodySummary?.custodyTrack || 'Track A: Self-Custody'}
+              </Badge>
+              {custodySummary?.custodyProvider && (
+                <Badge variant="outline">{custodySummary.custodyProvider}</Badge>
+              )}
+            </div>
+          }
+        >
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border border-b border-border">
+            <div className="p-4">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground block">
+                Provisioned Wallets
+              </span>
+              <p className="font-mono text-xl font-bold text-foreground mt-1 tabular-nums">
+                {(custodySummary?.totalWallets ?? 0).toLocaleString()}
               </p>
             </div>
-
-            <div className="inline-flex items-center rounded-lg border border-border bg-muted/50 p-0.5 shrink-0 self-start md:self-auto">
-              <button
-                type="button"
-                onClick={() => setTrack('TRACK_A')}
-                className={`px-3 py-1.5 rounded-md font-mono text-[11px] font-bold transition-colors cursor-pointer ${
-                  track === 'TRACK_A'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Track A (Self-Custody)
-              </button>
-              <button
-                type="button"
-                onClick={() => setTrack('TRACK_B')}
-                className={`px-3 py-1.5 rounded-md font-mono text-[11px] font-bold transition-colors cursor-pointer ${
-                  track === 'TRACK_B'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Track B (Licensed VASP)
-              </button>
+            <div className="p-4">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground block">
+                User Ledger Float
+              </span>
+              <p className="font-mono text-xl font-bold text-foreground mt-1 tabular-nums">
+                {formatUSDC(custodySummary?.totalUserBalanceUSDC ?? 0)}
+              </p>
+              {(custodySummary?.totalReservedUSDC ?? 0) > 0 && (
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  +{formatUSDC(custodySummary?.totalReservedUSDC ?? 0)} reserved
+                </span>
+              )}
+            </div>
+            <div className="p-4">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground block">
+                Aggregate Deposited
+              </span>
+              <p className="font-mono text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1 tabular-nums">
+                {formatUSDC(custodySummary?.totalDepositedUSDC ?? 0)}
+              </p>
+            </div>
+            <div className="p-4">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground block">
+                Unswept Exposure
+              </span>
+              <p className="font-mono text-xl font-bold text-amber-700 dark:text-amber-400 mt-1 tabular-nums">
+                {formatUSDC(custodySummary?.totalUnsweptUSDC ?? 0)}
+              </p>
             </div>
           </div>
+
+          {custodySummary && custodySummary.chains.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[640px] text-left text-[12px]">
+                <thead className="border-b border-border bg-muted/50 font-mono text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="px-5 py-2.5">Chain</th>
+                    <th className="px-3 py-2.5 text-right">User Wallets</th>
+                    <th className="px-3 py-2.5 text-right">Deposited (USDC)</th>
+                    <th className="px-3 py-2.5 text-right">Swept (USDC)</th>
+                    <th className="px-3 py-2.5 text-right">Unswept (USDC)</th>
+                    <th className="px-5 py-2.5">Treasury Vault</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {custodySummary.chains.map((row) => (
+                    <tr key={row.chain} className="hover:bg-muted/30 transition-colors">
+                      <td className="px-5 py-2.5 font-bold text-foreground capitalize">
+                        <div className="inline-flex items-center gap-2">
+                          <ChainLogo chainId={row.chain} name={row.chain} size={18} />
+                          <span>{row.chain}</span>
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-foreground">
+                        {row.walletCount.toLocaleString()}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-foreground">
+                        {formatUSDC(row.depositedUSDC)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {formatUSDC(row.sweptUSDC)}
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                        {formatUSDC(row.unsweptUSDC)}
+                      </td>
+                      <td className="px-5 py-2.5 font-mono text-[11px] text-muted-foreground">
+                        {row.treasuryAddress ? (
+                          <span className="inline-flex items-center gap-1">
+                            <span title={row.treasuryAddress}>{truncateHash(row.treasuryAddress, 8, 6)}</span>
+                            <CopyButton value={row.treasuryAddress} label={`Copy ${row.chain} treasury`} />
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="px-5 py-4 text-xs text-muted-foreground">
+              Custody track is controlled by server deployment environment configuration (SRS §1.6: Track A Self-Custody / Track B Licensed VASP). Per-chain wallet telemetry appears here once wallets are indexed.
+            </div>
+          )}
         </Card>
       </StaggerItem>
+
+      {/* Edit Chain Configuration Modal (SRS FR-2.8) */}
+      <ModalDialog
+        isOpen={Boolean(editingChain)}
+        onClose={() => !submittingEdit && setEditingChain(null)}
+        maxWidthClass="max-w-2xl"
+        title={`Edit ${editingChain?.name || 'Chain'}`}
+        subtitle={`Update runtime RPC endpoints, contracts, treasury, confirmations, and explorer URL for ${editingChain?.id || ''}.`}
+        footer={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={submittingEdit}
+              onClick={() => setEditingChain(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="edit-chain-form"
+              variant="primary"
+              size="sm"
+              loading={submittingEdit}
+            >
+              {submittingEdit ? 'Saving...' : 'Save Chain Changes'}
+            </Button>
+          </>
+        }
+      >
+        <form id="edit-chain-form" onSubmit={handleEditSubmit} className="space-y-4">
+          {editError && (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-red-700 dark:text-destructive font-medium flex items-start gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{editError}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-foreground">Display Name *</label>
+              <Input
+                value={editForm.name}
+                onChange={(e) => setEditForm((prev) => ({ ...prev, name: e.target.value }))}
+                required
+                disabled={submittingEdit}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-foreground">Confirmation Threshold *</label>
+              <Input
+                mono
+                type="number"
+                min={1}
+                value={editForm.confirmationThreshold}
+                onChange={(e) =>
+                  setEditForm((prev) => ({ ...prev, confirmationThreshold: e.target.value }))
+                }
+                required
+                disabled={submittingEdit}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-mono text-foreground">Primary RPC URL</label>
+                {editingChain?.type === 'EVM' && (
+                  <button
+                    type="button"
+                    disabled={editRpcTesting || !editForm.rpcUrl.trim()}
+                    onClick={() => void handleEditTestRpc()}
+                    className="text-[10.5px] font-mono text-emerald-700 dark:text-emerald-400 hover:underline disabled:opacity-40 cursor-pointer"
+                  >
+                    {editRpcTesting ? 'Testing...' : 'Test RPC'}
+                  </button>
+                )}
+              </div>
+              <Input
+                mono
+                type="url"
+                value={editForm.rpcUrl}
+                onChange={(e) => {
+                  setEditForm((prev) => ({ ...prev, rpcUrl: e.target.value }));
+                  setEditRpcResult(null);
+                }}
+                placeholder="https://..."
+                disabled={submittingEdit}
+              />
+              {editRpcResult && (
+                <p
+                  className={`text-[10.5px] font-mono ${
+                    editRpcResult.ok
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-red-700 dark:text-destructive'
+                  }`}
+                >
+                  {editRpcResult.ok
+                    ? `OK · chainId ${editRpcResult.chainId} · ${editRpcResult.latencyMs}ms`
+                    : `Failed · ${editRpcResult.error}`}
+                </p>
+              )}
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-muted-foreground">Fallback RPC URL</label>
+              <Input
+                mono
+                type="url"
+                value={editForm.rpcUrlFallback}
+                onChange={(e) =>
+                  setEditForm((prev) => ({ ...prev, rpcUrlFallback: e.target.value }))
+                }
+                placeholder="https://backup-rpc.example.com"
+                disabled={submittingEdit}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-foreground">Token Contract / Mint / Issuer</label>
+              <Input
+                mono
+                value={editForm.tokenContractAddress}
+                onChange={(e) =>
+                  setEditForm((prev) => ({ ...prev, tokenContractAddress: e.target.value }))
+                }
+                placeholder="0x..."
+                disabled={submittingEdit}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-mono text-muted-foreground">Treasury Address</label>
+              <Input
+                mono
+                value={editForm.treasuryAddress}
+                onChange={(e) =>
+                  setEditForm((prev) => ({ ...prev, treasuryAddress: e.target.value }))
+                }
+                placeholder="0x..."
+                disabled={submittingEdit}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-8 space-y-1">
+              <label className="text-[11px] font-mono text-foreground">Explorer Tx URL Template</label>
+              <Input
+                mono
+                value={editForm.explorerTxUrlTemplate}
+                onChange={(e) =>
+                  setEditForm((prev) => ({ ...prev, explorerTxUrlTemplate: e.target.value }))
+                }
+                placeholder="https://basescan.org/tx/{txHash}"
+                disabled={submittingEdit}
+              />
+            </div>
+            <div className="sm:col-span-4 space-y-1">
+              <label className="text-[11px] font-mono text-muted-foreground">Min Deposit (USDC)</label>
+              <Input
+                mono
+                type="number"
+                step="0.01"
+                min={0}
+                value={editForm.minDeposit}
+                onChange={(e) =>
+                  setEditForm((prev) => ({ ...prev, minDeposit: e.target.value }))
+                }
+                placeholder="Optional"
+                disabled={submittingEdit}
+              />
+            </div>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Suspend Confirmation Modal */}
       <ModalDialog

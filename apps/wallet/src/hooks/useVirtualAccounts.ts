@@ -9,6 +9,13 @@ export interface VirtualAccount {
   bankCode: string;
   currency: string;
   provider: string;
+  routingNumber?: string;
+  iban?: string;
+  bicSwift?: string;
+  bic?: string;
+  sortCode?: string;
+  bankAddress?: string;
+  metadata?: Record<string, any>;
 }
 
 export function useVirtualAccounts() {

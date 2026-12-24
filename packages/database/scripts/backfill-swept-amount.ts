@@ -1,10 +1,12 @@
 #!/usr/bin/env npx tsx
 /**
- * Backfill script: populate sweptAmountUSDC for existing SWEPT deposits
- * 
- * Run AFTER applying the migration that adds the sweptAmountUSDC column.
- * For existing SWEPT rows, sweptAmountUSDC = amountUSDC (since full amount was swept).
- * 
+ * Backfill script: normalize Deposit rows that have a recorded cashOutTxHash
+ * but are missing cashOutStatus / cashOutType.
+ *
+ * Uses strictly parameterized Prisma queries ($queryRaw / $executeRaw) and
+ * aligns with the current Deposit schema columns (no legacy sweepStatus /
+ * sweptAmountUSDC columns).
+ *
  * Usage: npx tsx packages/database/scripts/backfill-swept-amount.ts
  */
 
@@ -13,56 +15,48 @@ import { PrismaClient } from '@prisma/client';
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log('[Backfill] Starting sweptAmountUSDC backfill for SWEPT deposits...');
+  console.log('[Backfill] Checking Deposit rows with cashOutTxHash and missing cashOutStatus...');
 
-  // Find all SWEPT deposits where sweptAmountUSDC is null
-  const sweptDeposits = await prisma.$queryRaw<Array<{ id: string; amountUSDC: number }>>`
-    SELECT id, "amountUSDC"
+  const pendingDeposits = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT id
     FROM "Deposit"
-    WHERE "sweepStatus" = 'SWEPT'
-      AND "sweptAmountUSDC" IS NULL
+    WHERE "cashOutTxHash" IS NOT NULL
+      AND "cashOutStatus" IS NULL
   `;
 
-  console.log(`[Backfill] Found ${sweptDeposits.length} SWEPT deposits needing backfill`);
+  console.log(`[Backfill] Found ${pendingDeposits.length} Deposit row(s) needing cashOutStatus backfill`);
 
-  if (sweptDeposits.length === 0) {
+  if (pendingDeposits.length === 0) {
     console.log('[Backfill] Nothing to backfill. Exiting.');
     return;
   }
 
-  // Batch update in chunks of 100
   const batchSize = 100;
   let updated = 0;
 
-  for (let i = 0; i < sweptDeposits.length; i += batchSize) {
-    const batch = sweptDeposits.slice(i, i + batchSize);
-    
-    const ids = batch.map(d => d.id);
-    const amounts = batch.map(d => d.amountUSDC);
+  for (let i = 0; i < pendingDeposits.length; i += batchSize) {
+    const ids = pendingDeposits.slice(i, i + batchSize).map((row) => row.id);
 
-    // Build a CASE statement for batch update
-    const caseStatements = batch.map((d, idx) => 
-      `WHEN '${d.id}' THEN ${d.amountUSDC}`
-    ).join(' ');
-
-    const inClause = ids.map(id => `'${id}'`).join(', ');
-
-    await prisma.$executeRawUnsafe(`
+    const affected = await prisma.$executeRaw`
       UPDATE "Deposit"
-      SET "sweptAmountUSDC" = CASE id ${caseStatements} END
-      WHERE id IN (${inClause})
-    `);
+      SET "cashOutStatus" = 'CONFIRMED',
+          "cashOutType" = COALESCE("cashOutType", 'CRYPTO'),
+          "updatedAt" = NOW()
+      WHERE id = ANY(${ids}::text[])
+        AND "cashOutTxHash" IS NOT NULL
+        AND "cashOutStatus" IS NULL
+    `;
 
-    updated += batch.length;
-    console.log(`[Backfill] Updated ${updated}/${sweptDeposits.length} deposits...`);
+    updated += Number(affected);
+    console.log(`[Backfill] Updated ${updated}/${pendingDeposits.length} deposits...`);
   }
 
-  console.log(`[Backfill] ✅ Complete! Updated ${updated} deposits.`);
+  console.log(`[Backfill] Complete. Updated ${updated} deposit(s).`);
 }
 
 main()
   .catch((err) => {
-    console.error('[Backfill] ❌ Failed:', err);
+    console.error('[Backfill] Failed:', err);
     process.exit(1);
   })
   .finally(async () => {

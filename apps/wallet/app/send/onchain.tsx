@@ -29,7 +29,8 @@ import {
   PublicChainConfig,
 } from '../../src/store/chains.store';
 import { ChainLogo } from '../../src/components/ui/ChainLogo';
-import { useAppModal } from '../../src/components/ui/AppModal';
+import { AppModal, useAppModal } from '../../src/components/ui/AppModal';
+import { useAuthStore } from '../../src/store/auth.store';
 import { CustomNumericKeypad } from '../../src/components/ui/CustomNumericKeypad';
 import { TransactionResultModal } from '../../src/components/TransactionResultModal';
 import { SendHeader } from '../../src/components/send/SendHeader';
@@ -43,11 +44,6 @@ import { EnterSection } from '../../src/lib/animations';
 
 type Chain = string;
 
-/**
- * Network fee charged on top of the amount, in USDC.
- * Mirrors the backend platform fee (USDC_FEE) applied on-chain for on-chain sends.
- */
-const ONCHAIN_FEE_USDC = 0.01;
 const MIN_SEND_USDC = 1;
 const MAX_AMOUNT_LENGTH = 9;
 const QUICK_AMOUNTS = [10, 50, 100];
@@ -55,9 +51,13 @@ const QUICK_AMOUNTS_NGN = [5000, 10000];
 
 const SOLANA_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const EVM_RE = /^0x[a-fA-F0-9]{40}$/;
+const STELLAR_RE = /^G[A-Z2-7]{55}$/;
 
-const isValidAddress = (address: string, chainCfg?: PublicChainConfig) =>
-  chainCfg?.type === 'SOLANA' ? SOLANA_RE.test(address) : EVM_RE.test(address);
+const isValidAddress = (address: string, chainCfg?: PublicChainConfig) => {
+  if (chainCfg?.type === 'SOLANA') return SOLANA_RE.test(address);
+  if (chainCfg?.type === 'STELLAR') return STELLAR_RE.test(address);
+  return EVM_RE.test(address);
+};
 
 /**
  * Suggests a chain switch when an address is pasted/scanned, without overriding
@@ -71,6 +71,10 @@ const resolveDetectedChain = (
   if (EVM_RE.test(address)) {
     if (currentChain?.type === 'EVM') return null;
     return availableChains.find((c) => c.type === 'EVM')?.id ?? null;
+  }
+  if (STELLAR_RE.test(address)) {
+    if (currentChain?.type === 'STELLAR') return null;
+    return availableChains.find((c) => c.type === 'STELLAR')?.id ?? null;
   }
   if (SOLANA_RE.test(address)) {
     if (currentChain?.type === 'SOLANA') return null;
@@ -260,7 +264,7 @@ export default function SendOnchainScreen() {
   const balanceNGN = numericBalance * rateNGN;
   const baseFeeUSDC = calculateCryptoFeeUSDC(numericBalance, chain, fees);
   const maxAmount = Math.floor(Math.max(0, numericBalance - baseFeeUSDC) * 100) / 100;
-  const maxAmountNGN = Math.floor(balanceNGN * 100) / 100;
+  const maxAmountNGN = Math.floor(Math.max(0, (numericBalance - baseFeeUSDC) * rateNGN) * 100) / 100;
   const quickAmounts = entryNgn ? QUICK_AMOUNTS_NGN : QUICK_AMOUNTS;
   const quickLabel = (v: number) => (entryNgn ? `₦${v.toLocaleString('en-NG')}` : `$${v}`);
 
@@ -477,6 +481,9 @@ export default function SendOnchainScreen() {
       await new Promise((r) => setTimeout(r, 300));
 
       if (res && ['CONFIRMED', 'PENDING', 'BROADCAST'].includes(res.status)) {
+        if (useAuthStore.getState().pin !== pin) {
+          void useAuthStore.getState().cacheLocalPin(pin);
+        }
         setCryptoSendResult(res);
         if (saveAddress) saveCrypto({ address: trimmedAddress, chain });
         const confirmed = res.status === 'CONFIRMED';
@@ -1152,6 +1159,8 @@ export default function SendOnchainScreen() {
           router.replace('/(tabs)/history');
         }}
       />
+
+      <AppModal config={modal.config} onClose={modal.hide} />
     </View>
   );
 }

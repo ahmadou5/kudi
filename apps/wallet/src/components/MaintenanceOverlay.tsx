@@ -134,7 +134,7 @@ export function MaintenanceOverlay() {
   }
 
   const defaultMessage =
-    "We're currently updating Metropolis to bring you improved performance, faster settlement, and top-tier security. We'll be back online shortly!";
+    "We're currently updating Kudi to bring you improved performance, faster settlement, and top-tier security. We'll be back online shortly!";
 
   return (
     <Modal

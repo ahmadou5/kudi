@@ -12,7 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, Camera, Zap, ZapOff, Image as ImageIcon, Clipboard as ClipboardIcon } from 'lucide-react-native';
-import { CameraView, useCameraPermissions } from 'expo-camera';
+import { CameraView, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
 import * as Clipboard from 'expo-clipboard';
 import { Typography } from '../src/constants/typography';
@@ -67,19 +67,43 @@ export default function QRScannerScreen() {
   // Helper to parse and handle scanned address
   const processScannedAddress = (rawData: string, source: string) => {
     let cleanAddress = rawData.trim();
+    const lower = cleanAddress.toLowerCase();
 
-    // Parse crypto URI schemes (e.g., solana:..., ethereum:...)
-    if (cleanAddress.toLowerCase().startsWith('solana:')) {
-      cleanAddress = cleanAddress.substring(7).split('?')[0];
-    } else if (cleanAddress.toLowerCase().startsWith('ethereum:')) {
-      cleanAddress = cleanAddress.substring(9).split('?')[0];
-    } else if (cleanAddress.toLowerCase().startsWith('monad:')) {
-      cleanAddress = cleanAddress.substring(6).split('?')[0];
+    // Parse crypto URI schemes (Solana, Stellar SEP-0007 / stellar:, EVM EIP-681)
+    if (lower.startsWith('web+stellar:')) {
+      const queryPart = cleanAddress.split('?')[1] || '';
+      const params = new URLSearchParams(queryPart);
+      const dest = params.get('destination');
+      if (dest) {
+        cleanAddress = dest.trim();
+      }
+    } else if (lower.startsWith('stellar:')) {
+      const withoutScheme = cleanAddress.substring(8);
+      const [addrPart, queryPart] = withoutScheme.split('?');
+      if (addrPart && addrPart.trim()) {
+        cleanAddress = addrPart.trim();
+      } else if (queryPart) {
+        const dest = new URLSearchParams(queryPart).get('destination');
+        if (dest) cleanAddress = dest.trim();
+      }
+    } else if (lower.startsWith('solana:')) {
+      cleanAddress = cleanAddress.substring(7).split('?')[0].trim();
+    } else if (lower.startsWith('ethereum:')) {
+      cleanAddress = cleanAddress.substring(9).split('?')[0].split('@')[0].trim();
+    } else if (lower.startsWith('monad:')) {
+      cleanAddress = cleanAddress.substring(6).split('?')[0].split('@')[0].trim();
     }
 
-    const isEvm = cleanAddress.startsWith('0x') && cleanAddress.length === 42;
-    const isSolana = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(cleanAddress);
-    const detectedChain = isSolana ? 'Solana Network' : isEvm ? 'Monad EVM' : 'Unknown Chain';
+    const isStellar = /^G[A-Z2-7]{55}$/.test(cleanAddress);
+    const isEvm = /^0x[a-fA-F0-9]{40}$/.test(cleanAddress);
+    const isSolana = !isStellar && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(cleanAddress);
+    const detectedChain = isStellar
+      ? 'Stellar Network'
+      : isSolana
+        ? 'Solana Network'
+        : isEvm
+          ? 'EVM Network'
+          : 'Unknown Chain';
 
     modal.show({
       title: 'QR Code Scanned',
@@ -112,7 +136,7 @@ export default function QRScannerScreen() {
     setTorchOn((prev) => !prev);
   };
 
-  // Pick Image from Gallery
+  // Pick Image from Gallery and decode QR locally via expo-camera
   const handlePickGallery = async () => {
     haptics.tap();
     try {
@@ -122,12 +146,36 @@ export default function QRScannerScreen() {
         quality: 1,
       });
 
-      if (!result.canceled && result.assets && result.assets.length > 0) {
-        // Fallback demo scanning for gallery image selection
-        const mockGalleryAddress = '0x71C7656EC7ab88b098defB751B7401B5f6d8976F';
-        processScannedAddress(mockGalleryAddress, 'Photo Gallery');
+      if (result.canceled || !result.assets || result.assets.length === 0) {
+        return;
       }
-    } catch (err) {
+
+      const imageUri = result.assets[0]?.uri;
+      if (!imageUri) {
+        modal.alert('Gallery Error', 'Selected image could not be read. Please scan with the camera or paste the address from your clipboard.', 'error');
+        return;
+      }
+
+      try {
+        const scannedCodes = await scanFromURLAsync(imageUri, ['qr']);
+        const firstPayload = scannedCodes?.find((item) => typeof item?.data === 'string' && item.data.trim().length > 0)?.data;
+        if (firstPayload) {
+          processScannedAddress(firstPayload, 'Photo Gallery');
+        } else {
+          modal.alert(
+            'No QR Code Found',
+            'Could not detect a QR code in that photo. Please scan directly with the camera or paste the wallet address from your clipboard.',
+            'info'
+          );
+        }
+      } catch {
+        modal.alert(
+          'Gallery Scan Unavailable',
+          'Decoding QR codes from gallery images is not supported on this platform. Please scan directly with the camera or paste the address from your clipboard.',
+          'info'
+        );
+      }
+    } catch {
       modal.alert('Gallery Error', 'Could not load image from gallery', 'error');
     }
   };
@@ -178,7 +226,7 @@ export default function QRScannerScreen() {
           </View>
           <Text style={[Typography.title2, styles.permissionTitle]}>Camera Access Required</Text>
           <Text style={[Typography.body, styles.permissionSubtitle]}>
-            Kudi Wallet needs camera permission to scan Solana & Monad QR codes to make instant transfers.
+            Kudi Wallet needs camera permission to scan Solana, Stellar & EVM QR codes to make instant transfers.
           </Text>
           
           <TouchableOpacity style={styles.grantBtn} onPress={() => { haptics.tap(); void requestPermission(); }} activeOpacity={0.8}>

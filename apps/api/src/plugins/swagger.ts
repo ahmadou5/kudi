@@ -2,8 +2,19 @@ import { FastifyPluginAsync } from 'fastify';
 import fp from 'fastify-plugin';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
+import { apiConfig } from '@kudi/config';
+
+export function isSwaggerEnabled(): boolean {
+  if (apiConfig.NODE_ENV !== 'production') return true;
+  return process.env.ENABLE_SWAGGER === 'true';
+}
 
 const swaggerPlugin: FastifyPluginAsync = async (fastify) => {
+  if (!isSwaggerEnabled()) {
+    fastify.log.info('[Swagger] Disabled in production (set ENABLE_SWAGGER=true to enable)');
+    return;
+  }
+
   await fastify.register(swagger, {
     openapi: {
       info: {
@@ -13,8 +24,8 @@ const swaggerPlugin: FastifyPluginAsync = async (fastify) => {
       },
       servers: [
         {
-          url: 'http://localhost:4000',
-          description: 'Development Server',
+          url: process.env.PUBLIC_API_URL || `http://localhost:${apiConfig.PORT}`,
+          description: apiConfig.NODE_ENV === 'production' ? 'Production Server' : 'Development Server',
         },
       ],
     },

@@ -3,15 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": "26.x"
+    "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "tsup src/index.ts --format cjs,esm",
+    "build": "tsup src/index.ts src/lib/helpers.ts --format cjs,esm",
     "dev": "tsx watch src/index.ts",
     "build:runtime": "pnpm --workspace-concurrency=1 --filter @kudi/worker^... run build:runtime && pnpm run build",
     "start": "node dist/index.js",
-    "start:river": "tsx src/river/index.ts",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "node --test tests/worker-remediation.test.mjs"
   },
   "dependencies": {
     "@kudi/chains": "workspace:*",

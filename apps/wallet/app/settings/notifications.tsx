@@ -11,13 +11,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, Bell, BellOff, Info, Send } from 'lucide-react-native';
+import { ArrowLeft, Bell, BellOff, Info } from 'lucide-react-native';
 import * as Notifications from 'expo-notifications';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
 import { Spacing } from '../../src/constants/spacing';
-import { registerPushToken, triggerLocalTestNotification } from '../../src/lib/notifications';
-import { API_BASE_URL } from '../../src/lib/sdk';
+import { registerPushToken } from '../../src/lib/notifications';
 import { usePreferencesStore, PreferencesState } from '../../src/store/preferences.store';
 import { AppModal, useAppModal } from '../../src/components/ui/AppModal';
 import { EnterSection } from '../../src/lib/animations';
@@ -27,6 +26,12 @@ export default function NotificationsScreen() {
   const palette = useAppPalette();
   const modal = useAppModal();
 
+  const pushNotificationsEnabled = usePreferencesStore(
+    (s: PreferencesState) => s.pushNotificationsEnabled
+  );
+  const setPushNotificationsEnabled = usePreferencesStore(
+    (s: PreferencesState) => s.setPushNotificationsEnabled
+  );
   const txAlertsEnabled = usePreferencesStore((s: PreferencesState) => s.txAlertsEnabled);
   const setTxAlertsEnabled = usePreferencesStore((s: PreferencesState) => s.setTxAlertsEnabled);
   const securityAlertsEnabled = usePreferencesStore(
@@ -37,9 +42,7 @@ export default function NotificationsScreen() {
   );
 
   const [permissionStatus, setPermissionStatus] = useState<Notifications.PermissionStatus | null>(null);
-  const [pushAlerts, setPushAlerts] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [testing, setTesting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -48,7 +51,6 @@ export default function NotificationsScreen() {
         const perms = await Notifications.getPermissionsAsync();
         if (active) {
           setPermissionStatus(perms.status);
-          setPushAlerts(perms.status === 'granted');
         }
       } catch (err) {
         // Native module not available (Expo Go) — show undetermined state
@@ -61,6 +63,9 @@ export default function NotificationsScreen() {
     };
   }, []);
 
+  const isGranted = permissionStatus === Notifications.PermissionStatus.GRANTED;
+  const pushAlertsActive = pushNotificationsEnabled && isGranted;
+
   const handleTogglePush = async (value: boolean) => {
     haptics.tap();
     setLoading(true);
@@ -69,14 +74,14 @@ export default function NotificationsScreen() {
         const result = await registerPushToken();
         if (result.success) {
           setPermissionStatus(Notifications.PermissionStatus.GRANTED);
-          setPushAlerts(true);
+          setPushNotificationsEnabled(true);
           modal.alert(
             'Notifications Enabled',
-            'You will now receive real-time USDC deposit & transaction alerts.',
+            'You will now receive real-time deposit & transaction alerts.',
             'success'
           );
         } else {
-          setPushAlerts(false);
+          setPushNotificationsEnabled(false);
           modal.show({
             title: 'Notifications Blocked',
             description:
@@ -85,14 +90,14 @@ export default function NotificationsScreen() {
             primaryText: 'Open Settings',
             onPrimaryPress: () => {
               modal.hide();
-              void Linking.openSettings();
+              void Linking.openSettings().catch(() => {});
             },
             secondaryText: 'Not now',
             onSecondaryPress: () => modal.hide()
           });
         }
       } else {
-        setPushAlerts(false);
+        setPushNotificationsEnabled(false);
         modal.alert('Notifications Paused', 'You can re-enable push notifications at any time.', 'info');
       }
     } finally {
@@ -100,47 +105,6 @@ export default function NotificationsScreen() {
     }
   };
 
-  const handleTestNotification = async () => {
-    haptics.tap();
-    setTesting(true);
-    try {
-      // 1. Local notification
-      await triggerLocalTestNotification(
-        'Kudi Push Active',
-        'Test notification received! Deposit & spend alerts are working.'
-      );
-
-      // 2. Server notification test call
-      try {
-        await fetch(`${API_BASE_URL}/api/v1/auth/test-notification`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: 'Server Push Test',
-            body: 'Live push notification sent from Kudi API backend.'
-          })
-        });
-      } catch {
-        // Fallback — local notification already delivered
-      }
-
-      modal.alert(
-        'Test Notification Sent',
-        'Check your device top banner or notification drawer.',
-        'success'
-      );
-    } catch (err: any) {
-      modal.alert(
-        'Could Not Send Test',
-        err?.message || 'Please verify device notification permissions.',
-        'error'
-      );
-    } finally {
-      setTesting(false);
-    }
-  };
-
-  const isGranted = permissionStatus === Notifications.PermissionStatus.GRANTED;
   const tileTint = hexToRgba(palette.text, 0.07);
   const switchTrack = { false: hexToRgba(palette.text, 0.15), true: palette.success };
 
@@ -154,7 +118,7 @@ export default function NotificationsScreen() {
             router.back();
           }}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,
@@ -176,11 +140,11 @@ export default function NotificationsScreen() {
                 style={[
                   styles.iconTile,
                   {
-                    backgroundColor: hexToRgba(isGranted ? palette.success : palette.error, 0.14)
+                    backgroundColor: hexToRgba(pushAlertsActive ? palette.success : palette.error, 0.14)
                   }
                 ]}
               >
-                {isGranted ? (
+                {pushAlertsActive ? (
                   <Bell size={22} color={palette.success} strokeWidth={2} />
                 ) : (
                   <BellOff size={22} color={palette.error} strokeWidth={2} />
@@ -189,28 +153,27 @@ export default function NotificationsScreen() {
               <View
                 style={[
                   styles.statusPill,
-                  { backgroundColor: hexToRgba(isGranted ? palette.success : palette.error, 0.14) }
+                  { backgroundColor: hexToRgba(pushAlertsActive ? palette.success : palette.error, 0.14) }
                 ]}
               >
                 <View
-                  style={[styles.statusDot, { backgroundColor: isGranted ? palette.success : palette.error }]}
+                  style={[styles.statusDot, { backgroundColor: pushAlertsActive ? palette.success : palette.error }]}
                 />
                 <Text
                   style={[
                     Typography.title3,
-                    { color: isGranted ? palette.success : palette.error, fontSize: 10 }
+                    { color: pushAlertsActive ? palette.success : palette.error, fontSize: 10 }
                   ]}
                 >
-                  {isGranted ? 'Active' : 'Disabled'}
+                  {pushAlertsActive ? 'Active' : isGranted ? 'Paused' : 'Disabled'}
                 </Text>
               </View>
             </View>
             <Text style={[Typography.title3, { color: palette.text, marginTop: 14 }]}>
               Real-Time Push Alerts
             </Text>
-            <Text style={[Typography.title3, { color: hexToRgba(palette.text, 0.55), marginTop: 4, lineHeight: 14, fontSize: 12 }]}>
-              Get instant mobile alerts for incoming Solana/Monad USDC deposits, virtual card
-              spends, and identity verification.
+            <Text style={[Typography.title3, { color: hexToRgba(palette.text, 0.55), marginTop: 4, lineHeight: 16, fontSize: 12 }]}>
+              Get instant mobile alerts for incoming crypto deposits, bank payouts, virtual account updates, and identity verification.
             </Text>
           </View>
         </EnterSection>
@@ -234,7 +197,7 @@ export default function NotificationsScreen() {
                   <ActivityIndicator size="small" color={palette.success} />
                 ) : (
                   <Switch
-                    value={pushAlerts}
+                    value={pushAlertsActive}
                     onValueChange={handleTogglePush}
                     trackColor={switchTrack}
                     thumbColor="#FFFFFF"
@@ -255,10 +218,10 @@ export default function NotificationsScreen() {
               <View style={styles.row}>
                 <View style={styles.rowCopy}>
                   <Text style={[Typography.currencySub, { color: palette.text }]}>
-                    USDC Deposit & Payout Alerts
+                    Deposit & Payout Alerts
                   </Text>
                   <Text style={[Typography.title3, { color: hexToRgba(palette.text, 0.5), fontSize: 11, lineHeight: 14 }]}>
-                    Alerts when deposits land on Solana Devnet or payouts settle
+                    Alerts when deposits land or bank payouts settle
                   </Text>
                 </View>
                 <Switch
@@ -295,36 +258,8 @@ export default function NotificationsScreen() {
           </View>
         </EnterSection>
 
-        {/* ── Test ── */}
-        <EnterSection index={3}>
-          <View style={styles.group}>
-            <Text style={[styles.groupLabel, { color: hexToRgba(palette.text, 0.45) }]}>TEST</Text>
-            <Pressable
-              onPress={handleTestNotification}
-              disabled={testing}
-              accessibilityRole="button"
-              style={({ pressed }) => [
-                styles.primaryBtn,
-                { backgroundColor: palette.text },
-                (testing || pressed) && { opacity: 0.9 }
-              ]}
-            >
-              {testing ? (
-                <ActivityIndicator color={palette.bg} />
-              ) : (
-                <>
-                  <Send size={17} color={palette.bg} />
-                  <Text style={[Typography.currencySub, { color: palette.bg }]}>
-                    Send Test Push Notification
-                  </Text>
-                </>
-              )}
-            </Pressable>
-          </View>
-        </EnterSection>
-
         {/* ── System info ── */}
-        <EnterSection index={4}>
+        <EnterSection index={3}>
           <View style={[styles.infoRow, { backgroundColor: palette.card, borderColor: palette.border }]}>
             <Info size={17} color={palette.textSecondary} strokeWidth={1.9} />
             <Text style={[Typography.footnote, { color: hexToRgba(palette.text, 0.55), flex: 1 }]}>
@@ -424,14 +359,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center'
   },
   rowCopy: { flex: 1 },
-  primaryBtn: {
-    height: 52,
-    borderRadius: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8
-  },
   infoRow: {
     flexDirection: 'row',
     padding: 14,

@@ -166,9 +166,15 @@ export async function lookupDojahSession(referenceId: string): Promise<SessionCh
     throw new Error('Dojah is not configured (DOJAH_API_KEY / DOJAH_APP_ID missing)');
   }
 
-  const res = await axios.get('https://api.dojah.io/api/v1/kyc/verification', {
+  const dojahKey = (process.env.DOJAH_API_KEY || '').trim();
+  const dojahBaseUrl = (
+    process.env.DOJAH_BASE_URL ||
+    (dojahKey.startsWith('test_') ? 'https://sandbox.dojah.io' : 'https://api.dojah.io')
+  ).replace(/\/$/, '');
+
+  const res = await axios.get(`${dojahBaseUrl}/api/v1/kyc/verification`, {
     params: { reference_id: referenceId },
-    headers: { Authorization: process.env.DOJAH_API_KEY, AppId: process.env.DOJAH_APP_ID },
+    headers: { Authorization: dojahKey, AppId: process.env.DOJAH_APP_ID },
     validateStatus: () => true,
     timeout: 15_000
   });

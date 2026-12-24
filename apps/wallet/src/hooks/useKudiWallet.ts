@@ -1,9 +1,11 @@
 import { useState, useRef, useEffect } from 'react';
+import { create } from 'zustand';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { TabType } from '../components/TabBar';
 import { useAuthStore } from '../store/auth.store';
+import { usePreferencesStore } from '../store/preferences.store';
 import { useChainsStore, findChain } from '../store/chains.store';
-import { sdk, API_BASE_URL } from '../lib/sdk';
+import { sdk, authorizedApiFetch } from '../lib/sdk';
 import { socket } from '../lib/socket';
 
 type CryptoWithdrawalStatus = 'PENDING' | 'BROADCAST' | 'CONFIRMED' | 'FAILED' | 'CANCELLED';
@@ -18,29 +20,61 @@ interface CryptoSendResult {
   newBalanceUSDC: string;
 }
 
-export function useKudiWallet() {
+export interface DepositNotificationPayload {
+  amountUSDC: number;
+  chain: string;
+  txHash?: string;
+}
+
+const useDepositNoticeStore = create<{
+  depositNotification: DepositNotificationPayload | null;
+  setDepositNotification: (payload: DepositNotificationPayload | null) => void;
+}>()((set) => ({
+  depositNotification: null,
+  setDepositNotification: (depositNotification) => set({ depositNotification }),
+}));
+
+// Singleton guards so Socket.io listeners and push token registration never
+// duplicate even if re-rendered or mounted across multiple screens.
+let activeRealtimeUserId: string | null = null;
+let lastPushRegisteredUserId: string | null = null;
+
+/**
+ * Mounts Socket.io realtime wallet listeners and registers the Expo push token
+ * ONCE per authenticated user session. Call this exclusively from `app/_layout.tsx`.
+ */
+export function useWalletRealtimeSync() {
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<TabType>('home');
-  const user = useAuthStore((s) => s.user);
-  const userId = user?.id || '';
+  const userId = useAuthStore((s) => s.user?.id || '');
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const pushNotificationsEnabled = usePreferencesStore((s) => s.pushNotificationsEnabled);
+  const prefsLoading = usePreferencesStore((s) => s.isLoading);
 
-  const [spendSuccess, setSpendSuccess] = useState<string | null>(null);
-  const [cryptoSendResult, setCryptoSendResult] = useState<CryptoSendResult | null>(null);
-  const [depositNotification, setDepositNotification] = useState<{
-    amountUSDC: number;
-    chain: string;
-    txHash?: string;
-  } | null>(null);
-  const cryptoPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  // Real-time deposit notification & instant balance query invalidation via Socket.io
   useEffect(() => {
-    if (!userId) return;
+    if (!isAuthenticated || !userId) {
+      lastPushRegisteredUserId = null;
+      return;
+    }
+    if (prefsLoading || !pushNotificationsEnabled) return;
+    if (lastPushRegisteredUserId === userId) return;
 
-    // Register Expo Push Token on app launch / login
-    import('../lib/notifications').then(({ registerPushToken }) => {
-      registerPushToken(userId).catch(err => console.warn('[PushToken] Registration error:', err));
+    lastPushRegisteredUserId = userId;
+    void import('../lib/notifications').then(({ registerPushToken }) => {
+      registerPushToken(userId).catch((err) => {
+        console.warn('[PushToken] Registration error:', err);
+      });
     });
+  }, [isAuthenticated, userId, pushNotificationsEnabled, prefsLoading]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !userId) {
+      activeRealtimeUserId = null;
+      return;
+    }
+    if (activeRealtimeUserId === userId) return;
+    activeRealtimeUserId = userId;
+
+    let bannerTimeout: ReturnType<typeof setTimeout> | null = null;
 
     const handleDepositReceived = (data: any) => {
       console.log('💰 [Socket] Deposit Received event:', data);
@@ -51,7 +85,7 @@ export function useKudiWallet() {
           if (!oldData) return { balanceUSDC: String(data.newBalanceUSDC) };
           return {
             ...oldData,
-            balanceUSDC: String(data.newBalanceUSDC)
+            balanceUSDC: String(data.newBalanceUSDC),
           };
         });
       }
@@ -66,33 +100,38 @@ export function useKudiWallet() {
         const matchedChain = !isFiat ? findChain(useChainsStore.getState().chains, data.chain) : undefined;
         const chainTitle = isFiat
           ? 'Bank Transfer'
-          : matchedChain?.name || (data.chain === 'monad' ? 'Monad Testnet' : 'Solana Network');
+          : matchedChain?.name || (data.chain === 'monad' ? 'Monad' : data.chain === 'stellar' ? 'Stellar' : 'Solana Network');
         const tokenLabel = matchedChain?.tokenSymbol || (data.chain === 'monad' ? 'AUSD' : 'USDC');
-        setDepositNotification({
+        useDepositNoticeStore.getState().setDepositNotification({
           amountUSDC: Number(data.amountUSDC),
           chain: isFiat ? 'ngn' : (data.chain || 'solana'),
-          txHash: data.txHash || data.reference
+          txHash: data.txHash || data.reference,
         });
 
         const bannerBody = isFiat
           ? `+₦${Math.round(Number(data.amountNGN)).toLocaleString('en-NG')} (+${Number(data.amountUSDC).toFixed(2)} USDC) received via bank transfer. Balance updated.`
           : `+${Number(data.amountUSDC).toFixed(2)} ${tokenLabel} landed on ${chainTitle}. Balance updated.`;
 
-        // Trigger top-of-screen local push banner when app is in foreground
-        import('../lib/notifications').then(({ triggerLocalTestNotification }) => {
-          triggerLocalTestNotification('Deposit Received', bannerBody).catch(() => { });
-        });
+        const prefs = usePreferencesStore.getState();
+        if (prefs.pushNotificationsEnabled && prefs.txAlertsEnabled) {
+          void import('../lib/notifications').then(({ triggerLocalTestNotification }) => {
+            triggerLocalTestNotification('Deposit Received', bannerBody).catch(() => {});
+          });
+        }
 
-        setTimeout(() => setDepositNotification(null), 6000);
+        if (bannerTimeout) clearTimeout(bannerTimeout);
+        bannerTimeout = setTimeout(() => {
+          useDepositNoticeStore.getState().setDepositNotification(null);
+        }, 6000);
       }
     };
 
     const handleVirtualAccountReady = (data: any) => {
       const currency = String(data?.currency || '').toUpperCase();
-      queryClient.refetchQueries({ queryKey: ['virtual-accounts', userId] });
+      queryClient.refetchQueries({ queryKey: ['virtualAccounts', userId] });
       queryClient.refetchQueries({ queryKey: ['notifications', userId] });
-      if (currency) {
-        import('../lib/notifications').then(({ triggerLocalTestNotification }) => {
+      if (currency && usePreferencesStore.getState().pushNotificationsEnabled) {
+        void import('../lib/notifications').then(({ triggerLocalTestNotification }) => {
           triggerLocalTestNotification(
             `Your ${currency} Account is Ready`,
             `Your ${currency} virtual account is active. You can now receive ${currency} transfers.`
@@ -105,10 +144,36 @@ export function useKudiWallet() {
     socket.on('virtual_account:ready', handleVirtualAccountReady);
 
     return () => {
+      if (bannerTimeout) clearTimeout(bannerTimeout);
       socket.off('deposit:received', handleDepositReceived);
       socket.off('virtual_account:ready', handleVirtualAccountReady);
+      if (activeRealtimeUserId === userId) {
+        activeRealtimeUserId = null;
+      }
     };
-  }, [userId, queryClient]);
+  }, [isAuthenticated, userId, queryClient]);
+}
+
+export function useKudiWallet() {
+  const queryClient = useQueryClient();
+  const [activeTab, setActiveTab] = useState<TabType>('home');
+  const user = useAuthStore((s) => s.user);
+  const userId = user?.id || '';
+
+  const [spendSuccess, setSpendSuccess] = useState<string | null>(null);
+  const [cryptoSendResult, setCryptoSendResult] = useState<CryptoSendResult | null>(null);
+  const depositNotification = useDepositNoticeStore((s) => s.depositNotification);
+  const cryptoPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  // Clean up any active withdrawal polling timer when the consumer unmounts
+  useEffect(() => {
+    return () => {
+      if (cryptoPollRef.current) {
+        clearInterval(cryptoPollRef.current);
+        cryptoPollRef.current = null;
+      }
+    };
+  }, []);
 
   // Fetch live user balance from API
   const balanceQuery = useQuery({
@@ -170,6 +235,10 @@ export function useKudiWallet() {
     GBP: Number(rawRates.GBP ?? 0.79),
     NGN: rateNGN,
   };
+  const dailyLimitNGN =
+    typeof (balanceQuery.data as any)?.dailyLimitNGN === 'number'
+      ? Number((balanceQuery.data as any).dailyLimitNGN)
+      : undefined;
   const transactions = transactionsQuery.data || [];
 
   const resolveAccount = async (accountNumber: string, bankCode: string): Promise<string | null> => {
@@ -296,8 +365,10 @@ export function useKudiWallet() {
             statusRes.data.status === 'FAILED' ||
             statusRes.data.status === 'CANCELLED'
           ) {
-            clearInterval(cryptoPollRef.current!);
-            cryptoPollRef.current = null;
+            if (cryptoPollRef.current) {
+              clearInterval(cryptoPollRef.current);
+              cryptoPollRef.current = null;
+            }
             queryClient.invalidateQueries({ queryKey: ['balance'] });
             queryClient.invalidateQueries({ queryKey: ['transactions'] });
           }
@@ -312,32 +383,25 @@ export function useKudiWallet() {
 
   const triggerRescan = async () => {
     try {
-      await fetch(`${API_BASE_URL}/api/v1/deposits/rescan`, { method: 'POST' });
-      await queryClient.refetchQueries({ queryKey: ['balance', userId] });
-      await queryClient.refetchQueries({ queryKey: ['transactions', userId] });
+      await Promise.all([
+        queryClient.refetchQueries({ queryKey: ['balance', userId] }),
+        queryClient.refetchQueries({ queryKey: ['transactions', userId] }),
+      ]);
     } catch {
       // Ignore transient errors
     }
   };
 
-  const authHeaders = (): Record<string, string> => {
-    const token = useAuthStore.getState().accessToken;
-    return {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    };
-  };
-
   const convertCurrency = async (
     fromAsset: 'USDC' | 'NGN' | 'USD' | 'GBP' | 'EUR',
     toAsset: 'USDC' | 'NGN' | 'USD' | 'GBP' | 'EUR',
-    amount: number
+    amount: number,
+    pin?: string
   ): Promise<{ success: boolean; toAmount?: number; rate?: number; reference?: string; message?: string }> => {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/convert`, {
+      const res = await authorizedApiFetch('/api/v1/convert', {
         method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ fromAsset, toAsset, amount }),
+        body: JSON.stringify({ fromAsset, toAsset, amount, ...(pin ? { pin } : {}) }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
@@ -361,16 +425,18 @@ export function useKudiWallet() {
   ): Promise<{ success: boolean; account?: any; message?: string }> => {
     if (!userId) return { success: false, message: 'Sign in required' };
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/users/${encodeURIComponent(userId)}/virtual-accounts/global`, {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ currency }),
-      });
+      const res = await authorizedApiFetch(
+        `/api/v1/users/${encodeURIComponent(userId)}/virtual-accounts/global`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ currency }),
+        }
+      );
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
         return { success: false, message: json?.message || json?.error?.message || `Could not provision ${currency} account` };
       }
-      await queryClient.invalidateQueries({ queryKey: ['virtual-accounts', userId] });
+      await queryClient.invalidateQueries({ queryKey: ['virtualAccounts', userId] });
       return { success: true, account: json?.data?.account };
     } catch (err: any) {
       return { success: false, message: err?.message || 'Network error' };
@@ -392,9 +458,8 @@ export function useKudiWallet() {
     pin: string;
   }): Promise<{ success: boolean; status?: string; reference?: string; provider?: string; message?: string; code?: string }> => {
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/payout/global`, {
+      const res = await authorizedApiFetch('/api/v1/payout/global', {
         method: 'POST',
-        headers: authHeaders(),
         body: JSON.stringify(payload),
       });
       const json = await res.json().catch(() => null);
@@ -426,6 +491,7 @@ export function useKudiWallet() {
     balances,
     fxRates,
     rateNGN,
+    dailyLimitNGN,
     transactions,
     isBalanceLoading: balanceQuery.isLoading,
     isTransactionsLoading: transactionsQuery.isLoading,

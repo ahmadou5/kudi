@@ -11,6 +11,8 @@ import {
   Briefcase,
   LifeBuoy,
   Settings2,
+  Scale,
+  Terminal,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -81,9 +83,17 @@ export const NAV_ITEMS: NavItem[] = [
   {
     href: '/wallet',
     label: 'Payout Rails',
-    description: 'Bachs & Squad float pools and failover router',
+    description: 'Monnify, Bachs & Squad float pools and failover router',
     group: 'TREASURY',
     Icon: Landmark,
+    exact: false,
+  },
+  {
+    href: '/reconciliation',
+    label: 'Reconciliation',
+    description: 'Crypto deposits vs fiat payouts, mismatch delta & CSV audit',
+    group: 'TREASURY',
+    Icon: Scale,
     exact: false,
   },
   {
@@ -118,6 +128,14 @@ export const NAV_ITEMS: NavItem[] = [
     Icon: Briefcase,
     exact: false,
     badgeKey: 'careers',
+  },
+  {
+    href: '/system',
+    label: 'Server Health',
+    description: 'Live VPS health, PM2 processes, worker heartbeats & logs',
+    group: 'SYSTEM',
+    Icon: Terminal,
+    exact: false,
   },
   {
     href: '/settings',

@@ -399,6 +399,10 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
               <View style={[styles.chainBadgeOverlay, { backgroundColor: palette.bg, borderColor: palette.card }]}>
                 <ChainLogo chain={detectedChain} size={14} />
               </View>
+            ) : isConvert ? (
+              <View style={[styles.directionOverlay, { backgroundColor: palette.primary, borderColor: palette.card }]}>
+                <ArrowLeftRight size={9} color={readableInk(palette.primary)} />
+              </View>
             ) : (
               <View style={[styles.directionOverlay, { backgroundColor: isDeposit ? palette.success : palette.error, borderColor: palette.card }]}>
                 {isDeposit ? (
@@ -451,7 +455,9 @@ export const TransactionCard: React.FC<TransactionCardProps> = ({ item, onPress,
           </Text>
           {!!item.secondaryAmount && (
             <Text style={[Typography.currencySub, { color: palette.textSecondary, fontSize: 11 }]}>
-              {item.secondaryAmount.startsWith('Via') ? item.secondaryAmount : `Via ${item.secondaryAmount}`}
+              {item.secondaryAmount.startsWith('Via') || item.secondaryAmount.startsWith('≈') || item.secondaryAmount.startsWith('From')
+                ? item.secondaryAmount
+                : `Via ${item.secondaryAmount}`}
             </Text>
           )}
         </View>

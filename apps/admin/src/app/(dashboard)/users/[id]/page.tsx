@@ -8,11 +8,14 @@ import {
   updateUserRole,
   updateUserStatus,
   submitKycDecision,
+  loadRateEngineState,
+  loadSystemSettings,
   AdminUser,
 } from '@/lib/admin-data';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { BlobatarAvatar } from '@/components/ui/BlobatarAvatar';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Sparkline } from '@/components/ui/charts';
@@ -38,24 +41,55 @@ import {
   Landmark,
   Receipt,
   ArrowUpRight,
+  UserX,
 } from 'lucide-react';
 
 export default function UserDetailPage() {
   const params = useParams();
   const userId = params?.id as string;
   const [user, setUser] = useState<AdminUser | null>(null);
+  const [liveFxRate, setLiveFxRate] = useState<number>(0);
+  const [dailyLimits, setDailyLimits] = useState<{ tier1: number; tier2: number }>({
+    tier1: 50000,
+    tier2: 5000000,
+  });
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [activityTab, setActivityTab] = useState<'spends' | 'withdrawals' | 'deposits' | 'ledger'>('spends');
-  const [confirmFreezeOpen, setConfirmFreezeOpen] = useState(false);
+  const [statusModalOpen, setStatusModalOpen] = useState(false);
+  const [targetStatus, setTargetStatus] = useState<'ACTIVE' | 'FROZEN' | 'SUSPENDED'>('FROZEN');
+  const [statusReason, setStatusReason] = useState('');
 
   const refreshUser = useCallback(async () => {
     setLoading(true);
-    const data = await getUserDetail(userId);
-    setUser(data);
-    setLoading(false);
+    setLoadError(null);
+    try {
+      const [data, rateData, settingsData] = await Promise.all([
+        getUserDetail(userId),
+        loadRateEngineState(),
+        loadSystemSettings(),
+      ]);
+      setUser(data);
+      if (data?.liveRateNGN && data.liveRateNGN > 0) {
+        setLiveFxRate(data.liveRateNGN);
+      } else if (rateData?.currentRateNGN && rateData.currentRateNGN > 0) {
+        setLiveFxRate(rateData.currentRateNGN);
+      } else {
+        setLiveFxRate(0);
+      }
+      setDailyLimits({
+        tier1: settingsData?.tier1DailyLimitNGN ?? 50000,
+        tier2: settingsData?.maxDailySpendLimitNGN ?? 5000000,
+      });
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to load customer account');
+      setUser(null);
+    } finally {
+      setLoading(false);
+    }
   }, [userId]);
 
   useEffect(() => {
@@ -99,16 +133,22 @@ export default function UserDetailPage() {
     setBusy(false);
   };
 
-  const handleToggleFreeze = async () => {
+  const openStatusModal = (initialStatus: 'ACTIVE' | 'FROZEN' | 'SUSPENDED') => {
+    setTargetStatus(initialStatus);
+    setStatusReason('');
+    setStatusModalOpen(true);
+  };
+
+  const handleConfirmStatusUpdate = async () => {
     if (!user) return;
-    const nextStatus = user.status === 'FROZEN' ? 'ACTIVE' : 'FROZEN';
     setBusy(true);
     setActionError(null);
     setActionNotice(null);
     try {
-      const res = await updateUserStatus(user.id, nextStatus);
+      const res = await updateUserStatus(user.id, targetStatus, statusReason.trim() || undefined);
       setUser({ ...user, status: res.status });
-      setConfirmFreezeOpen(false);
+      setStatusModalOpen(false);
+      setStatusReason('');
       setActionNotice(`Account status changed to ${res.status} and recorded in audit log.`);
       setTimeout(() => setActionNotice(null), 4000);
     } catch (err) {
@@ -118,7 +158,7 @@ export default function UserDetailPage() {
     }
   };
 
-  if (loading || !user) {
+  if (loading) {
     return (
       <div className="space-y-6 pb-12" aria-busy="true" aria-label="Loading customer profile">
         <div className="flex items-center justify-between">
@@ -146,20 +186,59 @@ export default function UserDetailPage() {
     );
   }
 
-  const liveRate = user.liveRateNGN && user.liveRateNGN > 0 ? user.liveRateNGN : 1585.5;
-  const isFrozen = user.status === 'FROZEN' || user.status === 'SUSPENDED';
+  if (!user) {
+    return (
+      <PageReveal className="space-y-6 pb-12">
+        <Link
+          href="/users"
+          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground font-bold transition-colors"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>Back to Users Directory</span>
+        </Link>
+        <Card>
+          <EmptyState
+            icon={UserX}
+            title="Customer Account Not Found"
+            description={
+              loadError ||
+              `No customer profile was found for ID "${userId}". The account may have been removed or the API may be unreachable.`
+            }
+            action={
+              <div className="flex items-center gap-2">
+                <Link href="/users">
+                  <Button variant="primary" size="sm">
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>Back to Users</span>
+                  </Button>
+                </Link>
+                <Button variant="outline" size="sm" onClick={() => void refreshUser()}>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Retry</span>
+                </Button>
+              </div>
+            }
+          />
+        </Card>
+      </PageReveal>
+    );
+  }
 
-  // Derive float balance mini-trend from ledger history or balance fallback
+  const liveRate = liveFxRate;
+  const isRestricted = user.status === 'FROZEN' || user.status === 'SUSPENDED';
+
+  // Only render float sparkline when genuine ledger history exists (>= 2 entries)
   const floatTrend =
     user.recentLedger && user.recentLedger.length >= 2
       ? [...user.recentLedger].reverse().map((l) => l.resultingBalanceUSDC)
-      : [
-          Math.max(0, user.balanceUSDC * 0.65),
-          Math.max(0, user.balanceUSDC * 0.85),
-          Math.max(0, user.balanceUSDC * 0.72),
-          Math.max(0, user.balanceUSDC * 1.1),
-          user.balanceUSDC,
-        ];
+      : null;
+
+  const userDailyLimitNGN =
+    user.kycTier === 'TIER_2'
+      ? dailyLimits.tier2
+      : user.kycTier === 'TIER_1'
+        ? dailyLimits.tier1
+        : 0;
 
   return (
     <PageReveal className="space-y-6 pb-12 min-w-0">
@@ -216,7 +295,7 @@ export default function UserDetailPage() {
                   <Badge variant={user.role === 'ADMIN' ? 'warning' : 'silver'}>
                     {user.role || 'USER'}
                   </Badge>
-                  <Badge dot variant={isFrozen ? 'destructive' : 'success'}>
+                  <Badge dot variant={isRestricted ? 'destructive' : 'success'}>
                     {user.status || 'ACTIVE'}
                   </Badge>
                   <Badge dot variant={user.kycStatus === 'VERIFIED' ? 'success' : 'warning'}>
@@ -272,20 +351,20 @@ export default function UserDetailPage() {
               <div className="h-5 w-px bg-border mx-1 hidden sm:block" />
 
               <Button
-                variant={isFrozen ? 'primary' : 'destructive'}
+                variant={isRestricted ? 'primary' : 'destructive'}
                 size="sm"
                 disabled={busy}
-                onClick={() => setConfirmFreezeOpen(true)}
+                onClick={() => openStatusModal(isRestricted ? 'ACTIVE' : 'FROZEN')}
               >
-                {isFrozen ? (
+                {isRestricted ? (
                   <>
                     <Unlock className="h-3.5 w-3.5" />
-                    <span>Unfreeze</span>
+                    <span>Manage Status</span>
                   </>
                 ) : (
                   <>
                     <Lock className="h-3.5 w-3.5" />
-                    <span>Freeze Account</span>
+                    <span>Freeze / Suspend</span>
                   </>
                 )}
               </Button>
@@ -305,16 +384,20 @@ export default function UserDetailPage() {
               <p className="font-mono text-[22px] font-bold text-foreground leading-none tabular-nums">
                 {formatUSDC(user.balanceUSDC)} USDC
               </p>
-              <Sparkline
-                data={floatTrend}
-                tone="success"
-                width={52}
-                height={20}
-                label="User float balance mini-trend"
-              />
+              {floatTrend && (
+                <Sparkline
+                  data={floatTrend}
+                  tone="success"
+                  width={52}
+                  height={20}
+                  label="User float balance mini-trend"
+                />
+              )}
             </div>
             <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
-              ≈ {formatNGN(user.balanceUSDC * liveRate)} (@ {formatNGN(liveRate, { decimals: 2 })})
+              {liveRate > 0
+                ? `≈ ${formatNGN(user.balanceUSDC * liveRate)} (@ ${formatNGN(liveRate, { decimals: 2 })})`
+                : 'Live FX rate unavailable'}
             </span>
           </div>
 
@@ -335,11 +418,7 @@ export default function UserDetailPage() {
               Daily Transfer Limit
             </span>
             <p className="font-mono text-[22px] font-bold text-foreground leading-none tabular-nums">
-              {user.kycTier === 'TIER_2'
-                ? '₦5,000,000'
-                : user.kycTier === 'TIER_1'
-                  ? '₦50,000'
-                  : '₦0'}
+              {formatNGN(userDailyLimitNGN)}
             </p>
             <span className="text-[11px] font-mono text-muted-foreground">
               Enforced via SEC/CBN KYC tiers
@@ -748,34 +827,80 @@ export default function UserDetailPage() {
         </Card>
       </StaggerItem>
 
-      {/* Danger Action Confirmation Modal (Freeze / Unfreeze) */}
+      {/* Account Status Management Modal (ACTIVE / FROZEN / SUSPENDED + Reason) */}
       <ModalDialog
-        isOpen={confirmFreezeOpen}
-        onClose={() => setConfirmFreezeOpen(false)}
+        isOpen={statusModalOpen}
+        onClose={() => !busy && setStatusModalOpen(false)}
         maxWidthClass="max-w-md"
-        title={isFrozen ? 'Unfreeze Customer Account?' : 'Freeze Customer Account?'}
+        title="Update Account Status"
         subtitle={`${user.fullName} (${user.email})`}
         footer={
           <>
-            <Button variant="outline" size="sm" onClick={() => setConfirmFreezeOpen(false)}>
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => setStatusModalOpen(false)}>
               Cancel
             </Button>
             <Button
-              variant={isFrozen ? 'primary' : 'destructive'}
+              variant={targetStatus === 'ACTIVE' ? 'primary' : 'destructive'}
               size="sm"
               loading={busy}
-              onClick={handleToggleFreeze}
+              onClick={handleConfirmStatusUpdate}
             >
-              {isFrozen ? 'Confirm Unfreeze' : 'Confirm Freeze'}
+              Confirm {targetStatus}
             </Button>
           </>
         }
       >
-        <p className="text-xs text-muted-foreground leading-relaxed">
-          {isFrozen
-            ? 'Re-enabling this account will immediately restore spend payouts and wallet access. This action is recorded in the administrative audit log.'
-            : 'Freezing this account will immediately block outgoing NGN spend payouts and custody withdrawals until manually unfrozen. This action is recorded in the administrative audit log.'}
-        </p>
+        <div className="space-y-4 text-xs">
+          <div className="space-y-1.5">
+            <span className="text-[10.5px] font-mono uppercase tracking-wider text-muted-foreground block">
+              Target Status
+            </span>
+            <div className="grid grid-cols-3 gap-2">
+              {(['ACTIVE', 'FROZEN', 'SUSPENDED'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setTargetStatus(st)}
+                  className={`rounded-lg border px-3 py-2 font-mono text-[11px] font-bold transition-colors cursor-pointer ${
+                    targetStatus === st
+                      ? st === 'ACTIVE'
+                        ? 'border-emerald-600/50 bg-emerald-500/12 text-emerald-800 dark:text-emerald-400'
+                        : 'border-destructive/50 bg-destructive/12 text-red-700 dark:text-destructive'
+                      : 'border-border bg-muted/30 text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="user-status-reason"
+              className="text-[10.5px] font-mono uppercase tracking-wider text-muted-foreground block"
+            >
+              Audit Reason (optional)
+            </label>
+            <Input
+              id="user-status-reason"
+              value={statusReason}
+              onChange={(e) => setStatusReason(e.target.value)}
+              placeholder="e.g., Suspicious velocity alert, customer requested freeze..."
+              disabled={busy}
+            />
+          </div>
+
+          <p className="text-muted-foreground leading-relaxed">
+            {targetStatus === 'ACTIVE'
+              ? 'Restoring this account to ACTIVE immediately re-enables spend payouts and wallet access.'
+              : targetStatus === 'FROZEN'
+                ? 'Freezing this account temporarily blocks outgoing NGN spend payouts and custody withdrawals.'
+                : 'Suspending this account permanently restricts login, payouts, and notifications until manually reinstated.'}{' '}
+            This change is recorded in the administrative audit log.
+          </p>
+        </div>
       </ModalDialog>
     </PageReveal>
   );

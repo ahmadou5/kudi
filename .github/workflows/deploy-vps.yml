@@ -1,0 +1,122 @@
+name: Deploy API & Worker to VPS
+
+on:
+  push:
+    branches:
+      - master
+      - main
+    paths:
+      - 'apps/api/**'
+      - 'apps/worker/**'
+      - 'packages/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'turbo.json'
+      - 'tsconfig.json'
+      - 'ecosystem.config.cjs'
+      - '.github/workflows/deploy-vps.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Sync backend workspace files to VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          rsync -azR \
+            -e "ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=25" \
+            --exclude=node_modules \
+            --exclude=dist \
+            --exclude=.turbo \
+            --exclude=.env \
+            package.json \
+            pnpm-lock.yaml \
+            pnpm-workspace.yaml \
+            turbo.json \
+            tsconfig.json \
+            ecosystem.config.cjs \
+            scripts \
+            deploy \
+            packages \
+            apps/api \
+            apps/worker \
+            "${VPS_USER}@${VPS_HOST}:~/kudi/"
+
+      - name: Build and restart PM2 processes on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=25 "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF'
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          cd ~/kudi
+
+          if [ ! -f ".env" ]; then
+            echo "Error: ~/kudi/.env is missing on VPS."
+            exit 1
+          fi
+
+          echo "==> Installing workspace dependencies for @kudi/api and @kudi/worker"
+          pnpm install --no-frozen-lockfile --ignore-scripts \
+            --filter @kudi/api... \
+            --filter @kudi/worker...
+
+          echo "==> Generating Prisma client"
+          pnpm --filter @kudi/database db:generate
+
+          echo "==> Building @kudi/api and @kudi/worker"
+          pnpm exec turbo run build --concurrency=1 \
+            --filter=@kudi/api... \
+            --filter=@kudi/worker...
+
+          echo "==> Restarting PM2 processes"
+          if pm2 describe kudi-api >/dev/null 2>&1 || pm2 describe kudi-worker >/dev/null 2>&1; then
+            pm2 startOrRestart ecosystem.config.cjs --update-env
+          else
+            pm2 start ecosystem.config.cjs
+          fi
+          pm2 save
+
+          echo "==> Verifying API health"
+          PORT_VALUE="$(grep -E '^PORT=' .env | tail -n1 | cut -d'=' -f2- | tr -d '"' | tr -d "'" || true)"
+          PORT_VALUE="${PORT_VALUE:-4000}"
+
+          for i in $(seq 1 15); do
+            if curl -fsS "http://127.0.0.1:${PORT_VALUE}/api/v1/health" >/dev/null 2>&1; then
+              echo "Deploy complete — API is healthy on 127.0.0.1:${PORT_VALUE}"
+              pm2 status | grep -E "name|kudi-"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Error: API failed health check after restart"
+          pm2 logs kudi-api --nostream --lines 30
+          exit 1
+          EOF
+

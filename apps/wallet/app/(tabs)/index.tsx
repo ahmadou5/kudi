@@ -34,6 +34,7 @@ export default function HomeTab() {
   const {
     balanceUSDC,
     balances,
+    fxRates,
     rateNGN,
     transactions,
     userId,
@@ -47,7 +48,7 @@ export default function HomeTab() {
   const isRefreshing = isBalanceLoading || isTransactionsLoading;
 
   // Map live API transactions using the shared classifier (deposit / send / payout / convert)
-  const formattedTransactions: TransactionData[] = mapApiTransactions(transactions as any, userId, rateNGN);
+  const formattedTransactions: TransactionData[] = mapApiTransactions(transactions as any, userId, rateNGN, fxRates);
 
   const onRefresh = async () => {
     showLoader({ message: 'Refreshing wallet balances & activity...', title: 'KUDI' });
@@ -69,6 +70,7 @@ export default function HomeTab() {
           <BalanceCarousel
             balanceUSDC={balanceUSDC}
             balances={balances}
+            fxRates={fxRates}
             rateNGN={rateNGN}
             depositNotification={depositNotification}
             isLoading={isBalanceLoading && parseFloat(balanceUSDC) === 0}

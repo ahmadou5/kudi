@@ -1,0 +1,13 @@
+# Caddy reverse proxy configuration for Kudi API
+# Install on VPS: sudo cp deploy/Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy
+# Caddy automatically provisions Let's Encrypt TLS and proxies WebSockets (Socket.IO).
+
+api.usekudi.fun {
+    encode gzip zstd
+
+    reverse_proxy 127.0.0.1:4000 {
+        health_uri /api/v1/health
+        health_interval 30s
+        health_timeout 5s
+    }
+}

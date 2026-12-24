@@ -14,9 +14,13 @@ import { ClearJunctionProvider } from './clearJunction';
 export interface GlobalFiatProviderRegistryConfig {
   bridgeApiKey?: string;
   bridgeBaseUrl?: string;
+  bridgeDestinationWalletAddress?: string;
+  bridgeDestinationPaymentRail?: string;
+  bridgeCustomerId?: string;
   bvnkApiKey?: string;
   bvnkApiSecret?: string;
   bvnkBaseUrl?: string;
+  bvnkMerchantId?: string;
   clearJunctionApiKey?: string;
   clearJunctionApiPassword?: string;
   clearJunctionBaseUrl?: string;
@@ -37,8 +41,16 @@ export class GlobalFiatProviderRegistry {
   };
 
   constructor(config: GlobalFiatProviderRegistryConfig = {}) {
-    this.registerProvider(new BridgeProvider(config.bridgeApiKey, config.bridgeBaseUrl));
-    this.registerProvider(new BvnkProvider(config.bvnkApiKey, config.bvnkApiSecret, config.bvnkBaseUrl));
+    this.registerProvider(
+      new BridgeProvider(config.bridgeApiKey, config.bridgeBaseUrl, {
+        destinationWalletAddress: config.bridgeDestinationWalletAddress,
+        destinationPaymentRail: config.bridgeDestinationPaymentRail,
+        defaultCustomerId: config.bridgeCustomerId,
+      })
+    );
+    this.registerProvider(
+      new BvnkProvider(config.bvnkApiKey, config.bvnkApiSecret, config.bvnkBaseUrl, config.bvnkMerchantId)
+    );
     this.registerProvider(
       new ClearJunctionProvider(config.clearJunctionApiKey, config.clearJunctionApiPassword, config.clearJunctionBaseUrl)
     );

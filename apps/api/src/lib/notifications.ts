@@ -1,15 +1,22 @@
-import { Expo, ExpoPushMessage } from 'expo-server-sdk';
+import { Expo, ExpoPushMessage, ExpoPushTicket } from 'expo-server-sdk';
+import { prisma } from '@kudi/database';
 
-const expo = new Expo();
+const expo = new Expo(
+  process.env.EXPO_ACCESS_TOKEN
+    ? { accessToken: process.env.EXPO_ACCESS_TOKEN }
+    : undefined
+);
 
-type NotificationEventType =
+export type NotificationEventType =
   | 'DEPOSIT_RECEIVED'
   | 'SPEND_COMPLETED'
+  | 'PAYOUT_REVERSED'
   | 'KYC_APPROVED'
   | 'KYC_REJECTED'
   | 'BILL_PAYMENT_SUCCESS'
   | 'VIRTUAL_CARD_CREATED'
-  | 'VIRTUAL_ACCOUNT_READY';
+  | 'VIRTUAL_ACCOUNT_READY'
+  | 'SUPPORT_REPLY';
 
 type NotificationPayload = {
   title: string;
@@ -25,6 +32,31 @@ function formatNGN(amount: number) {
   }).format(amount);
 }
 
+async function clearStalePushToken(token: string): Promise<void> {
+  try {
+    await prisma.user.updateMany({
+      where: { expoPushToken: token },
+      data: { expoPushToken: null },
+    });
+    console.warn('[Expo Push] Cleared stale DeviceNotRegistered push token from DB');
+  } catch (err) {
+    console.warn('[Expo Push] Failed to clear stale push token:', err instanceof Error ? err.message : err);
+  }
+}
+
+function handleTicketErrors(messages: ExpoPushMessage[], tickets: ExpoPushTicket[]): void {
+  for (let i = 0; i < tickets.length; i += 1) {
+    const ticket = tickets[i];
+    if (ticket?.status === 'error') {
+      const errorCode = (ticket.details as { error?: string } | undefined)?.error;
+      const to = messages[i]?.to;
+      if (errorCode === 'DeviceNotRegistered' && typeof to === 'string') {
+        void clearStalePushToken(to);
+      }
+    }
+  }
+}
+
 function buildNotificationPayload(type: NotificationEventType, payload: Record<string, unknown>): NotificationPayload {
   const resolveRoute = (fallback: string) =>
     typeof payload.route === 'string' && payload.route.trim().length > 0 ? payload.route.trim() : fallback;
@@ -34,8 +66,18 @@ function buildNotificationPayload(type: NotificationEventType, payload: Record<s
       const amountUSDC = Number(payload.amountUSDC ?? 0);
       const formattedUSDC = Number.isFinite(amountUSDC) ? amountUSDC.toFixed(2) : '0.00';
       const amountNGN = Number(payload.amountNGN ?? 0);
+      const currency = typeof payload.currency === 'string' && payload.currency ? payload.currency.toUpperCase() : '';
+      const fiatAmount = Number(payload.fiatAmount ?? 0);
       const tokenSymbol = typeof payload.tokenSymbol === 'string' && payload.tokenSymbol ? payload.tokenSymbol : 'USDC';
       const chain = typeof payload.chain === 'string' && payload.chain ? payload.chain : '';
+
+      if (currency && ['USD', 'GBP', 'EUR'].includes(currency) && Number.isFinite(fiatAmount) && fiatAmount > 0) {
+        return {
+          title: `${currency} Deposit Received`,
+          body: `You received ${currency} ${fiatAmount.toFixed(2)} into your Kudi ${currency} account.`,
+          data: { type: 'DEPOSIT_RECEIVED', depositKind: 'global_fiat', ...payload, route: resolveRoute('/(tabs)/history') },
+        };
+      }
 
       if (Number.isFinite(amountNGN) && amountNGN > 0) {
         return {
@@ -51,33 +93,52 @@ function buildNotificationPayload(type: NotificationEventType, payload: Record<s
         data: { type: 'DEPOSIT_RECEIVED', depositKind: 'crypto', ...payload, route: resolveRoute('/(tabs)/history') },
       };
     }
-    case 'SPEND_COMPLETED':
+    case 'SPEND_COMPLETED': {
+      const currency = typeof payload.currency === 'string' ? payload.currency.toUpperCase() : 'NGN';
+      const amountLabel =
+        currency === 'NGN'
+          ? formatNGN(Number(payload.amountNGN ?? 0))
+          : `${currency} ${Number(payload.amount ?? payload.amountNGN ?? 0).toFixed(2)}`;
       return {
-        title: 'Instant Payout Completed 🚀',
-        body: `Successfully sent ${formatNGN(Number(payload.amountNGN ?? 0))} to ${payload.recipientAccountName ?? 'recipient'}.`,
+        title: 'Instant Payout Completed',
+        body: `Successfully sent ${amountLabel} to ${payload.recipientAccountName ?? 'recipient'}.`,
         data: { type: 'SPEND_COMPLETED', ...payload, route: resolveRoute('/(tabs)/history') },
       };
+    }
+    case 'PAYOUT_REVERSED': {
+      const amountUSDC = Number(payload.amountUSDC ?? 0);
+      const currency = typeof payload.currency === 'string' ? payload.currency.toUpperCase() : 'NGN';
+      const amountLabel =
+        currency === 'NGN'
+          ? `${formatNGN(Number(payload.amountNGN ?? 0))} (${amountUSDC.toFixed(2)} USDC)`
+          : `${currency} ${Number(payload.amount ?? payload.amountNGN ?? 0).toFixed(2)}`;
+      return {
+        title: 'Payout Reversed — Balance Restored',
+        body: `Your payout of ${amountLabel} could not be completed and has been refunded to your wallet.`,
+        data: { type: 'PAYOUT_REVERSED', ...payload, route: resolveRoute('/(tabs)/history') },
+      };
+    }
     case 'KYC_APPROVED':
       return {
-        title: 'KYC Verified ✅',
-        body: `Congratulations! Your identity has been verified and your dedicated Virtual Account is ready.`,
+        title: 'KYC Verified',
+        body: `Your identity has been verified${payload.tier ? ` (${String(payload.tier).replace('_', ' ')})` : ''} and higher limits are now active.`,
         data: { type: 'KYC_APPROVED', ...payload, route: resolveRoute('/kyc') },
       };
     case 'KYC_REJECTED':
       return {
-        title: 'KYC Action Required ⚠️',
+        title: 'KYC Action Required',
         body: `Your identity verification could not be completed. Reason: ${payload.reason ?? 'Verification issue'}.`,
         data: { type: 'KYC_REJECTED', ...payload, route: resolveRoute('/kyc') },
       };
     case 'BILL_PAYMENT_SUCCESS':
       return {
-        title: 'Bill Payment Successful ⚡',
+        title: 'Bill Payment Successful',
         body: `Your ${payload.billType ?? 'utility'} payment of ${formatNGN(Number(payload.amountNGN ?? 0))} was completed.`,
         data: { type: 'BILL_PAYMENT_SUCCESS', ...payload, route: resolveRoute('/(tabs)/history') },
       };
     case 'VIRTUAL_CARD_CREATED':
       return {
-        title: 'Virtual Card Issued 💳',
+        title: 'Virtual Card Issued',
         body: `Your virtual card ending in ${payload.last4 ?? '0000'} is active and ready for online spending.`,
         data: payload,
       };
@@ -91,18 +152,33 @@ function buildNotificationPayload(type: NotificationEventType, payload: Record<s
         data: { type: 'VIRTUAL_ACCOUNT_READY', ...payload, route: resolveRoute('/(tabs)') },
       };
     }
+    case 'SUPPORT_REPLY': {
+      const ticketNumber = typeof payload.ticketNumber === 'string' ? ` #${payload.ticketNumber}` : '';
+      const preview = typeof payload.body === 'string' && payload.body.trim()
+        ? payload.body.trim().slice(0, 140)
+        : 'Kudi Support replied to your ticket.';
+      return {
+        title: `Support Reply${ticketNumber}`,
+        body: preview,
+        data: { type: 'SUPPORT_REPLY', ...payload, route: resolveRoute('/settings/support') },
+      };
+    }
     default:
       return {
-        title: 'Kudi Update 🔔',
-        body: 'You have a new transaction update on Kudi.',
+        title: 'Kudi Update',
+        body: 'You have a new update on Kudi.',
         data: payload,
       };
   }
 }
 
-export async function sendPushNotification(expoPushToken: string, type: NotificationEventType, payloadData: Record<string, unknown>) {
+export async function sendPushNotification(
+  expoPushToken: string,
+  type: NotificationEventType,
+  payloadData: Record<string, unknown>
+) {
   if (!Expo.isExpoPushToken(expoPushToken)) {
-    console.warn(`[Expo Push] Invalid Expo push token: ${expoPushToken}`);
+    console.warn(`[Expo Push] Invalid Expo push token`);
     return { success: false, error: 'INVALID_PUSH_TOKEN' };
   }
 
@@ -121,9 +197,10 @@ export async function sendPushNotification(expoPushToken: string, type: Notifica
 
   try {
     const chunks = expo.chunkPushNotifications(messages);
-    const tickets = [];
+    const tickets: ExpoPushTicket[] = [];
     for (const chunk of chunks) {
       const ticketChunk = await expo.sendPushNotificationsAsync(chunk);
+      handleTicketErrors(chunk, ticketChunk);
       tickets.push(...ticketChunk);
     }
     return { success: true, tickets };
@@ -164,6 +241,7 @@ export async function sendBulkPushNotifications(
   for (const chunk of chunks) {
     try {
       const ticketChunk = await expo.sendPushNotificationsAsync(chunk);
+      handleTicketErrors(chunk, ticketChunk);
       for (const ticket of ticketChunk) {
         if (ticket.status === 'ok') {
           sent += 1;

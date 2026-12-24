@@ -8,11 +8,17 @@ interface UserProfileData {
     privyUserId?: string;
     email?: string;
     phoneNumber?: string;
+    fullName?: string;
+    username?: string;
+    avatarUrl?: string;
     kycStatus?: string;
     kycTier?: string;
+    hasPin?: boolean;
   };
   balanceUSDC: number;
   balanceNGN: number;
+  dailyLimitNGN?: number;
+  singleLimitNGN?: number;
   wallets: Array<{
     chain: string;
     address: string;
@@ -25,6 +31,12 @@ interface UserProfileData {
     bankCode: string;
     currency: string;
     provider: string;
+    routingNumber?: string;
+    iban?: string;
+    bicSwift?: string;
+    bic?: string;
+    sortCode?: string;
+    bankAddress?: string;
   }>;
 }
 
@@ -50,21 +62,39 @@ export function useUserProfile() {
             );
           }
         }
+        // Keep KYC status/tier, hasPin, and avatar synced with fresh server profile
+        const freshUser = profileData.user;
+        const currentUser = useAuthStore.getState().user;
+        if (freshUser && currentUser && currentUser.id === freshUser.id) {
+          const nextKycTier = freshUser.kycTier ?? currentUser.kycTier;
+          const nextKycStatus = freshUser.kycStatus ?? currentUser.kycStatus;
+          const nextHasPin = typeof freshUser.hasPin === 'boolean' ? freshUser.hasPin : currentUser.hasPin;
+          const nextAvatar = freshUser.avatarUrl ?? currentUser.avatarUrl;
+          if (
+            nextKycTier !== currentUser.kycTier ||
+            nextKycStatus !== currentUser.kycStatus ||
+            nextHasPin !== currentUser.hasPin ||
+            nextAvatar !== currentUser.avatarUrl
+          ) {
+            useAuthStore.setState({
+              user: {
+                ...currentUser,
+                kycTier: nextKycTier,
+                kycStatus: nextKycStatus,
+                hasPin: nextHasPin,
+                avatarUrl: nextAvatar,
+              },
+            });
+          }
+        }
         return profileData;
       }
-      return {
-        user: {
-          id: user.id,
-          privyUserId: user.privyUserId || `privy_usr_${user.id}`,
-          email: user.email || `${user.id}@kudi.app`,
-          kycStatus: user.kycStatus || 'NOT_STARTED',
-          kycTier: user.kycTier || 'UNVERIFIED'
-        },
-        balanceUSDC: 250.0,
-        balanceNGN: 250.0 * 1585.50,
-        wallets: [],
-        virtualAccounts: []
-      };
+
+      const errorMessage =
+        (res as any)?.error?.message ||
+        (typeof res?.message === 'string' ? res.message : null) ||
+        'Failed to load user profile';
+      throw new Error(errorMessage);
     },
     refetchInterval: 15_000,
     enabled: isAuthenticated && !!user?.id

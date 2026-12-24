@@ -117,6 +117,26 @@ export default function SecurityScreen() {
 
   const canEnableBio = bioState.available && hasPin;
 
+  const handleAppLockToggle = (enabled: boolean) => {
+    haptics.tap();
+    if (!enabled) {
+      setAppLockEnabled(false);
+      return;
+    }
+    if (!hasPin) {
+      showAlert({
+        title: 'Set a PIN First',
+        description: 'Create a 4-digit PIN before enabling passcode lock on launch.',
+        type: 'info',
+        primaryText: 'Create PIN',
+        secondaryText: 'Cancel',
+        onPrimaryPress: () => router.push('/settings/set-pin')
+      });
+      return;
+    }
+    setAppLockEnabled(true);
+  };
+
   const tileTint = hexToRgba(palette.text, 0.07);
   const switchTrack = { false: hexToRgba(palette.text, 0.15), true: palette.success };
 
@@ -205,26 +225,29 @@ export default function SecurityScreen() {
 
               <View style={[styles.divider, { backgroundColor: palette.border }]} />
 
-              <View style={styles.row}>
+              <Pressable
+                onPress={() => handleAppLockToggle(!(appLockEnabled && hasPin))}
+                accessibilityRole="switch"
+                accessibilityState={{ checked: appLockEnabled && hasPin }}
+                style={({ pressed }) => [styles.row, pressed && { backgroundColor: hexToRgba(palette.text, 0.05) }]}
+              >
                 <View style={[styles.iconTile, { backgroundColor: tileTint }]}>
                   <Key size={19} color={palette.textSecondary} strokeWidth={1.9} />
                 </View>
                 <View style={styles.rowCopy}>
                   <Text style={[Typography.currencySub, { color: palette.text }]}>Require Passcode on Launch</Text>
                   <Text style={[Typography.footnote, { color: hexToRgba(palette.text, 0.5) }]}>
-                    Lock app when sent to background
+                    {hasPin ? 'Lock app when sent to background' : 'Set a 4-digit PIN first to enable passcode lock'}
                   </Text>
                 </View>
                 <Switch
-                  value={appLockEnabled}
-                  onValueChange={(v) => {
-                    haptics.tap();
-                    setAppLockEnabled(v);
-                  }}
+                  value={appLockEnabled && hasPin}
+                  onValueChange={handleAppLockToggle}
                   trackColor={switchTrack}
                   thumbColor="#FFFFFF"
+                  style={!hasPin ? { opacity: 0.55 } : undefined}
                 />
-              </View>
+              </Pressable>
             </View>
           </View>
         </EnterSection>
