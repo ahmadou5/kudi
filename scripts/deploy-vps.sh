@@ -28,9 +28,36 @@ echo "==> Generating Prisma client"
 pnpm --filter @kudi/database db:generate
 
 echo "==> Building @kudi/api and @kudi/worker"
+DEPLOY_START_TS="$(date +%s)"
 pnpm exec turbo run build --concurrency=1 \
   --filter=@kudi/api... \
   --filter=@kudi/worker...
+
+DEPLOY_DURATION=$(( $(date +%s) - DEPLOY_START_TS ))
+DEPLOY_SHA="$(git rev-parse HEAD 2>/dev/null || echo "")"
+DEPLOY_MSG="$(git log -1 --pretty=%s 2>/dev/null || echo "Manual VPS deploy")"
+DEPLOY_AUTHOR="$(git log -1 --pretty=%an 2>/dev/null || whoami)"
+DEPLOY_BRANCH="$BRANCH" DEPLOY_SHA="$DEPLOY_SHA" DEPLOY_MSG="$DEPLOY_MSG" DEPLOY_AUTHOR="$DEPLOY_AUTHOR" DEPLOY_DURATION="$DEPLOY_DURATION" node -e '
+  const fs = require("fs");
+  const entry = {
+    commitSha: process.env.DEPLOY_SHA || "",
+    shortSha: (process.env.DEPLOY_SHA || "").slice(0, 7),
+    branch: process.env.DEPLOY_BRANCH || "main",
+    author: process.env.DEPLOY_AUTHOR || "manual",
+    message: String(process.env.DEPLOY_MSG || "").slice(0, 140),
+    source: "manual-vps",
+    runUrl: null,
+    deployedAt: new Date().toISOString(),
+    durationSeconds: Number(process.env.DEPLOY_DURATION || 0),
+    nodeVersion: process.version
+  };
+  fs.writeFileSync(".deploy-meta.json", JSON.stringify(entry, null, 2));
+  let history = [];
+  try { history = JSON.parse(fs.readFileSync(".deploy-history.json", "utf8")); } catch {}
+  if (!Array.isArray(history)) history = [];
+  history.unshift(entry);
+  fs.writeFileSync(".deploy-history.json", JSON.stringify(history.slice(0, 20), null, 2));
+'
 
 echo "==> Starting / restarting PM2 processes"
 if pm2 describe kudi-api >/dev/null 2>&1 || pm2 describe kudi-worker >/dev/null 2>&1; then

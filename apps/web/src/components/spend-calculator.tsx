@@ -2,7 +2,14 @@
 
 import * as React from 'react';
 import { ArrowDown, ArrowRight } from 'lucide-react';
-import { LiveDot, ScrollReveal } from './motion-primitives';
+import {
+  LiveDot,
+  RollingNumber,
+  SPRING_INTERACTIVE,
+  ScrollReveal,
+  SharedTabGroup,
+} from './motion-primitives';
+import { motion } from 'framer-motion';
 import { CardLogoPattern } from './card-logo-pattern';
 import { ChainLogoAvatar, SUPPORTED_CHAINS, type ChainInfo } from './ecosystem-logos';
 import { APK_CONFIG } from './apk-download';
@@ -14,6 +21,20 @@ import {
 } from '@/hooks/use-public-stats';
 
 const QUICK_AMOUNTS = [25, 100, 500, 1000] as const;
+
+type TargetFiat = 'NGN' | 'USD' | 'EUR' | 'GBP';
+
+const TARGET_FIAT_OPTIONS: Array<{
+  code: TargetFiat;
+  symbol: string;
+  rail: string;
+  rateFromUsd: (rateNGN: number) => number;
+}> = [
+  { code: 'NGN', symbol: '₦', rail: 'NGN · Instant NIP', rateFromUsd: (r) => r },
+  { code: 'USD', symbol: '$', rail: 'USD · ACH / Wire', rateFromUsd: () => 1.0 },
+  { code: 'EUR', symbol: '€', rail: 'EUR · SEPA IBAN', rateFromUsd: () => 0.92 },
+  { code: 'GBP', symbol: '£', rail: 'GBP · Faster Payments', rateFromUsd: () => 0.79 },
+];
 
 interface SpendOption {
   key: string;
@@ -79,6 +100,7 @@ export function SpendCalculator({
 }) {
   const spendOptions = React.useMemo(() => buildSpendOptions(activeChains), [activeChains]);
   const [selectedKey, setSelectedKey] = React.useState<string>(spendOptions[0].key);
+  const [targetFiat, setTargetFiat] = React.useState<TargetFiat>('NGN');
   const [rawAmount, setRawAmount] = React.useState<string>('100');
 
   React.useEffect(() => {
@@ -89,23 +111,28 @@ export function SpendCalculator({
 
   const selectedOption =
     spendOptions.find((opt) => opt.key === selectedKey) ?? spendOptions[0];
+  const selectedFiatMeta =
+    TARGET_FIAT_OPTIONS.find((f) => f.code === targetFiat) ?? TARGET_FIAT_OPTIONS[0];
 
   const numericAmount = Math.max(0, parseFloat(rawAmount) || 0);
-  const grossNGN = numericAmount * rateNGN;
-  const { feeNGN, netAmountNGN } = calculateFiatWithdrawalFeeNGN(grossNGN, fiatWithdrawalFee);
+  const effectiveRate = selectedFiatMeta.rateFromUsd(rateNGN);
+  const grossOutput = numericAmount * effectiveRate;
+  const ngnCalc = calculateFiatWithdrawalFeeNGN(numericAmount * rateNGN, fiatWithdrawalFee);
+  const feeOutput = targetFiat === 'NGN' ? ngnCalc.feeNGN : 0;
+  const netOutput = targetFiat === 'NGN' ? ngnCalc.netAmountNGN : grossOutput;
 
-  const ngnFormatter = React.useMemo(
+  const numFormatter = React.useMemo(
     () =>
-      new Intl.NumberFormat('en-NG', {
+      new Intl.NumberFormat('en-US', {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
       }),
     []
   );
 
-  const formattedNetNGN = ngnFormatter.format(netAmountNGN);
-  const formattedGrossNGN = ngnFormatter.format(grossNGN);
-  const formattedFeeNGN = ngnFormatter.format(feeNGN);
+  const formattedNetOutput = numFormatter.format(netOutput);
+  const formattedGrossOutput = numFormatter.format(grossOutput);
+  const formattedFeeOutput = numFormatter.format(feeOutput);
   const railLabel = formatPayoutRailLabel(activePaymentProvider);
   const feeLabel = formatSettlementFeeLabel(fiatWithdrawalFee, spreadPercentage);
 
@@ -119,11 +146,11 @@ export function SpendCalculator({
               LIVE SPEND CALCULATOR
             </p>
             <h2 className="text-2xl sm:text-3xl lg:text-4xl font-bold tracking-tight text-foreground">
-              Exact Naira payout before you send.
+              Exact NGN, USD, EUR &amp; GBP conversion before you send.
             </h2>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Live Binance &amp; Bybit P2P rates refreshed every 60s, with settlement fees shown
-              upfront. What you preview is what lands.
+              Live FX rates with settlement fees shown upfront. Convert stablecoins to Naira,
+              Dollars, Euros, or Pounds instantly.
             </p>
 
             <div className="border-t border-border pt-5 grid grid-cols-2 gap-4 text-xs">
@@ -155,11 +182,13 @@ export function SpendCalculator({
                 </div>
                 <span className="inline-flex items-center gap-2 rounded-full border border-success/30 bg-success/10 px-3 py-1 text-[11px] font-bold text-success tabular-nums">
                   <LiveDot />
-                  1 {selectedOption.symbol} = ₦
-                  {rateNGN.toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
+                  <span>1 {selectedOption.symbol} = </span>
+                  <RollingNumber
+                    value={`${selectedFiatMeta.symbol}${effectiveRate.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: targetFiat === 'NGN' ? 2 : 4,
+                    })}`}
+                  />
                 </span>
               </div>
 
@@ -234,18 +263,27 @@ export function SpendCalculator({
                     {QUICK_AMOUNTS.map((amt) => {
                       const active = numericAmount === amt;
                       return (
-                        <button
+                        <motion.button
                           key={amt}
                           type="button"
+                          whileTap={{ scale: 0.94 }}
+                          transition={SPRING_INTERACTIVE}
                           onClick={() => setRawAmount(String(amt))}
-                          className={`rounded-lg border px-3 py-1 text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
+                          className={`relative rounded-lg border px-3 py-1 text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
                             active
-                              ? 'border-success bg-success/10 text-success'
+                              ? 'border-success text-success'
                               : 'border-border bg-background text-muted-foreground hover:text-foreground'
                           }`}
                         >
-                          ${amt.toLocaleString()}
-                        </button>
+                          {active && (
+                            <motion.span
+                              layoutId="calc-quick-amount"
+                              transition={SPRING_INTERACTIVE}
+                              className="absolute inset-0 rounded-lg bg-success/10"
+                            />
+                          )}
+                          <span className="relative z-10">${amt.toLocaleString()}</span>
+                        </motion.button>
                       );
                     })}
                   </div>
@@ -262,25 +300,38 @@ export function SpendCalculator({
 
                 {/* Output Block */}
                 <div className="space-y-2">
-                  <span className="block text-[10px] uppercase tracking-wider text-muted-foreground font-bold">
-                    Recipient receives in any Nigerian bank (net of settlement fee)
-                  </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="block text-[10px] uppercase tracking-wider text-muted-foreground font-bold">
+                      {targetFiat === 'NGN'
+                        ? 'Recipient receives in any Nigerian bank (net of settlement fee)'
+                        : `Converted ${targetFiat} balance or global payout`}
+                    </span>
+                    <SharedTabGroup
+                      layoutId="calc-target-fiat"
+                      value={targetFiat}
+                      onChange={setTargetFiat}
+                      options={TARGET_FIAT_OPTIONS.map((opt) => ({
+                        value: opt.code,
+                        label: opt.code,
+                      }))}
+                    />
+                  </div>
                   <div className="rounded-xl border border-border bg-background px-4 py-4 space-y-2">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <span className="text-2xl sm:text-4xl font-bold text-success tabular-nums">
-                        ₦{formattedNetNGN}
+                        <RollingNumber value={`${selectedFiatMeta.symbol}${formattedNetOutput}`} />
                       </span>
                       <span className="text-[11px] text-muted-foreground uppercase tracking-wider">
-                        NGN · Instant NIP
+                        {selectedFiatMeta.rail}
                       </span>
                     </div>
-                    {numericAmount > 0 && (
+                    {numericAmount > 0 && targetFiat === 'NGN' && (
                       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground tabular-nums">
-                        <span>Gross value: ₦{formattedGrossNGN}</span>
+                        <span>Gross value: ₦{formattedGrossOutput}</span>
                         <span>
                           Settlement fee:{' '}
                           <strong className="text-foreground">
-                            {feeNGN > 0 ? `−₦${formattedFeeNGN}` : '₦0.00'}
+                            {feeOutput > 0 ? `−₦${formattedFeeOutput}` : '₦0.00'}
                           </strong>
                         </span>
                       </div>

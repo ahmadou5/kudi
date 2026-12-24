@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { apiRoutes } from '@kudi/api-contracts';
 import { AdminController } from './admin.controller';
 import { createSystemMonitorHandlers } from './systemMonitor';
+import { createMultiCurrencyMonitorHandlers } from './multiCurrencyMonitor';
 import { requireAdmin } from '../../utils/authGuards';
 
 const fundMutationRateLimit = {
@@ -144,4 +145,8 @@ export async function adminRoutes(server: FastifyInstance, controller: AdminCont
   server.get('/api/admin/system/status', { preHandler: requireAdmin }, systemMonitor.getSystemStatus);
   server.get('/api/v1/admin/system/logs', { preHandler: requireAdmin }, systemMonitor.getSystemLogs);
   server.get('/api/admin/system/logs', { preHandler: requireAdmin }, systemMonitor.getSystemLogs);
+
+  const multiCurrencyMonitor = createMultiCurrencyMonitorHandlers();
+  server.get('/api/v1/admin/multi-currency', { preHandler: requireAdmin }, multiCurrencyMonitor.getMultiCurrencyOverview);
+  server.get('/api/admin/multi-currency', { preHandler: requireAdmin }, multiCurrencyMonitor.getMultiCurrencyOverview);
 }
