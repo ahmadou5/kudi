@@ -24,6 +24,7 @@ import {
   MOTION_EASE,
   ParallaxLayer,
   PhoneFrame,
+  RollingNumber,
   SPRING_CRITICALLY_DAMPED,
   ScrollReveal,
 } from '@/components/motion-primitives';
@@ -204,12 +205,14 @@ export default function LandingPage() {
                   <span className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/90 px-3.5 py-1.5 text-[11px] font-bold text-foreground tabular-nums">
                     <LiveDot />
                     <TokenLogoAvatar token={SUPPORTED_TOKENS[0]} size="xs" />
-                    <span>
-                      Live · 1 USDC = ₦
-                      {stats.rateNGN.toLocaleString('en-US', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
+                    <span className="inline-flex items-center gap-1">
+                      <span>Live · 1 USDC =</span>
+                      <RollingNumber
+                        value={`₦${stats.rateNGN.toLocaleString('en-US', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}`}
+                      />
                     </span>
                   </span>
                 </motion.div>

@@ -1,12 +1,20 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/skeleton';
-import { PageReveal, StaggerItem } from '@/components/motion/primitives';
+import {
+  MorphActionButton,
+  PageReveal,
+  RollingNumber,
+  SPRING_INTERACTIVE,
+  STAGGER_STEP_S,
+  SharedTabGroup,
+  StaggerItem,
+} from '@/components/motion/primitives';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -118,7 +126,7 @@ export default function MultiCurrencyPage() {
   const [currencyFilter, setCurrencyFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (): Promise<boolean> => {
     setRefreshing(true);
     try {
       const params = new URLSearchParams();
@@ -134,8 +142,10 @@ export default function MultiCurrencyPage() {
       }
       setData(json);
       setError(null);
+      return true;
     } catch (err: any) {
       setError(err?.message || 'Unable to load multi-currency telemetry');
+      return false;
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -153,15 +163,13 @@ export default function MultiCurrencyPage() {
           title="Multi-Currency & FX Conversions"
           subtitle="Track USD, EUR, GBP & NGN wallet balances, instant conversions, global payouts, and virtual accounts"
         />
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => void loadData()}
-          disabled={refreshing}
-        >
-          <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-          Refresh
-        </Button>
+        <MorphActionButton
+          label="Refresh"
+          successLabel="Synced"
+          retryLabel="Retry"
+          icon={<RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />}
+          onAction={loadData}
+        />
       </div>
 
       {error && (
@@ -181,10 +189,10 @@ export default function MultiCurrencyPage() {
           totalReserved: 0,
           holdersCount: 0,
           virtualAccountsCount: 0,
-        }))).map((item) => {
+        }))).map((item, idx) => {
           const meta = CURRENCY_META[item.asset] || { symbol: '', label: item.asset, rail: '' };
           return (
-            <StaggerItem key={item.asset}>
+            <StaggerItem key={item.asset} index={idx}>
               <Card className="p-4 space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
@@ -193,7 +201,11 @@ export default function MultiCurrencyPage() {
                   <Globe className="h-3.5 w-3.5 text-zinc-500" />
                 </div>
                 <div className="text-xl font-semibold text-white">
-                  {loading ? '—' : formatCurrencyAmount(item.totalAvailable, item.asset)}
+                  {loading ? (
+                    '—'
+                  ) : (
+                    <RollingNumber value={formatCurrencyAmount(item.totalAvailable, item.asset)} />
+                  )}
                 </div>
                 <p className="text-xs text-zinc-400">
                   {item.holdersCount} wallets · {item.virtualAccountsCount} accounts · {meta.rail}
@@ -206,83 +218,71 @@ export default function MultiCurrencyPage() {
 
       {/* Summary Strip */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <Card className="p-4 flex items-center justify-between">
-          <div>
-            <p className="text-xs uppercase tracking-wider text-zinc-400">24h Conversions</p>
-            <p className="mt-1 text-2xl font-semibold text-white">
-              {data?.totals.conversions24h ?? 0}
-            </p>
-            <p className="text-xs text-zinc-500">
-              {data?.totals.conversionsAllTime ?? 0} total all-time
-            </p>
-          </div>
-          <ArrowLeftRight className="h-5 w-5 text-emerald-400" />
-        </Card>
-        <Card className="p-4 flex items-center justify-between">
-          <div>
-            <p className="text-xs uppercase tracking-wider text-zinc-400">Global Fiat Payouts</p>
-            <p className="mt-1 text-2xl font-semibold text-white">
-              {data?.totals.globalPayoutsCount ?? 0}
-            </p>
-            <p className="text-xs text-zinc-500">USD (ACH/Wire) · EUR (SEPA) · GBP (FPS)</p>
-          </div>
-          <ArrowUpRight className="h-5 w-5 text-sky-400" />
-        </Card>
-        <Card className="p-4 flex items-center justify-between">
-          <div>
-            <p className="text-xs uppercase tracking-wider text-zinc-400">Global Virtual Accounts</p>
-            <p className="mt-1 text-2xl font-semibold text-white">
-              {data?.totals.globalVirtualAccountsCount ?? 0}
-            </p>
-            <p className="text-xs text-zinc-500">Provisioned USD, EUR & GBP receiving accounts</p>
-          </div>
-          <Building2 className="h-5 w-5 text-violet-400" />
-        </Card>
+        <StaggerItem index={5}>
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-wider text-zinc-400">24h Conversions</p>
+              <p className="mt-1 text-2xl font-semibold text-white">
+                <RollingNumber value={String(data?.totals.conversions24h ?? 0)} />
+              </p>
+              <p className="text-xs text-zinc-500">
+                {data?.totals.conversionsAllTime ?? 0} total all-time
+              </p>
+            </div>
+            <ArrowLeftRight className="h-5 w-5 text-emerald-400" />
+          </Card>
+        </StaggerItem>
+        <StaggerItem index={6}>
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-wider text-zinc-400">Global Fiat Payouts</p>
+              <p className="mt-1 text-2xl font-semibold text-white">
+                <RollingNumber value={String(data?.totals.globalPayoutsCount ?? 0)} />
+              </p>
+              <p className="text-xs text-zinc-500">USD (ACH/Wire) · EUR (SEPA) · GBP (FPS)</p>
+            </div>
+            <ArrowUpRight className="h-5 w-5 text-sky-400" />
+          </Card>
+        </StaggerItem>
+        <StaggerItem index={7}>
+          <Card className="p-4 flex items-center justify-between">
+            <div>
+              <p className="text-xs uppercase tracking-wider text-zinc-400">Global Virtual Accounts</p>
+              <p className="mt-1 text-2xl font-semibold text-white">
+                <RollingNumber value={String(data?.totals.globalVirtualAccountsCount ?? 0)} />
+              </p>
+              <p className="text-xs text-zinc-500">Provisioned USD, EUR & GBP receiving accounts</p>
+            </div>
+            <Building2 className="h-5 w-5 text-violet-400" />
+          </Card>
+        </StaggerItem>
       </div>
 
       {/* Filter Bar + Tabbed Tables */}
       <Card className="p-5 space-y-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-white/10 bg-black/30 p-0.5">
-              {(
-                [
-                  { id: 'conversions', label: `Conversions (${data?.conversions.length ?? 0})` },
-                  { id: 'payouts', label: `Global Payouts (${data?.globalPayouts.length ?? 0})` },
-                  { id: 'accounts', label: `Virtual Accounts (${data?.virtualAccounts.length ?? 0})` },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                    activeTab === tab.id
-                      ? 'bg-white/15 text-white'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            <SharedTabGroup
+              layoutId="mc-section-tabs"
+              value={activeTab}
+              onChange={setActiveTab}
+              options={[
+                { value: 'conversions', label: `Conversions (${data?.conversions.length ?? 0})` },
+                { value: 'payouts', label: `Global Payouts (${data?.globalPayouts.length ?? 0})` },
+                { value: 'accounts', label: `Virtual Accounts (${data?.virtualAccounts.length ?? 0})` },
+              ]}
+            />
 
-            <div className="inline-flex rounded-lg border border-white/10 bg-black/30 p-0.5">
-              {['ALL', 'USD', 'EUR', 'GBP', 'NGN', 'USDC'].map((curr) => (
-                <button
-                  key={curr}
-                  type="button"
-                  onClick={() => setCurrencyFilter(curr)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                    currencyFilter === curr
-                      ? 'bg-emerald-500/20 text-emerald-200'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  {curr}
-                </button>
-              ))}
-            </div>
+            <SharedTabGroup
+              layoutId="mc-currency-filter"
+              value={currencyFilter}
+              onChange={setCurrencyFilter}
+              pillClassName="bg-emerald-500/20 border border-emerald-400/30"
+              options={['ALL', 'USD', 'EUR', 'GBP', 'NGN', 'USDC'].map((curr) => ({
+                value: curr,
+                label: curr,
+              }))}
+            />
           </div>
 
           <div className="relative w-full lg:w-64">
@@ -313,8 +313,17 @@ export default function MultiCurrencyPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
-                  {data.conversions.map((row) => (
-                    <tr key={row.id} className="text-zinc-200">
+                  <AnimatePresence initial={false}>
+                    {data.conversions.map((row, idx) => (
+                      <motion.tr
+                        key={row.id}
+                        layout
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ ...SPRING_INTERACTIVE, delay: Math.min(idx, 10) * STAGGER_STEP_S }}
+                        className="text-zinc-200"
+                      >
                       <td className="py-2.5 pr-4">
                         <div className="text-xs font-medium text-white">{row.userName}</div>
                         <div className="text-[11px] text-zinc-500">{row.userEmail}</div>
@@ -339,8 +348,9 @@ export default function MultiCurrencyPage() {
                       <td className="py-2.5 text-xs text-zinc-400">
                         {new Date(row.createdAt).toLocaleString()}
                       </td>
-                    </tr>
-                  ))}
+                    </motion.tr>
+                    ))}
+                  </AnimatePresence>
                 </tbody>
               </table>
             ) : (
@@ -368,8 +378,17 @@ export default function MultiCurrencyPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
-                  {data.globalPayouts.map((row) => (
-                    <tr key={row.id} className="text-zinc-200">
+                  <AnimatePresence initial={false}>
+                    {data.globalPayouts.map((row, idx) => (
+                      <motion.tr
+                        key={row.id}
+                        layout
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -6 }}
+                        transition={{ ...SPRING_INTERACTIVE, delay: Math.min(idx, 10) * STAGGER_STEP_S }}
+                        className="text-zinc-200"
+                      >
                       <td className="py-2.5 pr-4">
                         <div className="text-xs font-medium text-white">{row.userName}</div>
                         <div className="text-[11px] text-zinc-500">{row.userEmail}</div>
@@ -405,8 +424,9 @@ export default function MultiCurrencyPage() {
                       <td className="py-2.5 text-xs text-zinc-400">
                         {new Date(row.createdAt).toLocaleString()}
                       </td>
-                    </tr>
-                  ))}
+                    </motion.tr>
+                    ))}
+                  </AnimatePresence>
                 </tbody>
               </table>
             ) : (

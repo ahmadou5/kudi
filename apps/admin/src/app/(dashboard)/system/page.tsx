@@ -6,7 +6,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/ui/skeleton';
-import { PageReveal, StaggerItem } from '@/components/motion/primitives';
+import {
+  MorphActionButton,
+  PageReveal,
+  RollingNumber,
+  SharedTabGroup,
+  StaggerItem,
+  ToggleSwitch,
+} from '@/components/motion/primitives';
 import {
   Activity,
   AlertTriangle,
@@ -143,7 +150,7 @@ export default function SystemHealthPage() {
 
   const logContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const fetchStatus = useCallback(async () => {
+  const fetchStatus = useCallback(async (): Promise<boolean> => {
     try {
       const res = await fetch('/api/admin/system/status', { cache: 'no-store' });
       const data = await res.json();
@@ -152,12 +159,14 @@ export default function SystemHealthPage() {
       }
       setStatus(data);
       setStatusError(null);
+      return true;
     } catch (err: any) {
       setStatusError(err?.message || 'Unable to fetch server status');
+      return false;
     }
   }, []);
 
-  const fetchLogs = useCallback(async () => {
+  const fetchLogs = useCallback(async (): Promise<boolean> => {
     try {
       const params = new URLSearchParams({
         service,
@@ -175,16 +184,19 @@ export default function SystemHealthPage() {
       }
       setLogs(data);
       setLogsError(null);
+      return true;
     } catch (err: any) {
       setLogsError(err?.message || 'Unable to fetch server logs');
+      return false;
     }
   }, [service, stream, lineLimit, search]);
 
-  const refreshAll = useCallback(async () => {
+  const refreshAll = useCallback(async (): Promise<boolean> => {
     setRefreshing(true);
-    await Promise.all([fetchStatus(), fetchLogs()]);
+    const [okStatus, okLogs] = await Promise.all([fetchStatus(), fetchLogs()]);
     setLoading(false);
     setRefreshing(false);
+    return okStatus && okLogs;
   }, [fetchStatus, fetchLogs]);
 
   useEffect(() => {
@@ -229,33 +241,22 @@ export default function SystemHealthPage() {
           title="Server Health & Logs"
           subtitle="Live VPS metrics, PM2 processes, worker heartbeats, and real-time log tailing"
         />
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setAutoRefresh((prev) => !prev)}
-          >
-            {autoRefresh ? (
-              <>
-                <Pause className="mr-1.5 h-3.5 w-3.5" />
-                Live (5s)
-              </>
-            ) : (
-              <>
-                <Play className="mr-1.5 h-3.5 w-3.5" />
-                Paused
-              </>
-            )}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => void refreshAll()}
-            disabled={refreshing}
-          >
-            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-black/30 px-3 py-1 text-xs text-zinc-300">
+            <span>Live (5s)</span>
+            <ToggleSwitch
+              checked={autoRefresh}
+              onChange={setAutoRefresh}
+              label="Toggle live 5 second auto-refresh"
+            />
+          </div>
+          <MorphActionButton
+            label="Refresh"
+            successLabel="Synced"
+            retryLabel="Retry"
+            icon={<RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />}
+            onAction={refreshAll}
+          />
         </div>
       </div>
 
@@ -270,7 +271,7 @@ export default function SystemHealthPage() {
 
       {/* Top KPI Cards */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <StaggerItem>
+        <StaggerItem index={0}>
           <Card className="p-4 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium uppercase tracking-wider text-zinc-400">
@@ -294,7 +295,7 @@ export default function SystemHealthPage() {
           </Card>
         </StaggerItem>
 
-        <StaggerItem>
+        <StaggerItem index={1}>
           <Card className="p-4 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium uppercase tracking-wider text-zinc-400">
@@ -316,7 +317,7 @@ export default function SystemHealthPage() {
           </Card>
         </StaggerItem>
 
-        <StaggerItem>
+        <StaggerItem index={2}>
           <Card className="p-4 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium uppercase tracking-wider text-zinc-400">
@@ -346,7 +347,7 @@ export default function SystemHealthPage() {
           </Card>
         </StaggerItem>
 
-        <StaggerItem>
+        <StaggerItem index={3}>
           <Card className="p-4 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium uppercase tracking-wider text-zinc-400">
@@ -356,11 +357,15 @@ export default function SystemHealthPage() {
             </div>
             <div className="flex items-baseline gap-3">
               <span className="text-xl font-semibold text-white">
-                {status ? `${status.host.memoryUsedPercent}% RAM` : '—'}
+                {status ? (
+                  <RollingNumber value={`${status.host.memoryUsedPercent}% RAM`} />
+                ) : (
+                  '—'
+                )}
               </span>
               {status?.host.disk && (
                 <span className="text-sm text-zinc-400">
-                  {status.host.disk.usedPercent}% Disk
+                  <RollingNumber value={`${status.host.disk.usedPercent}% Disk`} />
                 </span>
               )}
             </div>
@@ -440,39 +445,33 @@ export default function SystemHealthPage() {
             <Terminal className="h-4 w-4 text-zinc-400" />
             <h2 className="text-sm font-semibold text-white mr-2">Live Logs</h2>
 
-            <div className="inline-flex rounded-lg border border-white/10 bg-black/30 p-0.5">
-              {(['kudi-api', 'kudi-worker'] as const).map((svc) => (
-                <button
-                  key={svc}
-                  type="button"
-                  onClick={() => setService(svc)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${service === svc
-                      ? 'bg-white/15 text-white'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                >
-                  {svc}
-                </button>
-              ))}
-            </div>
+            <SharedTabGroup
+              layoutId="sys-service-tabs"
+              value={service}
+              onChange={setService}
+              options={[
+                { value: 'kudi-api', label: 'kudi-api' },
+                { value: 'kudi-worker', label: 'kudi-worker' },
+              ]}
+            />
 
-            <div className="inline-flex rounded-lg border border-white/10 bg-black/30 p-0.5">
-              {(['out', 'error'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStream(st)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${stream === st
-                      ? st === 'error'
-                        ? 'bg-rose-500/25 text-rose-200'
-                        : 'bg-emerald-500/25 text-emerald-200'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                >
-                  {st === 'out' ? 'stdout' : 'stderr'}
-                </button>
-              ))}
-            </div>
+            <SharedTabGroup
+              layoutId="sys-stream-tabs"
+              value={stream}
+              onChange={setStream}
+              options={[
+                {
+                  value: 'out',
+                  label: 'stdout',
+                  activeClassName: 'bg-emerald-500/25 border border-emerald-400/30',
+                },
+                {
+                  value: 'error',
+                  label: 'stderr',
+                  activeClassName: 'bg-rose-500/25 border border-rose-400/30',
+                },
+              ]}
+            />
 
             <select
               value={lineLimit}

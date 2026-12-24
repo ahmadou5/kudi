@@ -2,7 +2,14 @@
 
 import * as React from 'react';
 import { ArrowDown, ArrowRight } from 'lucide-react';
-import { LiveDot, ScrollReveal } from './motion-primitives';
+import {
+  LiveDot,
+  RollingNumber,
+  SPRING_INTERACTIVE,
+  ScrollReveal,
+  SharedTabGroup,
+} from './motion-primitives';
+import { motion } from 'framer-motion';
 import { CardLogoPattern } from './card-logo-pattern';
 import { ChainLogoAvatar, SUPPORTED_CHAINS, type ChainInfo } from './ecosystem-logos';
 import { APK_CONFIG } from './apk-download';
@@ -175,11 +182,13 @@ export function SpendCalculator({
                 </div>
                 <span className="inline-flex items-center gap-2 rounded-full border border-success/30 bg-success/10 px-3 py-1 text-[11px] font-bold text-success tabular-nums">
                   <LiveDot />
-                  1 {selectedOption.symbol} = {selectedFiatMeta.symbol}
-                  {effectiveRate.toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: targetFiat === 'NGN' ? 2 : 4,
-                  })}
+                  <span>1 {selectedOption.symbol} = </span>
+                  <RollingNumber
+                    value={`${selectedFiatMeta.symbol}${effectiveRate.toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: targetFiat === 'NGN' ? 2 : 4,
+                    })}`}
+                  />
                 </span>
               </div>
 
@@ -254,18 +263,27 @@ export function SpendCalculator({
                     {QUICK_AMOUNTS.map((amt) => {
                       const active = numericAmount === amt;
                       return (
-                        <button
+                        <motion.button
                           key={amt}
                           type="button"
+                          whileTap={{ scale: 0.94 }}
+                          transition={SPRING_INTERACTIVE}
                           onClick={() => setRawAmount(String(amt))}
-                          className={`rounded-lg border px-3 py-1 text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
+                          className={`relative rounded-lg border px-3 py-1 text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
                             active
-                              ? 'border-success bg-success/10 text-success'
+                              ? 'border-success text-success'
                               : 'border-border bg-background text-muted-foreground hover:text-foreground'
                           }`}
                         >
-                          ${amt.toLocaleString()}
-                        </button>
+                          {active && (
+                            <motion.span
+                              layoutId="calc-quick-amount"
+                              transition={SPRING_INTERACTIVE}
+                              className="absolute inset-0 rounded-lg bg-success/10"
+                            />
+                          )}
+                          <span className="relative z-10">${amt.toLocaleString()}</span>
+                        </motion.button>
                       );
                     })}
                   </div>
@@ -288,28 +306,20 @@ export function SpendCalculator({
                         ? 'Recipient receives in any Nigerian bank (net of settlement fee)'
                         : `Converted ${targetFiat} balance or global payout`}
                     </span>
-                    <div className="inline-flex rounded-lg border border-border bg-background p-0.5">
-                      {TARGET_FIAT_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.code}
-                          type="button"
-                          onClick={() => setTargetFiat(opt.code)}
-                          className={`rounded-md px-2 py-0.5 text-[11px] font-bold transition-colors cursor-pointer ${
-                            targetFiat === opt.code
-                              ? 'bg-success/15 text-success'
-                              : 'text-muted-foreground hover:text-foreground'
-                          }`}
-                        >
-                          {opt.code}
-                        </button>
-                      ))}
-                    </div>
+                    <SharedTabGroup
+                      layoutId="calc-target-fiat"
+                      value={targetFiat}
+                      onChange={setTargetFiat}
+                      options={TARGET_FIAT_OPTIONS.map((opt) => ({
+                        value: opt.code,
+                        label: opt.code,
+                      }))}
+                    />
                   </div>
                   <div className="rounded-xl border border-border bg-background px-4 py-4 space-y-2">
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <span className="text-2xl sm:text-4xl font-bold text-success tabular-nums">
-                        {selectedFiatMeta.symbol}
-                        {formattedNetOutput}
+                        <RollingNumber value={`${selectedFiatMeta.symbol}${formattedNetOutput}`} />
                       </span>
                       <span className="text-[11px] text-muted-foreground uppercase tracking-wider">
                         {selectedFiatMeta.rail}
