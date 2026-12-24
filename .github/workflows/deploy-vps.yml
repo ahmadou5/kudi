@@ -29,18 +29,24 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Configure SSH
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
         run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_USER" ] || [ -z "$VPS_SSH_KEY" ]; then
+            echo "Error: VPS_HOST, VPS_USER, and VPS_SSH_KEY secrets must all be set."
+            exit 1
+          fi
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=25 "${VPS_USER}@${VPS_HOST}" 'echo "SSH auth OK"'
 
       - name: Sync backend workspace files to VPS
         env:
@@ -48,7 +54,7 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           rsync -azR \
-            -e "ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=25" \
+            -e "ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=25" \
             --exclude=node_modules \
             --exclude=dist \
             --exclude=.turbo \
@@ -71,7 +77,7 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          ssh -i ~/.ssh/id_deploy -o BatchMode=yes -o ConnectTimeout=25 "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF'
+          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=25 "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF'
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           cd ~/kudi
