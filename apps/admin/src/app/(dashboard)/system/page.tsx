@@ -51,6 +51,16 @@ interface Pm2Process {
   restarts: number;
   cpuPercent: number;
   memoryBytes: number;
+  isKudi?: boolean;
+}
+
+interface HostProcess {
+  pid: number;
+  user: string;
+  cpuPercent: number;
+  memPercent: number;
+  memoryBytes: number;
+  command: string;
 }
 
 interface WorkerHeartbeat {
@@ -139,6 +149,11 @@ interface SystemStatusResponse {
     available: boolean;
     processes: Pm2Process[];
   };
+  vpsProjects?: {
+    available: boolean;
+    processes: Pm2Process[];
+    topHostProcesses: HostProcess[];
+  };
   heartbeats: WorkerHeartbeat[];
 }
 
@@ -156,12 +171,13 @@ interface SystemLogsResponse {
 }
 
 type PollIntervalOption = 'off' | '5' | '15' | '30';
-type SectionKey = 'deployments' | 'pulse' | 'processes' | 'logs';
+type SectionKey = 'deployments' | 'pulse' | 'processes' | 'vpsProjects' | 'logs';
 
 const DEFAULT_SECTIONS: Record<SectionKey, boolean> = {
   deployments: true,
   pulse: true,
   processes: true,
+  vpsProjects: true,
   logs: true,
 };
 
@@ -223,6 +239,7 @@ export default function SystemHealthPage() {
   const [sections, setSections] = useState<Record<SectionKey, boolean>>(DEFAULT_SECTIONS);
   const [showCustomize, setShowCustomize] = useState(false);
   const [showAllDeploys, setShowAllDeploys] = useState(false);
+  const [vpsViewTab, setVpsViewTab] = useState<'pm2' | 'host'>('pm2');
 
   const [service, setService] = useState<'kudi-api' | 'kudi-worker'>('kudi-api');
   const [stream, setStream] = useState<'out' | 'error'>('out');
@@ -415,6 +432,7 @@ export default function SystemHealthPage() {
                     { key: 'deployments', label: 'Deployments & Builds' },
                     { key: 'pulse', label: 'Runtime & DB Pulse' },
                     { key: 'processes', label: 'PM2 & Heartbeats' },
+                    { key: 'vpsProjects', label: 'VPS Projects & RAM' },
                     { key: 'logs', label: 'Live Logs' },
                   ] as const
                 ).map((item) => (
@@ -876,6 +894,166 @@ export default function SystemHealthPage() {
                     ))}
                   </div>
                 </div>
+              )}
+            </Card>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Dedicated VPS Projects & Memory Breakdown */}
+      <AnimatePresence initial={false}>
+        {sections.vpsProjects && (
+          <motion.div
+            key="panel-vps-projects"
+            layout
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={SPRING_INTERACTIVE}
+          >
+            <Card className="p-5 space-y-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-2">
+                  <HardDrive className="h-4 w-4 text-amber-400" />
+                  <h2 className="text-sm font-semibold text-white">
+                    VPS Projects & Memory Consumption
+                  </h2>
+                  {status?.vpsProjects?.processes && (
+                    <Badge variant="outline">
+                      {status.vpsProjects.processes.length} PM2 apps
+                    </Badge>
+                  )}
+                </div>
+                <SharedTabGroup
+                  layoutId="sys-vps-projects-tab"
+                  value={vpsViewTab}
+                  onChange={setVpsViewTab}
+                  options={[
+                    {
+                      value: 'pm2',
+                      label: `All PM2 Projects (${status?.vpsProjects?.processes.length ?? 0})`,
+                    },
+                    {
+                      value: 'host',
+                      label: `Top Real RAM Processes (${status?.vpsProjects?.topHostProcesses.length ?? 0})`,
+                    },
+                  ]}
+                />
+              </div>
+
+              {vpsViewTab === 'pm2' ? (
+                status?.vpsProjects?.processes && status.vpsProjects.processes.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-zinc-400">
+                          <th className="py-2 pr-4">Project</th>
+                          <th className="py-2 pr-4">Status</th>
+                          <th className="py-2 pr-4">Uptime</th>
+                          <th className="py-2 pr-4">Restarts</th>
+                          <th className="py-2 pr-4">CPU</th>
+                          <th className="py-2 pr-4">Memory</th>
+                          <th className="py-2 w-40">Share of VPS</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/5">
+                        {status.vpsProjects.processes.map((proc) => {
+                          const totalMem = status.host.memoryTotalBytes || 1;
+                          const pct = Math.min(100, Math.round((proc.memoryBytes / totalMem) * 1000) / 10);
+                          return (
+                            <tr
+                              key={`${proc.pmId}-${proc.name}`}
+                              className={proc.isKudi ? 'bg-emerald-500/[0.06] text-white' : 'text-zinc-300'}
+                            >
+                              <td className="py-2 pr-4 font-mono font-medium">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span>{proc.name}</span>
+                                  {proc.isKudi && <Badge variant="success">Kudi</Badge>}
+                                </span>
+                              </td>
+                              <td className="py-2 pr-4">
+                                <Badge variant={proc.status === 'online' ? 'success' : 'destructive'}>
+                                  {proc.status}
+                                </Badge>
+                              </td>
+                              <td className="py-2 pr-4 text-zinc-400">
+                                {proc.uptimeMs !== null ? formatDuration(proc.uptimeMs / 1000) : '—'}
+                              </td>
+                              <td className="py-2 pr-4 text-zinc-400">{proc.restarts}</td>
+                              <td className="py-2 pr-4 text-zinc-400">{proc.cpuPercent}%</td>
+                              <td className="py-2 pr-4 font-mono text-white">
+                                {formatBytes(proc.memoryBytes)}
+                              </td>
+                              <td className="py-2">
+                                <div className="flex items-center gap-2">
+                                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+                                    <div
+                                      style={{ width: `${Math.max(2, pct * 4)}%` }}
+                                      className={`h-full rounded-full ${
+                                        proc.isKudi ? 'bg-emerald-400' : 'bg-amber-400/80'
+                                      }`}
+                                    />
+                                  </div>
+                                  <span className="w-10 text-right font-mono text-[11px] text-zinc-400">
+                                    {pct}%
+                                  </span>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <p className="text-xs text-zinc-400">
+                    No PM2 projects detected on this host (available when running on the VPS).
+                  </p>
+                )
+              ) : status?.vpsProjects?.topHostProcesses &&
+                status.vpsProjects.topHostProcesses.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-[11px] uppercase tracking-wider text-zinc-400">
+                        <th className="py-2 pr-4">Command</th>
+                        <th className="py-2 pr-4">User</th>
+                        <th className="py-2 pr-4">PID</th>
+                        <th className="py-2 pr-4">CPU</th>
+                        <th className="py-2 pr-4">Real RAM (RSS)</th>
+                        <th className="py-2 w-40">% of VPS RAM</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {status.vpsProjects.topHostProcesses.map((proc) => (
+                        <tr key={proc.pid} className="text-zinc-300">
+                          <td className="py-2 pr-4 font-mono text-white">{proc.command}</td>
+                          <td className="py-2 pr-4 text-zinc-400">{proc.user}</td>
+                          <td className="py-2 pr-4 font-mono text-zinc-400">{proc.pid}</td>
+                          <td className="py-2 pr-4 text-zinc-400">{proc.cpuPercent}%</td>
+                          <td className="py-2 pr-4 font-mono text-white">
+                            {formatBytes(proc.memoryBytes)}
+                          </td>
+                          <td className="py-2">
+                            <div className="flex items-center gap-2">
+                              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/10">
+                                <div
+                                  style={{ width: `${Math.min(100, Math.max(2, proc.memPercent * 4))}%` }}
+                                  className="h-full rounded-full bg-sky-400"
+                                />
+                              </div>
+                              <span className="w-10 text-right font-mono text-[11px] text-zinc-400">
+                                {proc.memPercent}%
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="text-xs text-zinc-400">No host process metrics available.</p>
               )}
             </Card>
           </motion.div>
