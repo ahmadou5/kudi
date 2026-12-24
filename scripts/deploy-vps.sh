@@ -43,7 +43,7 @@ pm2 save
 
 echo "==> Waiting for API health check..."
 PORT_VALUE="$(grep -E '^PORT=' .env | tail -n1 | cut -d'=' -f2- | tr -d '"' | tr -d "'" || true)"
-PORT_VALUE="${PORT_VALUE:-8080}"
+PORT_VALUE="${PORT_VALUE:-4000}"
 
 for i in $(seq 1 15); do
   if curl -fsS "http://127.0.0.1:${PORT_VALUE}/api/v1/health" >/dev/null 2>&1; then

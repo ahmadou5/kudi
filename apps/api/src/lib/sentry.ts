@@ -17,8 +17,8 @@ export function initSentry(config: ApiConfig) {
   console.log('⚡ [Sentry] Error monitoring initialized');
 }
 
-function captureException(error: unknown, context?: Record<string, unknown>) {
-  if (sentryDsn) {
+export function captureException(error: unknown, context?: Record<string, unknown>) {
+  if (sentryDsn && !sentryDsn.includes('placeholder')) {
     Sentry.captureException(error, { extra: context });
   } else {
     console.error('[App Error]', error, context ?? '');

@@ -9,16 +9,23 @@ const PER_ROW_COOLDOWN_MS = 5 * 60 * 1000;
 const BATCH_SIZE = 25;
 const MAX_POLLS_PER_ROW = 24;
 
-const KNOWN_PROVIDERS: PaymentProviderId[] = [
+export const RECONCILABLE_PROVIDERS: PaymentProviderId[] = [
+  PaymentProviderId.MONNIFY,
   PaymentProviderId.SQUAD,
   PaymentProviderId.BACHS
 ];
 
+export const RECONCILABLE_PENDING_STATUSES = [
+  'PENDING',
+  'PROCESSING',
+  'pending',
+  'processing'
+];
+
 /**
- * Reconciles stuck bank-payout SpendTransactions (PENDING/PROCESSING) whose
- * provider status was never confirmed — webhook loss, provider outage, etc.
- * Settles via the same confirm/reverse paths the webhooks use, so refunds,
- * spend-limit release, and notifications stay consistent.
+ * Reconciles stuck bank-payout SpendTransactions (PENDING/PROCESSING, both uppercase
+ * and legacy lowercase rows) whose provider status was never confirmed.
+ * Settles via the same confirm/reverse paths the webhooks use.
  */
 export class PayoutReconcilerService {
   private timer?: NodeJS.Timeout;
@@ -55,7 +62,7 @@ export class PayoutReconcilerService {
       const cutoff = new Date(Date.now() - POLL_AGE_MS);
       const rows = await prisma.spendTransaction.findMany({
         where: {
-          status: { in: ['PENDING', 'PROCESSING'] },
+          status: { in: RECONCILABLE_PENDING_STATUSES },
           updatedAt: { lt: cutoff }
         },
         orderBy: { updatedAt: 'asc' },
@@ -78,13 +85,13 @@ export class PayoutReconcilerService {
     return settled;
   }
 
-  private async reconcileRow(row: {
+  public async reconcileRow(row: {
     reference: string;
     payoutProvider: string;
     status: string;
   }): Promise<boolean> {
-    const providerId = row.payoutProvider?.toLowerCase() as PaymentProviderId;
-    if (!providerId || !KNOWN_PROVIDERS.includes(providerId)) {
+    const providerId = row.payoutProvider?.trim().toLowerCase() as PaymentProviderId;
+    if (!providerId || !RECONCILABLE_PROVIDERS.includes(providerId)) {
       return false;
     }
 

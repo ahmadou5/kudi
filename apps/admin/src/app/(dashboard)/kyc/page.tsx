@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   loadKycQueue,
   loadIdentityProviderConfig,
+  loadSystemSettings,
   submitKycDecision,
   AdminKycQueueItem,
 } from '@/lib/admin-data';
@@ -21,7 +22,7 @@ import {
   CopyButton,
   RelativeTime,
 } from '@/components/motion/primitives';
-import { maskDocumentId } from '@/lib/format';
+import { formatNGN, maskDocumentId } from '@/lib/format';
 import {
   CheckCircle2,
   XCircle,
@@ -34,6 +35,39 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 
+function isActualIdentifier(value: string | null | undefined): boolean {
+  if (!value) return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed === '—' || trimmed === '-') return false;
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('submitted') || lower.includes('masked') || lower.includes('n/a') || lower.includes('none')) {
+    return false;
+  }
+  return /^[A-Za-z0-9-]{6,}$/.test(trimmed);
+}
+
+function getLivenessBadgeMeta(item: AdminKycQueueItem): {
+  label: string;
+  variant: 'success' | 'warning' | 'destructive' | 'secondary';
+  barClass: string;
+} {
+  const score = item.livenessConfidenceScore;
+  if (item.status === 'REJECTED') {
+    return { label: 'Rejected', variant: 'destructive', barClass: 'bg-destructive' };
+  }
+  if (score === null || score <= 0) {
+    return { label: 'Not Scored', variant: 'secondary', barClass: 'bg-muted-foreground/40' };
+  }
+  if (item.status === 'VERIFIED' || score >= 85) {
+    return {
+      label: item.status === 'VERIFIED' ? 'Verified' : 'High Confidence',
+      variant: 'success',
+      barClass: 'bg-emerald-500',
+    };
+  }
+  return { label: 'Manual Review', variant: 'warning', barClass: 'bg-amber-500' };
+}
+
 export default function KycReviewPage() {
   const [queue, setQueue] = useState<AdminKycQueueItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -45,6 +79,10 @@ export default function KycReviewPage() {
   const [error, setError] = useState<string | null>(null);
   const [identityProvider, setIdentityProvider] = useState<string | null>(null);
   const [identityReady, setIdentityReady] = useState(false);
+  const [dailyLimits, setDailyLimits] = useState<{ tier1: number; tier2: number }>({
+    tier1: 50000,
+    tier2: 5000000,
+  });
 
   // Side-by-side inspection drawer state
   const [selectedItem, setSelectedItem] = useState<AdminKycQueueItem | null>(null);
@@ -60,9 +98,15 @@ export default function KycReviewPage() {
 
   useEffect(() => {
     void refreshQueue();
-    loadIdentityProviderConfig().then((cfg) => {
+    Promise.all([loadIdentityProviderConfig(), loadSystemSettings()]).then(([cfg, settings]) => {
       setIdentityProvider(cfg?.provider ?? null);
       setIdentityReady(true);
+      if (settings) {
+        setDailyLimits({
+          tier1: settings.tier1DailyLimitNGN ?? 50000,
+          tier2: settings.maxDailySpendLimitNGN ?? 5000000,
+        });
+      }
     });
   }, [refreshQueue]);
 
@@ -70,7 +114,7 @@ export default function KycReviewPage() {
     async (
       item: AdminKycQueueItem,
       decision: 'VERIFIED' | 'REJECTED',
-      tier: 'TIER_1' | 'TIER_2' = item.requestedTier,
+      tier: 'TIER_1' | 'TIER_2' = item.requestedTier === 'TIER_2' ? 'TIER_2' : 'TIER_1',
       reason?: string
     ) => {
       setBusyId(item.userId);
@@ -83,13 +127,25 @@ export default function KycReviewPage() {
           decision === 'VERIFIED' ? tier : 'UNVERIFIED',
           reason
         );
+        const resolvedTier = (
+          decision === 'REJECTED'
+            ? 'UNVERIFIED'
+            : result.kycTier === 'TIER_2'
+              ? 'TIER_2'
+              : result.kycTier === 'TIER_1'
+                ? 'TIER_1'
+                : 'UNVERIFIED'
+        ) as AdminKycQueueItem['requestedTier'];
+
         setQueue((prev) =>
           prev.map((row) =>
             row.userId === item.userId
               ? {
                   ...row,
                   status: result.kycStatus as AdminKycQueueItem['status'],
-                  requestedTier: (result.kycTier === 'TIER_2' ? 'TIER_2' : 'TIER_1') as 'TIER_1' | 'TIER_2',
+                  requestedTier: resolvedTier,
+                  currentTier: resolvedTier,
+                  rejectionReason: decision === 'REJECTED' ? (reason || row.rejectionReason || null) : null,
                 }
               : row
           )
@@ -290,17 +346,41 @@ export default function KycReviewPage() {
                         <td className="px-3 py-3.5">
                           <div className="font-medium text-foreground">{item.documentType}</div>
                           <div className="font-mono text-[10.5px] text-muted-foreground mt-0.5 tabular-nums">
-                            BVN: {maskDocumentId(item.bvn)} · NIN: {maskDocumentId(item.nin)}
+                            {isActualIdentifier(item.bvn) || isActualIdentifier(item.nin) ? (
+                              <>
+                                BVN: {isActualIdentifier(item.bvn) ? maskDocumentId(item.bvn) : item.bvn || '—'} · NIN:{' '}
+                                {isActualIdentifier(item.nin) ? maskDocumentId(item.nin) : item.nin || '—'}
+                              </>
+                            ) : (
+                              <>
+                                Method: {item.kycMethod || item.documentType}
+                                {item.kycProvider ? ` · ${item.kycProvider}` : ''}
+                              </>
+                            )}
                           </div>
                         </td>
                         <td className="px-3 py-3.5 text-center whitespace-nowrap">
-                          <Badge variant="outline">{item.requestedTier}</Badge>
+                          <Badge variant="outline">{item.currentTier || item.requestedTier}</Badge>
                         </td>
                         <td className="px-3 py-3.5 text-center font-mono whitespace-nowrap tabular-nums">
-                          <span className="text-emerald-700 dark:text-emerald-400 font-bold">
-                            {item.livenessConfidenceScore}%
-                          </span>
-                          <span className="text-[10px] text-muted-foreground block">Biometric</span>
+                          {item.livenessConfidenceScore !== null && item.livenessConfidenceScore > 0 ? (
+                            <>
+                              <span
+                                className={`font-bold ${
+                                  item.status === 'REJECTED'
+                                    ? 'text-red-700 dark:text-destructive'
+                                    : item.livenessConfidenceScore >= 85
+                                      ? 'text-emerald-700 dark:text-emerald-400'
+                                      : 'text-amber-700 dark:text-amber-400'
+                                }`}
+                              >
+                                {item.livenessConfidenceScore}%
+                              </span>
+                              <span className="text-[10px] text-muted-foreground block">Biometric</span>
+                            </>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
                         </td>
                         <td className="px-3 py-3.5 text-center whitespace-nowrap">
                           <Badge
@@ -326,8 +406,8 @@ export default function KycReviewPage() {
                               variant="outline"
                               onClick={() => {
                                 setSelectedItem(item);
-                                setSelectedTier(item.requestedTier);
-                                setRejectReason('');
+                                setSelectedTier(item.requestedTier === 'TIER_2' ? 'TIER_2' : 'TIER_1');
+                                setRejectReason(item.rejectionReason || '');
                               }}
                             >
                               <Eye className="h-3.5 w-3.5" />
@@ -340,7 +420,13 @@ export default function KycReviewPage() {
                                 loading={busyId === item.userId}
                                 success={approvedId === item.userId}
                                 successLabel="Approved"
-                                onClick={() => void handleDecision(item, 'VERIFIED', item.requestedTier)}
+                                onClick={() =>
+                                  void handleDecision(
+                                    item,
+                                    'VERIFIED',
+                                    item.requestedTier === 'TIER_2' ? 'TIER_2' : 'TIER_1'
+                                  )
+                                }
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                                 <span>Approve</span>
@@ -424,7 +510,13 @@ export default function KycReviewPage() {
           ) : null
         }
       >
-        {selectedItem && (
+        {selectedItem && (() => {
+          const livenessMeta = getLivenessBadgeMeta(selectedItem);
+          const score = selectedItem.livenessConfidenceScore;
+          const hasRealBvn = isActualIdentifier(selectedItem.bvn);
+          const hasRealNin = isActualIdentifier(selectedItem.nin);
+
+          return (
           <div className="grid gap-6 sm:grid-cols-2 text-xs">
             {/* Left Column: Applicant Verification Evidence */}
             <div className="space-y-4">
@@ -432,18 +524,26 @@ export default function KycReviewPage() {
                 <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
                   Biometric Liveness Confidence
                 </span>
-                <div className="mt-1.5 flex items-baseline justify-between">
-                  <span className="font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                    {selectedItem.livenessConfidenceScore}%
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <span
+                    className={`font-mono text-2xl font-bold tabular-nums ${
+                      selectedItem.status === 'REJECTED'
+                        ? 'text-red-700 dark:text-destructive'
+                        : score !== null && score >= 85
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-foreground'
+                    }`}
+                  >
+                    {score !== null && score > 0 ? `${score}%` : '—'}
                   </span>
-                  <Badge variant="success" dot>
-                    Match Passed
+                  <Badge variant={livenessMeta.variant} dot>
+                    {livenessMeta.label}
                   </Badge>
                 </div>
                 <div className="mt-2 h-1.5 w-full rounded-full bg-muted overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-emerald-500"
-                    style={{ width: `${Math.min(100, selectedItem.livenessConfidenceScore)}%` }}
+                    className={`h-full rounded-full ${livenessMeta.barClass}`}
+                    style={{ width: `${Math.min(100, Math.max(0, score ?? 0))}%` }}
                   />
                 </div>
               </div>
@@ -451,11 +551,16 @@ export default function KycReviewPage() {
               <div className="divide-y divide-border">
                 <div className="py-2.5">
                   <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
-                    Document Method
+                    Verification Method &amp; Provider
                   </span>
                   <span className="font-bold text-foreground mt-0.5 block">
-                    {selectedItem.documentType}
+                    {selectedItem.kycMethod || selectedItem.documentType}
                   </span>
+                  {(selectedItem.kycProvider || identityProvider) && (
+                    <span className="font-mono text-[10.5px] text-muted-foreground block mt-0.5">
+                      Provider: {selectedItem.kycProvider || identityProvider}
+                    </span>
+                  )}
                 </div>
                 <div className="py-2.5 flex items-center justify-between gap-2">
                   <div>
@@ -463,10 +568,10 @@ export default function KycReviewPage() {
                       BVN
                     </span>
                     <span className="font-mono font-bold text-foreground tabular-nums">
-                      {selectedItem.bvn}
+                      {hasRealBvn ? maskDocumentId(selectedItem.bvn) : selectedItem.bvn || 'Not provided'}
                     </span>
                   </div>
-                  <CopyButton value={selectedItem.bvn} label="Copy BVN" />
+                  {hasRealBvn && <CopyButton value={selectedItem.bvn} label="Copy BVN" />}
                 </div>
                 <div className="py-2.5 flex items-center justify-between gap-2">
                   <div>
@@ -474,11 +579,21 @@ export default function KycReviewPage() {
                       NIN
                     </span>
                     <span className="font-mono font-bold text-foreground tabular-nums">
-                      {selectedItem.nin}
+                      {hasRealNin ? maskDocumentId(selectedItem.nin) : selectedItem.nin || 'Not provided'}
                     </span>
                   </div>
-                  <CopyButton value={selectedItem.nin} label="Copy NIN" />
+                  {hasRealNin && <CopyButton value={selectedItem.nin} label="Copy NIN" />}
                 </div>
+                {selectedItem.rejectionReason && (
+                  <div className="py-2.5">
+                    <span className="text-[10px] font-mono uppercase tracking-wider text-red-700 dark:text-destructive block">
+                      Previous Rejection Reason
+                    </span>
+                    <span className="text-foreground mt-0.5 block leading-relaxed">
+                      {selectedItem.rejectionReason}
+                    </span>
+                  </div>
+                )}
                 <div className="py-2.5">
                   <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground block">
                     Submitted At
@@ -508,7 +623,7 @@ export default function KycReviewPage() {
                     >
                       <span className="block">{t}</span>
                       <span className="text-[10px] font-normal opacity-80 block mt-0.5">
-                        {t === 'TIER_2' ? '₦5M/day' : '₦50k/day'}
+                        {formatNGN(t === 'TIER_2' ? dailyLimits.tier2 : dailyLimits.tier1, { compact: true })}/day
                       </span>
                     </button>
                   ))}
@@ -542,7 +657,8 @@ export default function KycReviewPage() {
               </div>
             </div>
           </div>
-        )}
+          );
+        })()}
       </DrawerPanel>
     </PageReveal>
   );

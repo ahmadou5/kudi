@@ -33,8 +33,13 @@ $$`;
 }
 
 const RUNTIME_SCHEMA_STATEMENTS: string[] = [
-  // 1. Ensure critical User & Wallet columns exist first (metadata-only / lock-free when already present)
+  `CREATE EXTENSION IF NOT EXISTS pgcrypto`,
+
+  // 1. User column upgrades & KYC indexes
   addColumnIfMissing('User', 'kycMethod', 'TEXT'),
+  addColumnIfMissing('User', 'kycBvnHash', 'TEXT'),
+  addColumnIfMissing('User', 'kycNinHash', 'TEXT'),
+  addColumnIfMissing('User', 'kycRejectionReason', 'TEXT'),
   addColumnIfMissing('User', 'pinHash', 'TEXT'),
   addColumnIfMissing('User', 'expoPushToken', 'TEXT'),
   addColumnIfMissing('User', 'role', `TEXT NOT NULL DEFAULT 'USER'`),
@@ -42,18 +47,82 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
   addColumnIfMissing('User', 'status', `TEXT NOT NULL DEFAULT 'ACTIVE'`),
   addColumnIfMissing('User', 'username', 'TEXT'),
   addColumnIfMissing('User', 'avatarUrl', 'TEXT'),
+  `CREATE INDEX IF NOT EXISTS "User_kycBvnHash_idx" ON "User" ("kycBvnHash")`,
+  `CREATE INDEX IF NOT EXISTS "User_kycNinHash_idx" ON "User" ("kycNinHash")`,
+
+  // 2. VirtualAccount table & global bank columns
+  `CREATE TABLE IF NOT EXISTS "VirtualAccount" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    "userId" TEXT NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+    "accountNumber" TEXT NOT NULL,
+    "accountName" TEXT NOT NULL,
+    "bankName" TEXT NOT NULL,
+    "bankCode" TEXT NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'NGN',
+    provider TEXT NOT NULL,
+    "routingNumber" TEXT,
+    iban TEXT,
+    "sortCode" TEXT,
+    "bicSwift" TEXT,
+    "bankAddress" TEXT,
+    metadata TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  addColumnIfMissing('VirtualAccount', 'routingNumber', 'TEXT'),
+  addColumnIfMissing('VirtualAccount', 'iban', 'TEXT'),
+  addColumnIfMissing('VirtualAccount', 'sortCode', 'TEXT'),
+  addColumnIfMissing('VirtualAccount', 'bicSwift', 'TEXT'),
+  addColumnIfMissing('VirtualAccount', 'bankAddress', 'TEXT'),
+  addColumnIfMissing('VirtualAccount', 'metadata', 'TEXT'),
+  `CREATE UNIQUE INDEX IF NOT EXISTS "VirtualAccount_provider_accountNumber_key" ON "VirtualAccount" (provider, "accountNumber")`,
+
+  // 3. Wallet column upgrades
   addColumnIfMissing('Wallet', 'privyWalletId', 'TEXT'),
   addColumnIfMissing('Wallet', 'custodyType', `TEXT NOT NULL DEFAULT 'SERVER_CUSTODY'`),
   addColumnIfMissing('Wallet', 'metadata', 'TEXT'),
+  `UPDATE "Wallet"
+   SET "custodyType" = 'UNKNOWN', "privyWalletId" = NULL
+   WHERE "privyWalletId" LIKE 'privy_srv_wlet_%'`,
 
-  // 2. Extensions & runtime tables
-  `CREATE EXTENSION IF NOT EXISTS pgcrypto`,
-  `CREATE TABLE IF NOT EXISTS "AppConfig" (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL,
-    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  // 4. LedgerEntry normalization & dedup
+  alterColumnToTextIfNeeded('LedgerEntry', 'type'),
+  alterColumnToTextIfNeeded('LedgerEntry', 'metadata'),
+  `CREATE TABLE IF NOT EXISTS "LedgerEntryDuplicateArchive" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    "ledgerEntryId" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    type TEXT NOT NULL,
+    "amountUSDC" DOUBLE PRECISION NOT NULL,
+    "resultingBalanceUSDC" DOUBLE PRECISION NOT NULL,
+    "referenceId" TEXT NOT NULL,
+    metadata TEXT,
+    "originalCreatedAt" TIMESTAMP(3) NOT NULL,
+    "archivedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    reason TEXT NOT NULL
   )`,
+  alterColumnToTextIfNeeded('LedgerEntryDuplicateArchive', 'metadata'),
+  `CREATE UNIQUE INDEX IF NOT EXISTS "LedgerEntryDuplicateArchive_ledgerEntryId_key" ON "LedgerEntryDuplicateArchive" ("ledgerEntryId")`,
+  `CREATE INDEX IF NOT EXISTS "LedgerEntryDuplicateArchive_reference_idx" ON "LedgerEntryDuplicateArchive" (type, "referenceId")`,
+  `WITH ranked AS (
+    SELECT id, "userId", type::text AS type, "amountUSDC", "resultingBalanceUSDC", "referenceId", metadata, "createdAt",
+           ROW_NUMBER() OVER (PARTITION BY type::text, "referenceId" ORDER BY "createdAt" ASC, id ASC) AS rn
+    FROM "LedgerEntry"
+  )
+  INSERT INTO "LedgerEntryDuplicateArchive" (id, "ledgerEntryId", "userId", type, "amountUSDC", "resultingBalanceUSDC", "referenceId", metadata, "originalCreatedAt", reason)
+  SELECT gen_random_uuid()::text, id, "userId", type, "amountUSDC", "resultingBalanceUSDC", "referenceId", metadata, "createdAt", 'DEDUP_BEFORE_LEDGER_UNIQUE_INDEX'
+  FROM ranked
+  WHERE rn > 1
+  ON CONFLICT ("ledgerEntryId") DO NOTHING`,
+  `WITH ranked AS (
+    SELECT id, ROW_NUMBER() OVER (PARTITION BY type::text, "referenceId" ORDER BY "createdAt" ASC, id ASC) AS rn
+    FROM "LedgerEntry"
+  )
+  DELETE FROM "LedgerEntry" le
+  USING ranked r
+  WHERE le.id = r.id AND r.rn > 1`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "LedgerEntry_type_referenceId_key" ON "LedgerEntry" (type, "referenceId")`,
+
+  // 5. Deposit
   `CREATE TABLE IF NOT EXISTS "Deposit" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "userId" TEXT NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
@@ -82,6 +151,7 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "Deposit_cashOutStatus_createdAt_idx" ON "Deposit" ("cashOutStatus", "createdAt")`,
   `CREATE INDEX IF NOT EXISTS "Deposit_chain_createdAt_idx" ON "Deposit" (chain, "createdAt")`,
 
+  // 6. BalanceAccount
   `CREATE TABLE IF NOT EXISTS "BalanceAccount" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "userId" TEXT NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
@@ -95,6 +165,7 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS "BalanceAccount_userId_idx" ON "BalanceAccount" ("userId")`,
 
+  // 7. Withdrawal
   `CREATE TABLE IF NOT EXISTS "Withdrawal" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     reference TEXT NOT NULL UNIQUE,
@@ -116,6 +187,90 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "Withdrawal_status_nextAttemptAt_idx" ON "Withdrawal" (status, "nextAttemptAt")`,
   `CREATE INDEX IF NOT EXISTS "Withdrawal_userId_createdAt_idx" ON "Withdrawal" ("userId", "createdAt")`,
 
+  // 8. SpendTransaction
+  `CREATE TABLE IF NOT EXISTS "SpendTransaction" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    "userId" TEXT NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+    reference TEXT NOT NULL UNIQUE,
+    "amountUSDC" DOUBLE PRECISION NOT NULL,
+    "exchangeRateNGN" DOUBLE PRECISION NOT NULL,
+    "amountNGN" DOUBLE PRECISION NOT NULL,
+    "feeNGN" DOUBLE PRECISION NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'NGN',
+    "recipientBankCode" TEXT NOT NULL,
+    "recipientAccountNumber" TEXT NOT NULL,
+    "recipientAccountName" TEXT NOT NULL,
+    "payoutProvider" TEXT NOT NULL,
+    "providerReference" TEXT,
+    status TEXT NOT NULL DEFAULT 'PENDING',
+    "failureReason" TEXT,
+    "flaggedSuspicious" BOOLEAN NOT NULL DEFAULT false,
+    "flagReason" TEXT,
+    "flaggedAt" TIMESTAMP(3),
+    "flaggedBy" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  addColumnIfMissing('SpendTransaction', 'providerReference', 'TEXT'),
+  addColumnIfMissing('SpendTransaction', 'currency', `TEXT NOT NULL DEFAULT 'NGN'`),
+  addColumnIfMissing('SpendTransaction', 'flaggedSuspicious', 'BOOLEAN NOT NULL DEFAULT false'),
+  addColumnIfMissing('SpendTransaction', 'flagReason', 'TEXT'),
+  addColumnIfMissing('SpendTransaction', 'flaggedAt', 'TIMESTAMP(3)'),
+  addColumnIfMissing('SpendTransaction', 'flaggedBy', 'TEXT'),
+  `CREATE INDEX IF NOT EXISTS "SpendTransaction_userId_idx" ON "SpendTransaction" ("userId")`,
+  `CREATE INDEX IF NOT EXISTS "SpendTransaction_reference_idx" ON "SpendTransaction" (reference)`,
+  `CREATE INDEX IF NOT EXISTS "SpendTransaction_status_updatedAt_idx" ON "SpendTransaction" (status, "updatedAt")`,
+  `CREATE INDEX IF NOT EXISTS "SpendTransaction_flaggedSuspicious_createdAt_idx" ON "SpendTransaction" ("flaggedSuspicious", "createdAt")`,
+
+  // 9. ChainConfiguration, ProviderConfiguration, RateFeedLog
+  `CREATE TABLE IF NOT EXISTS "ChainConfiguration" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    "chainId" TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    "rpcUrl" TEXT NOT NULL,
+    "tokenContractAddress" TEXT NOT NULL,
+    "confirmationThreshold" INTEGER NOT NULL DEFAULT 12,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS "ProviderConfiguration" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    provider TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    enabled BOOLEAN NOT NULL DEFAULT true,
+    priority INTEGER NOT NULL DEFAULT 1,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS "RateFeedLog" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    source TEXT NOT NULL,
+    "bidRate" DOUBLE PRECISION NOT NULL,
+    "askRate" DOUBLE PRECISION NOT NULL,
+    "blendedRate" DOUBLE PRECISION NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+
+  // 10. ProcessedSignature & ProcessedWebhook
+  `CREATE TABLE IF NOT EXISTS "ProcessedSignature" (
+    signature TEXT PRIMARY KEY,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS "ProcessedWebhook" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    provider TEXT NOT NULL,
+    "eventId" TEXT NOT NULL,
+    "idempotencyKey" TEXT NOT NULL UNIQUE,
+    "eventType" TEXT,
+    payload TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "ProcessedWebhook_provider_eventId_key" ON "ProcessedWebhook" (provider, "eventId")`,
+  `CREATE INDEX IF NOT EXISTS "ProcessedWebhook_provider_createdAt_idx" ON "ProcessedWebhook" (provider, "createdAt")`,
+
+  // 11. WorkerHeartbeat, SpendLimitWindow, SpendLimitEntry
   `CREATE TABLE IF NOT EXISTS "WorkerHeartbeat" (
     id TEXT PRIMARY KEY,
     role TEXT NOT NULL,
@@ -155,6 +310,7 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "SpendLimitEntry_userId_spentDate_status_idx" ON "SpendLimitEntry" ("userId", "spentDate", status)`,
   `CREATE INDEX IF NOT EXISTS "SpendLimitEntry_reference_idx" ON "SpendLimitEntry" (reference)`,
 
+  // 12. ReconciliationSnapshot, AdminAuditLog, OperatorAlert
   `CREATE TABLE IF NOT EXISTS "ReconciliationSnapshot" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "totalLiabilityUSDC" DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -198,9 +354,26 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
-  `CREATE INDEX IF NOT EXISTS "OperatorAlert_status_createdAt_idx" ON "OperatorAlert" (status, "createdAt")`,
+  `WITH ranked_alerts AS (
+    SELECT id,
+           ROW_NUMBER() OVER (PARTITION BY type, reference ORDER BY "updatedAt" DESC, "createdAt" DESC, id DESC) AS rn
+    FROM "OperatorAlert"
+    WHERE reference IS NOT NULL
+  )
+  DELETE FROM "OperatorAlert" oa
+  USING ranked_alerts ra
+  WHERE oa.id = ra.id AND ra.rn > 1`,
+  `CREATE INDEX IF NOT EXISTS "OperatorAlert_status_severity_createdAt_idx" ON "OperatorAlert" (status, severity, "createdAt")`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "OperatorAlert_type_reference_key" ON "OperatorAlert" (type, reference)`,
   `CREATE INDEX IF NOT EXISTS "OperatorAlert_type_reference_idx" ON "OperatorAlert" (type, reference)`,
 
+  // 13. AppConfig, GasDrip, Referrals
+  `CREATE TABLE IF NOT EXISTS "AppConfig" (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
   `CREATE TABLE IF NOT EXISTS "GasDrip" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "walletAddress" TEXT NOT NULL,
@@ -233,50 +406,44 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
   `CREATE UNIQUE INDEX IF NOT EXISTS "Referral_inviteeId_key" ON "Referral" ("inviteeId")`,
   `CREATE INDEX IF NOT EXISTS "Referral_referrerId_createdAt_idx" ON "Referral" ("referrerId", "createdAt")`,
 
-  `CREATE TABLE IF NOT EXISTS "SpendTransaction" (
+  // 14. Transfer & TransferMetadata
+  `CREATE TABLE IF NOT EXISTS "Transfer" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "userId" TEXT NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
-    reference TEXT NOT NULL UNIQUE,
-    "amountUSDC" DOUBLE PRECISION NOT NULL,
-    "exchangeRateNGN" DOUBLE PRECISION NOT NULL,
-    "amountNGN" DOUBLE PRECISION NOT NULL,
-    "feeNGN" DOUBLE PRECISION NOT NULL,
-    "recipientBankCode" TEXT NOT NULL,
-    "recipientAccountNumber" TEXT NOT NULL,
-    "recipientAccountName" TEXT NOT NULL,
-    "payoutProvider" TEXT NOT NULL,
-    "providerReference" TEXT,
-    status TEXT NOT NULL DEFAULT 'PENDING',
-    "failureReason" TEXT,
+    "walletId" TEXT NOT NULL,
+    asset TEXT NOT NULL,
+    "toAddress" TEXT NOT NULL,
+    amount DOUBLE PRECISION NOT NULL,
+    status TEXT NOT NULL DEFAULT 'processing',
+    provider TEXT NOT NULL DEFAULT 'privy',
+    "txHash" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
-  addColumnIfMissing('SpendTransaction', 'providerReference', 'TEXT'),
-  `CREATE INDEX IF NOT EXISTS "SpendTransaction_userId_idx" ON "SpendTransaction" ("userId")`,
-  `CREATE INDEX IF NOT EXISTS "SpendTransaction_status_updatedAt_idx" ON "SpendTransaction" (status, "updatedAt")`,
+  `CREATE INDEX IF NOT EXISTS "Transfer_userId_createdAt_idx" ON "Transfer" ("userId", "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "Transfer_walletId_createdAt_idx" ON "Transfer" ("walletId", "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "Transfer_status_createdAt_idx" ON "Transfer" (status, "createdAt")`,
 
-  // 3. Guarded LedgerEntry normalization & dedup
-  alterColumnToTextIfNeeded('LedgerEntry', 'type'),
-  alterColumnToTextIfNeeded('LedgerEntry', 'metadata'),
-  `CREATE TABLE IF NOT EXISTS "LedgerEntryDuplicateArchive" (
+  `CREATE TABLE IF NOT EXISTS "TransferMetadata" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
-    "ledgerEntryId" TEXT NOT NULL,
-    "userId" TEXT NOT NULL,
-    type TEXT NOT NULL,
-    "amountUSDC" DOUBLE PRECISION NOT NULL,
-    "resultingBalanceUSDC" DOUBLE PRECISION NOT NULL,
-    "referenceId" TEXT NOT NULL,
-    metadata TEXT,
-    "originalCreatedAt" TIMESTAMP(3) NOT NULL,
-    "archivedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    reason TEXT NOT NULL
+    "userId" TEXT NOT NULL REFERENCES "User"(id) ON DELETE CASCADE,
+    "signingProvider" TEXT NOT NULL,
+    "walletId" TEXT NOT NULL,
+    asset TEXT NOT NULL,
+    "toAddress" TEXT NOT NULL,
+    amount DOUBLE PRECISION NOT NULL,
+    duration DOUBLE PRECISION NOT NULL,
+    type TEXT,
+    fee DOUBLE PRECISION NOT NULL,
+    "txHash" TEXT,
+    status TEXT NOT NULL,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
-  alterColumnToTextIfNeeded('LedgerEntryDuplicateArchive', 'metadata'),
-  `CREATE UNIQUE INDEX IF NOT EXISTS "LedgerEntryDuplicateArchive_ledgerEntryId_key" ON "LedgerEntryDuplicateArchive" ("ledgerEntryId")`,
-  `CREATE INDEX IF NOT EXISTS "LedgerEntryDuplicateArchive_reference_idx" ON "LedgerEntryDuplicateArchive" (type, "referenceId")`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS "LedgerEntry_type_referenceId_key" ON "LedgerEntry" (type, "referenceId")`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "TransferMetadata_userId_walletId_asset_toAddress_amount_status_key" ON "TransferMetadata" ("userId", "walletId", asset, "toAddress", amount, status)`,
+  `CREATE INDEX IF NOT EXISTS "TransferMetadata_createdAt_idx" ON "TransferMetadata" ("createdAt")`,
 
-  // 4. Careers: Open Positions & Talent Network Applications
+  // 15. Careers: CareerPosition & CareerApplication
   `CREATE TABLE IF NOT EXISTS "CareerPosition" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     title TEXT NOT NULL,
@@ -292,6 +459,7 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
     "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE INDEX IF NOT EXISTS "CareerPosition_status_createdAt_idx" ON "CareerPosition" (status, "createdAt")`,
+
   `CREATE TABLE IF NOT EXISTS "CareerApplication" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "positionId" TEXT REFERENCES "CareerPosition"(id) ON DELETE SET NULL,
@@ -309,7 +477,7 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "CareerApplication_positionId_createdAt_idx" ON "CareerApplication" ("positionId", "createdAt")`,
   `CREATE INDEX IF NOT EXISTS "CareerApplication_email_idx" ON "CareerApplication" (email)`,
 
-  // 5. Support Desk: Tickets & Direct Messages
+  // 16. Support Desk: SupportTicket & SupportMessage
   `CREATE TABLE IF NOT EXISTS "SupportTicket" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "ticketNumber" TEXT NOT NULL UNIQUE,
@@ -329,6 +497,7 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS "SupportTicket_status_lastMessageAt_idx" ON "SupportTicket" (status, "lastMessageAt")`,
   `CREATE INDEX IF NOT EXISTS "SupportTicket_userId_createdAt_idx" ON "SupportTicket" ("userId", "createdAt")`,
   `CREATE INDEX IF NOT EXISTS "SupportTicket_transactionRef_idx" ON "SupportTicket" ("transactionRef")`,
+
   `CREATE TABLE IF NOT EXISTS "SupportMessage" (
     id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     "ticketId" TEXT NOT NULL REFERENCES "SupportTicket"(id) ON DELETE CASCADE,

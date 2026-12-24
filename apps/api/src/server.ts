@@ -23,11 +23,14 @@ import compressPlugin from './plugins/compress';
 import jwtPlugin from './plugins/jwt';
 import rateLimitPlugin from './plugins/rateLimit';
 import redisPlugin from './plugins/redis';
-import swaggerPlugin from './plugins/swagger';
+import swaggerPlugin, { isSwaggerEnabled } from './plugins/swagger';
 import prismaPlugin from './plugins/prisma';
 import { prisma } from './lib/prisma';
 import { ensureRuntimeSchema } from './lib/ensureRuntimeSchema';
-import { initSentry } from './lib/sentry';
+import { initSentry, captureException } from './lib/sentry';
+import { isTokenRevoked, type JwtTokenType } from './utils/jwt';
+import { errorResponse } from './utils/response';
+import { loadComplianceLimitOverrides } from './utils/dailyLimits';
 import { RateService } from './services/rateService';
 import { LedgerService } from './services/ledgerService';
 import { PayoutReconcilerService } from './services/payoutReconcilerService';
@@ -80,44 +83,96 @@ initSentry(apiConfig);
 
 const server = Fastify({ logger: true, pluginTimeout: 30000 });
 
-// Attach Socket.io server instance to Fastify's HTTP server
+const configuredOrigins = apiConfig.CORS_ORIGIN
+  ? apiConfig.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)
+  : [];
+
+// Attach Socket.io server instance to Fastify's HTTP server with restricted CORS
 const io = new SocketIOServer(server.server, {
   cors: {
-    origin: '*',
-    methods: ['GET', 'POST']
+    origin: configuredOrigins.length > 0 ? configuredOrigins : '*',
+    methods: ['GET', 'POST'],
+    credentials: true
   }
 });
 setFeeConfigSocketServer(io);
 
-io.on('connection', (socket: Socket) => {
-  server.log.info(`⚡ [Socket.io] Client connected: ${socket.id}`);
+// Authenticate every Socket.io connection using Bearer JWT
+io.use(async (socket, next) => {
+  try {
+    const authToken = typeof socket.handshake.auth?.token === 'string' ? socket.handshake.auth.token : '';
+    const headerAuth =
+      typeof socket.handshake.headers?.authorization === 'string'
+        ? socket.handshake.headers.authorization
+        : '';
+    const raw = (authToken || headerAuth).trim();
+    const token = raw.toLowerCase().startsWith('bearer ') ? raw.slice(7).trim() : raw;
 
-  // Send initial maintenance state to connecting clients
+    if (!token) {
+      return next(new Error('UNAUTHORIZED'));
+    }
+
+    const decoded = server.jwt.verify<{
+      userId?: string;
+      role?: string;
+      type?: JwtTokenType;
+      jti?: string;
+    }>(token);
+
+    if (!decoded?.userId || decoded.type === 'refresh') {
+      return next(new Error('UNAUTHORIZED'));
+    }
+
+    if (decoded.jti && (await isTokenRevoked(server, decoded.jti))) {
+      return next(new Error('TOKEN_REVOKED'));
+    }
+
+    socket.data.userId = decoded.userId;
+    socket.data.role = decoded.role || 'USER';
+    return next();
+  } catch {
+    return next(new Error('UNAUTHORIZED'));
+  }
+});
+
+io.on('connection', (socket: Socket) => {
+  const authedUserId = String(socket.data.userId || '');
+  const authedRole = String(socket.data.role || 'USER').toUpperCase();
+
+  if (authedUserId) {
+    socket.join(authedUserId);
+  }
+  server.log.info(`[Socket.io] Authenticated client connected: ${socket.id} (user=${authedUserId})`);
+
   maintenanceService.getMaintenanceConfig().then((m) => {
     if (m.enabled) {
       socket.emit('system:maintenance', m);
     }
   }).catch(() => {});
 
-  // Send initial public chain registry to connecting clients
   chainRegistryService.getPublicChains().then((chains) => {
     socket.emit('system:chains', chains);
   }).catch(() => {});
 
-  // Send initial fee schedule to connecting clients
   getFeeConfig().then((fees) => {
     socket.emit('system:fees', fees);
   }).catch(() => {});
 
-  socket.on('join:room', (userId: string) => {
-    if (userId) {
-      socket.join(userId);
-      server.log.info(`⚡ [Socket.io] Socket ${socket.id} joined user room: ${userId}`);
+  // Enforce room authorization: a socket may ONLY join its own authenticated userId room (or any room if ADMIN)
+  socket.on('join:room', (requestedRoom: string) => {
+    const cleanRoom = typeof requestedRoom === 'string' ? requestedRoom.trim() : '';
+    if (!cleanRoom) return;
+    if (cleanRoom === authedUserId || authedRole === 'ADMIN') {
+      socket.join(cleanRoom);
+      server.log.info(`[Socket.io] Socket ${socket.id} joined room: ${cleanRoom}`);
+    } else {
+      server.log.warn(`[Socket.io] Blocked unauthorized join:room attempt by ${authedUserId} -> ${cleanRoom}`);
+      socket.emit('error', { code: 'FORBIDDEN', message: 'Cannot join another user room' });
     }
   });
 
   socket.on('disconnect', () => {
-    server.log.info(`⚡ [Socket.io] Client disconnected: ${socket.id}`);
+    server.log.info(`[Socket.io] Client disconnected: ${socket.id}`);
   });
 });
 
@@ -155,7 +210,10 @@ const providerSolana = new SolanaProvider({
 const providerStellar = new StellarProvider({
   gasWalletId: apiConfig.PRIVY_STELLAR_GAS_WALLET_ID,
   gasWalletPubkey: apiConfig.PRIVY_STELLAR_GAS_WALLET_PUBKEY,
-  network: 'testnet'
+  network: apiConfig.STELLAR_NETWORK,
+  horizonUrl: apiConfig.STELLAR_HORIZON_URL,
+  horizonUrlFallback: apiConfig.STELLAR_HORIZON_URL_FALLBACK,
+  usdcIssuer: apiConfig.STELLAR_USDC_ISSUER
 });
 
 const providerCrypto = {
@@ -167,7 +225,6 @@ const providerCrypto = {
 };
 
 const serviceWallet = new WalletService();
-
 const serviceTransaction = new TransactionService();
 
 // Decorate server with providers for API route access
@@ -182,17 +239,27 @@ server.decorate('providers', {
 });
 
 const paymentRegistry = new PaymentProviderRegistry({
-  squadSecretKey: apiConfig.SQUAD_SECRET_KEY!,
+  monnifyApiKey: apiConfig.MONNIFY_API_KEY,
+  monnifySecretKey: apiConfig.MONNIFY_SECRET_KEY,
+  monnifyBaseUrl: apiConfig.MONNIFY_BASE_URL,
+  monnifySourceAccountNumber: apiConfig.MONNIFY_SOURCE_ACCOUNT,
+  squadSecretKey: apiConfig.SQUAD_SECRET_KEY,
   squadBaseUrl: apiConfig.SQUAD_BASE_URL,
   bachsSecretKey: apiConfig.BACHS_SECRET_KEY,
-  bachsBaseUrl: apiConfig.BACHS_BASE_URL
+  bachsBaseUrl: apiConfig.BACHS_BASE_URL,
+  activeProvider: apiConfig.ACTIVE_PAYMENT_PROVIDER
 });
+
 const globalFiatRegistry = new GlobalFiatProviderRegistry({
   bridgeApiKey: apiConfig.BRIDGE_API_KEY,
   bridgeBaseUrl: apiConfig.BRIDGE_BASE_URL,
+  bridgeDestinationWalletAddress: process.env.BRIDGE_DESTINATION_WALLET_ADDRESS?.trim() || undefined,
+  bridgeDestinationPaymentRail: process.env.BRIDGE_DESTINATION_PAYMENT_RAIL?.trim() || undefined,
+  bridgeCustomerId: process.env.BRIDGE_CUSTOMER_ID?.trim() || undefined,
   bvnkApiKey: apiConfig.BVNK_API_KEY,
   bvnkApiSecret: apiConfig.BVNK_API_SECRET,
   bvnkBaseUrl: apiConfig.BVNK_BASE_URL,
+  bvnkMerchantId: process.env.BVNK_MERCHANT_ID?.trim() || undefined,
   clearJunctionApiKey: apiConfig.CLEAR_JUNCTION_API_KEY,
   clearJunctionApiPassword: apiConfig.CLEAR_JUNCTION_API_PASSWORD,
   clearJunctionBaseUrl: apiConfig.CLEAR_JUNCTION_BASE_URL,
@@ -202,23 +269,24 @@ const globalFiatRegistry = new GlobalFiatProviderRegistry({
     EUR: apiConfig.ACTIVE_GLOBAL_PROVIDER_EUR as GlobalFiatProviderId,
   },
 });
+
 const rateService = new RateService();
 const ledgerService = new LedgerService();
-const payoutReconciler = new PayoutReconcilerService(ledgerService, paymentRegistry);
-const depositService = new DepositService(ledgerService, io);
-const sweepService = new SweepService(ledgerService);
 const maintenanceService = new MaintenanceService(io);
 const chainRegistryService = new ChainRegistryService(io);
+const payoutReconciler = new PayoutReconcilerService(ledgerService, paymentRegistry);
+const depositService = new DepositService(ledgerService, io, chainRegistryService);
+const sweepService = new SweepService(ledgerService, chainRegistryService);
 
 // Domain Controllers
 const healthController = new HealthController(custodyManager, paymentRegistry, maintenanceService, chainRegistryService, rateService);
 const authController = new AuthController(custodyManager, ledgerService, rateService);
 const balanceController = new BalanceController(ledgerService, rateService, globalFiatRegistry, io);
-const kycController = new KYCController(ledgerService);
+const kycController = new KYCController(ledgerService, paymentRegistry);
 const payoutController = new PayoutController(paymentRegistry, ledgerService, rateService, chainRegistryService, globalFiatRegistry);
 const adminController = new AdminController(custodyManager, paymentRegistry, rateService, maintenanceService, ledgerService, chainRegistryService, globalFiatRegistry);
 const billsController = new BillsController(ledgerService, rateService);
-const webhooksController = new WebhooksController(ledgerService, rateService, io);
+const webhooksController = new WebhooksController(ledgerService, rateService, io, paymentRegistry);
 const depositsController = new DepositsController(depositService, sweepService);
 const referralController = new ReferralController();
 const careersController = new CareersController();
@@ -241,18 +309,53 @@ async function main() {
     'api'
   );
 
-  // Register Infrastructure Plugins
+  // Global Fastify error handler: captures 5xx in Sentry and prevents leaking internal error strings in production
+  server.setErrorHandler((error: any, request, reply) => {
+    const statusCode =
+      typeof error?.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 600
+        ? error.statusCode
+        : 500;
+
+    if (statusCode >= 500) {
+      request.log.error(error);
+      captureException(error, {
+        url: request.url,
+        method: request.method,
+        requestId: request.id,
+      });
+    }
+
+    if (statusCode === 429) {
+      return reply
+        .status(429)
+        .send(errorResponse('RATE_LIMITED', 'Too many requests. Please slow down and try again shortly.', 429));
+    }
+
+    const code =
+      typeof error?.code === 'string' && error.code
+        ? error.code
+        : statusCode >= 500
+          ? 'INTERNAL_SERVER_ERROR'
+          : 'REQUEST_ERROR';
+    const message =
+      statusCode >= 500 && apiConfig.NODE_ENV === 'production'
+        ? 'An internal server error occurred. Please try again later.'
+        : error?.message || 'Request failed';
+
+    return reply.status(statusCode).send(errorResponse(code, message, statusCode));
+  });
+
+  // Register Infrastructure Plugins (Redis before rateLimit so rate limiter shares Redis store when available)
   await server.register(corsPlugin);
   await server.register(helmetPlugin);
   await server.register(compressPlugin);
-
   await server.register(jwtPlugin);
-  await server.register(rateLimitPlugin);
   try {
     await server.register(redisPlugin);
-  } catch (err) {
+  } catch {
     server.log.warn('Redis plugin registration skipped');
   }
+  await server.register(rateLimitPlugin);
   await server.register(swaggerPlugin);
   await server.register(prismaPlugin);
 
@@ -280,7 +383,7 @@ async function main() {
     }
   });
 
-  // Register Domain Modules (Percel Standard Architecture)
+  // Register Domain Modules
   await healthRoutes(server, healthController);
   await authRoutes(server, authController);
   await balanceRoutes(server, balanceController);
@@ -294,22 +397,20 @@ async function main() {
   await careersRoutes(server, careersController);
   await supportRoutes(server, supportController);
 
+  const port = apiConfig.PORT;
+
   server.get('/', async (_request, reply) => {
     return reply.send({
       name: 'Kudi API Engine',
       status: 'running',
       port,
       health: '/api/v1/health',
-      docs: '/documentation',
+      ...(isSwaggerEnabled() ? { docs: '/docs' } : {}),
       version: '0.1.0',
       timestamp: new Date().toISOString()
     });
   });
 
-  const port = apiConfig.PORT;
-
-  // Register before listen() — Fastify rejects addHook() once the instance
-  // is already listening (FST_ERR_INSTANCE_ALREADY_LISTENING).
   payoutReconciler.start();
   server.addHook('onClose', async () => {
     payoutReconciler.stop();
@@ -317,7 +418,7 @@ async function main() {
 
   await server.listen({ port, host: '0.0.0.0' });
 
-  // Run non-blocking post-listen database bootstrap so Railway healthcheck binds immediately.
+  // Run non-blocking post-listen database bootstrap so healthcheck binds immediately.
   void (async () => {
     try {
       await ensureRuntimeSchema(prisma, server.log);
@@ -327,15 +428,48 @@ async function main() {
     }
 
     try {
+      // Load persisted compliance limits & rate engine state (spread, pause flag, manual override)
+      await loadComplianceLimitOverrides(true);
+      await rateService.loadPersistedConfig();
+
+      // Load primary NGN payment provider from DB (MONNIFY | SQUAD | BACHS — no Paystack)
       const primaryConfig = await prisma.providerConfiguration.findFirst({
-        where: { enabled: true, provider: { in: ['squad', 'bachs', 'paystack'] } },
+        where: { enabled: true, provider: { in: ['monnify', 'squad', 'bachs'] } },
         orderBy: { priority: 'asc' }
       });
       if (primaryConfig?.provider) {
-        paymentRegistry.setActiveProvider(primaryConfig.provider as any);
+        paymentRegistry.setActiveProvider(primaryConfig.provider);
         server.log.info(`[Startup] Loaded primary payment rail from DB: ${primaryConfig.provider.toUpperCase()}`);
       }
 
+      // Restore persisted payout_failover_config from AppConfig
+      const failoverRow = await prisma.appConfig.findUnique({ where: { key: 'payout_failover_config' } });
+      if (failoverRow?.value) {
+        try {
+          const parsed = JSON.parse(failoverRow.value) as {
+            autoFailoverEnabled?: boolean;
+            failoverOrder?: string[];
+          };
+          if (typeof parsed.autoFailoverEnabled === 'boolean') {
+            paymentRegistry.setAutoFailover(parsed.autoFailoverEnabled);
+          }
+          if (Array.isArray(parsed.failoverOrder) && parsed.failoverOrder.length > 0) {
+            const validOrder = parsed.failoverOrder
+              .map((p) => String(p).toLowerCase())
+              .filter((p) => ['monnify', 'squad', 'bachs'].includes(p));
+            if (validOrder.length > 0) {
+              paymentRegistry.setFailoverOrder(validOrder);
+            }
+          }
+          server.log.info(
+            `[Startup] Restored payout failover config: auto=${paymentRegistry.isAutoFailoverEnabled()}, order=${paymentRegistry.getFailoverOrder().join(' -> ')}`
+          );
+        } catch (parseErr: any) {
+          server.log.warn(`[Startup] Failed to parse payout_failover_config: ${parseErr?.message || parseErr}`);
+        }
+      }
+
+      // Load persisted global fiat rails (USD / GBP / EUR)
       const globalConfigs = await prisma.providerConfiguration.findMany({
         where: { provider: { in: ['global_usd', 'global_gbp', 'global_eur'] }, enabled: true },
       });
@@ -351,22 +485,19 @@ async function main() {
         }
       }
     } catch (err: any) {
-      server.log.warn(`[Startup] Could not load provider configuration from DB: ${err?.message || err}`);
+      server.log.warn(`[Startup] Could not load persisted configuration from DB: ${err?.message || err}`);
     }
+
+    // Warm the in-memory rate after persisted overrides/spread/pause have loaded
+    void rateService.ensureFreshRate().catch(() => {});
   })();
 
   rateService.onRateUpdate((rateState) => {
     io.emit('rate:updated', rateState);
   });
 
-  // Warm the in-memory rate from the worker's latest RateFeedLog row once at
-  // boot. Refresh stays on-demand via ensureFreshRate() in request paths —
-  // the worker's rate-poller queue owns the polling cadence (ADR-0001).
-  void rateService.ensureFreshRate().catch(() => {});
-
   server.log.info('Sole sweep owner: apps/worker ChainDepositProcessor.processSweepRetries (ADR-0001).');
-
-  console.log(`🚀 Kudi API server running on http://localhost:${port}`);
+  console.log(`Kudi API server running on http://localhost:${port}`);
 }
 
 main().catch((err) => {

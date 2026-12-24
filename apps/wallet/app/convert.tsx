@@ -175,7 +175,7 @@ export default function ConvertScreen() {
         void useAuthStore.getState().cacheLocalPin(pin);
       }
 
-      const res = await convertCurrency(fromAsset, toAsset, numericAmount);
+      const res = await convertCurrency(fromAsset, toAsset, numericAmount, pin);
       setSubmitting(false);
 
       if (!res.success) {

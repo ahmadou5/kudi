@@ -1,36 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  RateService,
+  getDefaultFeeConfig,
+  calculateFiatFeeNGN,
+  extractFiatFeeFromGrossNGN,
+  calculateCryptoFeeUSDC,
+} from '../dist/testExports.mjs';
 
-// Core Financial Ledger Logic
-function calculateSpendableNGN(usdcBalance, fxRateNGN) {
-  if (usdcBalance <= 0 || fxRateNGN <= 0) return 0;
-  return Math.floor(usdcBalance * fxRateNGN);
-}
+test('balance-ledger: RateService boots stale until first live rate and computes blended P2P average', () => {
+  const rateService = new RateService();
+  const bootState = rateService.getRateState();
+  assert.equal(bootState.isStale, true);
+  assert.equal(bootState.paused, false);
 
-function calculateRequiredUSDC(amountNGN, fxRateNGN, feeNGN = 0) {
-  const totalNGN = amountNGN + feeNGN;
-  return (totalNGN / fxRateNGN).toFixed(4);
-}
-
-test('balance-ledger: calculates live spendable NGN from USDC float accurately', () => {
-  const usdcBalance = 100.50; // $100.50
-  const fxRateNGN = 1500;     // 1 USDC = ₦1,500
-
-  const spendableNGN = calculateSpendableNGN(usdcBalance, fxRateNGN);
-  assert.equal(spendableNGN, 150750);
+  // Blended average of Binance P2P + Bybit P2P
+  assert.equal(rateService.computeBlendedP2PRate(1600, 1620), 1610);
+  assert.equal(rateService.computeBlendedP2PRate(1590, null), 1590);
+  assert.equal(rateService.computeBlendedP2PRate(null, 1605), 1605);
+  assert.equal(rateService.computeBlendedP2PRate(null, null), null);
 });
 
-test('balance-ledger: calculates required USDC debit for target NGN payout accurately', () => {
-  const targetNGN = 75000;  // ₦75,000
-  const fxRateNGN = 1500;   // ₦1,500 per USDC
-  const feeNGN = 100;       // ₦100 fee
+test('balance-ledger: fiat & crypto fee math invert cleanly with FeeConfig', () => {
+  const cfg = getDefaultFeeConfig();
+  assert.equal(cfg.fiatWithdrawal.flatNGN, 20);
 
-  const requiredUSDC = calculateRequiredUSDC(targetNGN, fxRateNGN, feeNGN);
-  assert.equal(requiredUSDC, '50.0667');
-});
+  const fee = calculateFiatFeeNGN(50_000, cfg);
+  assert.equal(fee, 20);
 
-test('balance-ledger: prevents debit when available USDC balance is insufficient', () => {
-  const usdcBalance = 10.00;
-  const requiredUSDC = 50.00;
-  assert.equal(usdcBalance >= requiredUSDC, false);
+  const extracted = extractFiatFeeFromGrossNGN(50_020, cfg);
+  assert.equal(extracted.feeNGN, 20);
+  assert.equal(extracted.netAmountNGN, 50_000);
+
+  // Percentage + flat fee test
+  const pctCfg = {
+    ...cfg,
+    fiatWithdrawal: { flatNGN: 50, percent: 1, minNGN: 100, maxNGN: 500 },
+  };
+  assert.equal(calculateFiatFeeNGN(1000, pctCfg), 100); // clamped to minNGN
+  assert.equal(calculateFiatFeeNGN(200_000, pctCfg), 500); // clamped to maxNGN
+
+  const cryptoFee = calculateCryptoFeeUSDC(100, 'stellar', cfg);
+  assert.equal(cryptoFee, cfg.cryptoWithdrawal.flatUSDC);
 });

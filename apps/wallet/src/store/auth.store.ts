@@ -61,11 +61,11 @@ export interface AuthState {
   }) => Promise<{ success: boolean; error?: string }>;
   setWallets: (wallets: WalletInfo[]) => void;
   logout: () => Promise<void>;
-  deleteAccount: () => Promise<{ success: boolean; error?: string }>;
+  deleteAccount: (pin?: string) => Promise<{ success: boolean; error?: string }>;
   unlock: () => void;
   lock: () => void;
   verifyPin: (inputPin: string) => boolean;
-  setPin: (newPin: string) => Promise<void>;
+  setPin: (newPin: string, currentPin?: string) => Promise<void>;
   cacheLocalPin: (verifiedPin: string) => Promise<void>;
   clearPin: () => Promise<void>;
 }
@@ -349,6 +349,11 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   },
 
   logout: async () => {
+    try {
+      await sdk.logout();
+    } catch {
+      // Best-effort server token revocation before clearing local session
+    }
     await deleteSecureItem('kudi_access_token');
     await deleteSecureItem('kudi_refresh_token');
     await deleteSecureItem('kudi_user');
@@ -372,14 +377,16 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     });
   },
 
-  deleteAccount: async () => {
+  deleteAccount: async (pin?: string) => {
     const currentUser = get().user;
     if (!currentUser?.id) {
       return { success: false, error: 'No active user session found.' };
     }
 
+    const effectivePin = pin || get().pin || undefined;
+
     try {
-      const res: any = await sdk.deleteAccount(currentUser.id);
+      const res: any = await sdk.deleteAccount(currentUser.id, effectivePin);
       if (!res || res.success === false) {
         const msg =
           res?.error?.message ||
@@ -467,12 +474,13 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     return inputPin === storedPin;
   },
 
-  setPin: async (newPin: string) => {
+  setPin: async (newPin: string, currentPin?: string) => {
     const currentUser = get().user;
     if (currentUser?.id) {
+      const effectiveCurrentPin = currentPin || get().pin || undefined;
       let res: any;
       try {
-        res = await sdk.setPin(currentUser.id, newPin);
+        res = await sdk.setPin(currentUser.id, newPin, effectiveCurrentPin);
       } catch (e) {
         console.warn('Failed to sync PIN with server:', e);
         throw new Error('Could not save your PIN. Please check your connection and try again.');

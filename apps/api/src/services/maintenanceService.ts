@@ -111,7 +111,7 @@ export class MaintenanceService {
     }
 
     // Documentation & API root
-    if (cleanUrl === '/' || cleanUrl.startsWith('/documentation')) {
+    if (cleanUrl === '/' || cleanUrl.startsWith('/docs') || cleanUrl.startsWith('/documentation')) {
       return true;
     }
 

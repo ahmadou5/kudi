@@ -23,6 +23,27 @@ function cleanUrl(val: unknown): string | null {
 }
 
 export class CareersController {
+  private async recordAdminAudit(
+    request: FastifyRequest,
+    params: { action: string; targetType: string; targetId: string; details?: Record<string, unknown> }
+  ): Promise<void> {
+    const actor = getAuthenticatedUser(request);
+    try {
+      await prisma.adminAuditLog.create({
+        data: {
+          actorId: actor?.userId ?? null,
+          actorEmail: actor?.email ?? (request.headers['x-admin-key'] ? 'admin-key' : null),
+          action: params.action,
+          targetType: params.targetType,
+          targetId: params.targetId,
+          details: params.details ? JSON.stringify(params.details) : null,
+        },
+      });
+    } catch {
+      // Non-fatal
+    }
+  }
+
   // ─── PUBLIC ENDPOINTS ──────────────────────────────────────────────────────
 
   public listPublicPositions = async (_request: FastifyRequest, reply: FastifyReply) => {
@@ -211,6 +232,13 @@ export class CareersController {
         },
       });
 
+      await this.recordAdminAudit(request, {
+        action: 'CAREER_POSITION_CREATE',
+        targetType: 'CAREER_POSITION',
+        targetId: created.id,
+        details: { title: created.title, department: created.department, status: created.status },
+      });
+
       return reply.status(201).send(
         successResponse({
           position: { ...created, applicantCount: 0 },
@@ -269,6 +297,16 @@ export class CareersController {
         },
       });
 
+      await this.recordAdminAudit(request, {
+        action: 'CAREER_POSITION_UPDATE',
+        targetType: 'CAREER_POSITION',
+        targetId: id,
+        details: {
+          oldValue: { title: existing.title, status: existing.status },
+          newValue: data,
+        },
+      });
+
       return reply.send(
         successResponse({
           position: { ...updated, applicantCount: updated._count.applications },
@@ -294,6 +332,11 @@ export class CareersController {
       }
 
       await prisma.careerPosition.delete({ where: { id } });
+      await this.recordAdminAudit(request, {
+        action: 'CAREER_POSITION_DELETE',
+        targetType: 'CAREER_POSITION',
+        targetId: id,
+      });
       return reply.send(successResponse({ deletedId: id }));
     } catch (err: any) {
       return reply
@@ -389,6 +432,13 @@ export class CareersController {
           .catch(() => {});
       }
 
+      await this.recordAdminAudit(request, {
+        action: 'CAREER_APPLICATION_UPDATE',
+        targetType: 'CAREER_APPLICATION',
+        targetId: id,
+        details: { newValue: data },
+      });
+
       return reply.send(successResponse({ application: updated }));
     } catch (err: any) {
       return reply
@@ -416,6 +466,11 @@ export class CareersController {
           data: { status: 'RESOLVED', acknowledgedAt: new Date() },
         })
         .catch(() => {});
+      await this.recordAdminAudit(request, {
+        action: 'CAREER_APPLICATION_DELETE',
+        targetType: 'CAREER_APPLICATION',
+        targetId: id,
+      });
       return reply.send(successResponse({ deletedId: id }));
     } catch (err: any) {
       return reply

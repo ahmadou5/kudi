@@ -372,9 +372,11 @@ export class KudiSDK {
     return this.parseJson(res);
   }
 
-  async deleteAccount(userId: string) {
+  async deleteAccount(userId: string, pin?: string) {
     const res = await this.send(`${apiRoutes.users.byId(userId)}`, {
-      method: 'DELETE'
+      method: 'DELETE',
+      headers: pin ? { 'x-transaction-pin': pin } : undefined,
+      body: JSON.stringify(pin ? { pin } : {})
     });
     return this.parseJson(res);
   }
@@ -477,10 +479,10 @@ export class KudiSDK {
     return this.parseJson<KycSessionStatusData>(res);
   }
 
-  async setPin(userId: string, pin: string) {
+  async setPin(userId: string, pin: string, currentPin?: string) {
     const res = await this.send(`${apiRoutes.users.setPin}`, {
       method: 'POST',
-      body: JSON.stringify({ userId, pin })
+      body: JSON.stringify({ userId, pin, ...(currentPin ? { currentPin } : {}) })
     });
     return this.parseJson(res);
   }

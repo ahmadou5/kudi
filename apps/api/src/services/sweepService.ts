@@ -1,35 +1,13 @@
-/**
- * SweepService — USDC Sweep from User Deposit Addresses to Kudi Treasury
- *
- * This service handles the critical business logic gap:
- * When a user deposits USDC to their Kudi-assigned address and we credit
- * their ledger balance, we also need to physically move that USDC to Kudi's
- * treasury wallet so Kudi has the funds to pay NGN via Squad/Bachs.
- *
- * Flow:
- *   User deposits USDC → DepositService detects it → LedgerService credits ledger
- *   → SweepService signs a transfer: [user deposit address] → [KUDI_TREASURY_ADDRESS]
- *
- * Implementation:
- * Since wallet addresses are generated via Privy Server Wallet API (Kudi controls
- * the keys server-side), Kudi can sign outbound USDC transfers from those wallets
- * using the Privy `/v1/wallets/:wallet_id/sign` or `/v1/wallets/:wallet_id/rpc` API.
- *
- * For wallets NOT generated via Privy Server API (e.g. user's own embedded wallet),
- * the sweep is skipped — the float model applies instead (Kudi maintains a float
- * and reconciles periodically).
- */
-
 import { SelfCustodyProvider, StellarProvider, resolveGasPaymentMode, resolveSweepAmount, type GasPaymentMode } from '@kudi/chains';
 import { LedgerService } from './ledgerService';
+import { ChainRegistryService } from './chainRegistryService';
 import { prisma, checkDripEligibility, recordDrip } from '@kudi/database';
-import { fetchJsonWithRpcFallback, redactAddress, apiConfig } from '@kudi/config';
+import { fetchJsonWithRpcFallback, looksLikePlaceholderAddress, redactAddress, apiConfig } from '@kudi/config';
 
 interface SweepResult {
   success: boolean;
   txHash?: string;
   amountUSDC: number;
-  /** On-chain amount actually swept (<= amountUSDC on partial sweeps). */
   actualSweptUSDC?: number;
   fromAddress: string;
   toAddress: string;
@@ -56,10 +34,9 @@ export class SweepService {
       });
       if (config?.value) {
         try {
-          // DB sweep_config wins; resolveGasPaymentMode validates + falls back to env.
           return resolveGasPaymentMode(JSON.parse(config.value).gasPaymentMode);
         } catch {
-          // ignore parse error, fall through to env/default
+          // ignore parse error
         }
       }
     } catch (err: any) {
@@ -68,52 +45,71 @@ export class SweepService {
     return resolveGasPaymentMode(undefined);
   }
 
-  private shouldSponsorTransactions(): boolean {
-    return process.env.PRIVY_SPONSOR_TRANSACTIONS === 'true' || process.env.PRIVY_SPONSOR_SWEEPS === 'true';
-  }
+  constructor(
+    private ledgerService: LedgerService,
+    private chainRegistryService?: ChainRegistryService
+  ) {
+    this.privyAppId = (apiConfig.PRIVY_APP_ID || '').trim();
+    this.privyAppSecret = (apiConfig.PRIVY_APP_SECRET || '').trim();
+    this.solanaRpcUrl = apiConfig.SOLANA_RPC_URL;
+    this.usdcMintAddress = apiConfig.USDC_MINT_ADDRESS;
+    this.evmTokenContract = apiConfig.AUSD_TOKEN_ADDRESS;
 
-  constructor(private ledgerService: LedgerService) {
-    this.privyAppId = (process.env.PRIVY_APP_ID || '').trim().replace(/^['"]|['"]$/g, '');
-    this.privyAppSecret = (process.env.PRIVY_APP_SECRET || '').trim().replace(/^['"]|['"]$/g, '');
-    this.solanaRpcUrl = process.env.SOLANA_RPC_URL || 'https://api.devnet.solana.com';
-    this.usdcMintAddress = process.env.USDC_MINT_ADDRESS || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
-    this.evmTokenContract = process.env.AUSD_TOKEN_ADDRESS || '0x534b2f3A21130d7a60830c2Df862319e593943A3';
-    this.solanaTreasuryAddress = process.env.KUDI_TREASURY_SOLANA_ADDRESS || 'KudiTreasurySolanaDevnet11111111111111111111';
-    this.evmTreasuryAddress = process.env.KUDI_TREASURY_EVM_ADDRESS || '0xKudiTreasuryMonadMetropolisTestnet000';
-    this.stellarTreasuryAddress = process.env.KUDI_TREASURY_STELLAR_ADDRESS || '';
+    const rawSolTreasury = (apiConfig.KUDI_TREASURY_SOLANA_ADDRESS || '').trim();
+    const rawEvmTreasury = (apiConfig.KUDI_TREASURY_EVM_ADDRESS || '').trim();
+    const rawStellarTreasury = (apiConfig.KUDI_TREASURY_STELLAR_ADDRESS || '').trim();
 
+    this.solanaTreasuryAddress = looksLikePlaceholderAddress(rawSolTreasury) ? '' : rawSolTreasury;
+    this.evmTreasuryAddress = looksLikePlaceholderAddress(rawEvmTreasury) ? '' : rawEvmTreasury;
+    this.stellarTreasuryAddress = looksLikePlaceholderAddress(rawStellarTreasury) ? '' : rawStellarTreasury;
     this.treasuryAddress = this.solanaTreasuryAddress;
+
     this.selfCustodyProvider = new SelfCustodyProvider();
-    console.log(`[SweepService] 🏦 Solana Treasury: ${redactAddress(this.solanaTreasuryAddress)} | EVM Treasury: ${redactAddress(this.evmTreasuryAddress)} | Stellar Treasury: ${redactAddress(this.stellarTreasuryAddress)}`);
+    console.log(
+      `[SweepService] Solana Treasury: ${redactAddress(this.solanaTreasuryAddress)} | ` +
+      `EVM Treasury: ${redactAddress(this.evmTreasuryAddress)} | ` +
+      `Stellar Treasury: ${redactAddress(this.stellarTreasuryAddress)}`
+    );
   }
 
-  /**
-   * Sweep USDC/AUSD from a deposit wallet to Kudi's central treasury.
-   *
-   * @param walletAddress - The user's deposit wallet address
-   * @param privyWalletId - The Privy wallet ID (from metadata for server wallets)
-   * @param amountUSDC - Amount to sweep
-   * @param chain - 'solana' | 'monad'
-   */
+  private async resolveTreasuryAddress(chain: string): Promise<string> {
+    if (this.chainRegistryService) {
+      try {
+        const cfg = await this.chainRegistryService.getChainById(chain);
+        if (cfg?.treasuryAddress && !looksLikePlaceholderAddress(cfg.treasuryAddress)) {
+          return cfg.treasuryAddress.trim();
+        }
+      } catch {
+        // Fall through to env-derived addresses
+      }
+    }
+    const lower = chain.toLowerCase();
+    if (lower === 'solana') return this.solanaTreasuryAddress;
+    if (lower === 'stellar') return this.stellarTreasuryAddress;
+    return this.evmTreasuryAddress;
+  }
+
   public async sweepToTreasury(
     walletAddress: string,
     privyWalletId: string | undefined,
     amountUSDC: number,
     chain: 'solana' | 'monad' | 'stellar' = 'solana',
-    idempotencyKey?: string // Unique key to prevent duplicate submissions (e.g., deposit signature)
+    idempotencyKey?: string
   ): Promise<SweepResult> {
-    const targetTreasury =
-      chain === 'monad'
-        ? this.evmTreasuryAddress
-        : chain === 'stellar'
-          ? this.stellarTreasuryAddress
-          : this.solanaTreasuryAddress;
+    const targetTreasury = await this.resolveTreasuryAddress(chain);
+
+    if (!targetTreasury || looksLikePlaceholderAddress(targetTreasury)) {
+      return {
+        success: false,
+        amountUSDC,
+        fromAddress: walletAddress,
+        toAddress: '',
+        error: `TREASURY_NOT_CONFIGURED: Treasury address for ${chain} is not configured`,
+      };
+    }
 
     if (!privyWalletId) {
-      // Self-custody wallet (Track A): Keys are held on user's device/Privy embedded session.
-      // Kudi backend cannot unilaterally sign outbound transactions.
-      // Float Model Applies: On-chain funds remain in user deposit address while ledger balance is credited for spending.
-      console.log(`[SweepService] ℹ️ Self-custody wallet (${chain.toUpperCase()}) ${redactAddress(walletAddress)} — Float Model active. On-chain balance preserved in user wallet.`);
+      console.log(`[SweepService] Self-custody wallet (${chain.toUpperCase()}) ${redactAddress(walletAddress)} — Float Model active.`);
       return {
         success: false,
         amountUSDC,
@@ -127,29 +123,17 @@ export class SweepService {
       return { success: true, amountUSDC, fromAddress: walletAddress, toAddress: targetTreasury };
     }
 
-    // ── Stellar Fee-Bump Sweep Path (user wallet signs inner payment, gas sponsor pays XLM fee) ──
+    // Stellar Fee-Bump Sweep Path
     if (chain === 'stellar') {
-      if (!targetTreasury) {
-        return {
-          success: false,
-          amountUSDC,
-          fromAddress: walletAddress,
-          toAddress: '',
-          error: 'STELLAR_TREASURY_NOT_CONFIGURED: Set KUDI_TREASURY_STELLAR_ADDRESS in env'
-        };
-      }
       try {
-        const stellarNetwork = process.env.STELLAR_NETWORK === 'public' ? 'public' : 'testnet';
-        const usdcIssuer =
-          process.env.STELLAR_USDC_ISSUER ||
-          (stellarNetwork === 'public'
-            ? 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN'
-            : 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5');
+        const stellarNetwork = apiConfig.STELLAR_NETWORK;
+        const usdcIssuer = apiConfig.STELLAR_USDC_ISSUER;
         const stellar = new StellarProvider({
-          gasWalletId: process.env.PRIVY_STELLAR_GAS_WALLET_ID || '',
-          gasWalletPubkey: process.env.PRIVY_STELLAR_GAS_WALLET_PUBKEY || '',
+          gasWalletId: apiConfig.PRIVY_STELLAR_GAS_WALLET_ID || '',
+          gasWalletPubkey: apiConfig.PRIVY_STELLAR_GAS_WALLET_PUBKEY || '',
           network: stellarNetwork,
-          horizonUrl: process.env.STELLAR_HORIZON_URL,
+          horizonUrl: apiConfig.STELLAR_HORIZON_URL,
+          horizonUrlFallback: apiConfig.STELLAR_HORIZON_URL_FALLBACK,
           privyAppId: this.privyAppId,
           privyAppSecret: this.privyAppSecret,
           usdcIssuer
@@ -189,7 +173,7 @@ export class SweepService {
           assetIssuer: usdcIssuer
         });
 
-        console.log(`[SweepService] ✅ STELLAR Fee-Bump sweep SUCCESSFUL: ${sweepAmount} USDC from ${redactAddress(walletAddress)} → treasury (${redactAddress(targetTreasury)}) | TxHash: ${res.feeBumpTxHash}`);
+        console.log(`[SweepService] STELLAR sweep SUCCESSFUL: ${sweepAmount} USDC from ${redactAddress(walletAddress)} -> treasury | TxHash: ${res.feeBumpTxHash}`);
         return {
           success: true,
           txHash: res.feeBumpTxHash,
@@ -200,7 +184,7 @@ export class SweepService {
         };
       } catch (err: any) {
         const errMsg = err?.message || String(err);
-        console.error(`[SweepService] ❌ STELLAR sweep FAILED for ${redactAddress(walletAddress)}: ${errMsg}`);
+        console.error(`[SweepService] STELLAR sweep FAILED for ${redactAddress(walletAddress)}: ${errMsg}`);
         return {
           success: false,
           amountUSDC,
@@ -212,70 +196,50 @@ export class SweepService {
     }
 
     try {
-      console.log(`[SweepService] 🔄 Initiating ${chain.toUpperCase()} sweep: ${amountUSDC} USDC from ${redactAddress(walletAddress)} → treasury (${redactAddress(targetTreasury)})...`);
-
       const gasPaymentMode = await this.getGasPaymentMode();
-
-      // Pre-sweep on-chain balance check: never trust the detected amount.
-      // Sweep min(detected, available - reserve); fail loudly on shortfall so a
-      // partially-drained wallet settles the actual amount instead of failing
-      // silently or corrupting the ledger.
       const tokenAddress = chain === 'monad' ? this.evmTokenContract : this.usdcMintAddress;
       const onChainBalance = Number(
-        // Both swept tokens are 6-decimal (USDC SPL, AUSD ERC-20) — explicit.
         await this.selfCustodyProvider.getWalletBalance(walletAddress, chain, tokenAddress, 6)
       );
       if (!Number.isFinite(onChainBalance) || onChainBalance <= 0) {
-        const errMsg = `INSUFFICIENT_FUNDS: on-chain balance ${onChainBalance} USDC < detected ${amountUSDC} USDC for ${walletAddress}`;
-        console.error(`[SweepService] ❌ ${errMsg.split(walletAddress).join(redactAddress(walletAddress))}`);
+        const errMsg = `INSUFFICIENT_FUNDS: on-chain balance ${onChainBalance} USDC < detected ${amountUSDC} USDC for ${redactAddress(walletAddress)}`;
         return { success: false, amountUSDC, fromAddress: walletAddress, toAddress: targetTreasury, error: errMsg };
       }
-      const { sweepAmount, shortfallUSDC } = resolveSweepAmount({
+      const { sweepAmount } = resolveSweepAmount({
         detectedUSDC: amountUSDC,
         availableUSDC: onChainBalance,
         chain
       });
       if (sweepAmount <= 0) {
-        const errMsg = `INSUFFICIENT_FUNDS: available ${onChainBalance} USDC covers only reserve for ${walletAddress} (detected ${amountUSDC} USDC)`;
-        console.error(`[SweepService] ❌ ${errMsg.split(walletAddress).join(redactAddress(walletAddress))}`);
-        return { success: false, amountUSDC, fromAddress: walletAddress, toAddress: targetTreasury, error: errMsg };
-      }
-      if (shortfallUSDC > 0) {
-        console.warn(
-          `[SweepService] ⚠️ Partial sweep: detected ${amountUSDC} USDC but only ${sweepAmount} USDC available on-chain ` +
-          `(shortfall ${shortfallUSDC} USDC) for ${redactAddress(walletAddress)} — sweeping actual balance.`
-        );
+        return {
+          success: false,
+          amountUSDC,
+          fromAddress: walletAddress,
+          toAddress: targetTreasury,
+          error: `INSUFFICIENT_FUNDS: available ${onChainBalance} USDC covers only reserve`,
+        };
       }
 
-      // Gas-retry wrapper: on classifier-GAS failures only, the drip-guard
-      // hooks enforce eligibility BEFORE any drip (per-wallet 24h limit,
-      // global daily cap, treasury floor, dust floor — ineligible throws
-      // DripBlocked loudly with no drip) and persist the drip AFTER
-      // (CONFIRMED only after waitForConfirmation, else TIMEOUT). TOKEN/OTHER
-      // failures and stale blockhashes never drip (throw / retry-once).
-      // NOTE: broadcasts sweepAmount (the clamped on-chain figure), never the
-      // detected amount — partial balances must not attempt oversized moves.
-      const result = await this.selfCustodyProvider.sendCryptoWithGasRetry({
-        treasuryWalletId: privyWalletId,
-        depositWalletId: walletAddress,
-        fromAddress: walletAddress,
-        toAddress: targetTreasury,
-        amountUSDC: sweepAmount,
-        chain,
-        gasPaymentMode,
-        idempotencyKey,
-        feePayerAddress: targetTreasury, // Treasury pays fees
-        feeUSDC: apiConfig.USDC_FEE
-      }, walletAddress, {
-        depositAmountUSDC: amountUSDC,
-        checkDripEligibility: (ctx) => checkDripEligibility(prisma, ctx),
-        recordDrip: (rec) => recordDrip(prisma, rec)
-      });
-      if (result.drip) {
-        console.log(`[SweepService] 💧 Drip persisted path: ${result.drip.amountNative} native on ${result.drip.chain} → ${redactAddress(result.drip.toAddress)} (tx ${result.drip.txHash.slice(0, 20)}...)`);
-      }
-
-      console.log(`[SweepService] ✅ ${chain.toUpperCase()} sweep SUCCESSFUL: ${sweepAmount} USDC from ${redactAddress(walletAddress)} → treasury (${redactAddress(targetTreasury)}) | TxHash: ${result.txHash}`);
+      const result = await this.selfCustodyProvider.sendCryptoWithGasRetry(
+        {
+          treasuryWalletId: privyWalletId,
+          depositWalletId: walletAddress,
+          fromAddress: walletAddress,
+          toAddress: targetTreasury,
+          amountUSDC: sweepAmount,
+          chain,
+          gasPaymentMode,
+          idempotencyKey,
+          feePayerAddress: targetTreasury,
+          feeUSDC: apiConfig.USDC_FEE
+        },
+        walletAddress,
+        {
+          depositAmountUSDC: amountUSDC,
+          checkDripEligibility: (ctx) => checkDripEligibility(prisma, ctx),
+          recordDrip: (rec) => recordDrip(prisma, rec)
+        }
+      );
 
       return {
         success: true,
@@ -287,7 +251,7 @@ export class SweepService {
       };
     } catch (err: any) {
       const errMsg = err?.message || String(err);
-      console.error(`[SweepService] ❌ ${chain.toUpperCase()} sweep FAILED for ${redactAddress(walletAddress)} → treasury (${redactAddress(targetTreasury)}): ${errMsg}`);
+      console.error(`[SweepService] ${chain.toUpperCase()} sweep FAILED for ${redactAddress(walletAddress)}: ${errMsg}`);
       return {
         success: false,
         amountUSDC,
@@ -298,20 +262,16 @@ export class SweepService {
     }
   }
 
-
-  /**
-   * Get the current USDC balance in Kudi's treasury wallet.
-   * Used for monitoring and ensuring float is sufficient.
-   */
   public async getTreasuryBalance(): Promise<number> {
-    if (!this.treasuryAddress) return 0;
+    const treasury = await this.resolveTreasuryAddress('solana');
+    if (!treasury || looksLikePlaceholderAddress(treasury)) return 0;
     try {
       const data = await fetchJsonWithRpcFallback(
-        [this.solanaRpcUrl, process.env.SOLANA_RPC_URL_FALLBACK],
+        [this.solanaRpcUrl, apiConfig.SOLANA_RPC_URL_FALLBACK],
         {
           jsonrpc: '2.0',
           method: 'getTokenAccountsByOwner',
-          params: [this.treasuryAddress, { mint: this.usdcMintAddress }, { encoding: 'jsonParsed' }],
+          params: [treasury, { mint: this.usdcMintAddress }, { encoding: 'jsonParsed' }],
           id: 1
         },
         'SweepService treasury balance'

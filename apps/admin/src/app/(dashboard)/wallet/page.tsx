@@ -1,31 +1,45 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   loadPayoutRails,
   setActivePayoutProvider,
   loadGlobalProviders,
   setActiveGlobalProvider,
+  loadSystemSettings,
+  updateFailoverConfig,
   AdminPayoutRail,
   AdminGlobalProvidersState,
 } from '@/lib/admin-data';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Sparkline, SegmentedDistributionBar } from '@/components/ui/charts';
+import { EmptyState } from '@/components/ui/empty-state';
+import { SegmentedDistributionBar } from '@/components/ui/charts';
 import { PageHeader, Skeleton } from '@/components/ui/skeleton';
-import { PageReveal, StaggerItem, AnimatedNumber } from '@/components/motion/primitives';
+import { PageReveal, StaggerItem, AnimatedNumber, ToggleSwitch } from '@/components/motion/primitives';
 import { formatNGN } from '@/lib/format';
-import { CheckCircle2, AlertCircle, Download, ArrowRight, Globe2 } from 'lucide-react';
-
-const RAIL_SPARKLINES: Record<string, number[]> = {
-  BACHS: [99.1, 99.3, 99.4, 99.2, 99.6, 99.5, 99.5],
-  SQUAD: [98.4, 98.7, 98.5, 98.8, 99.0, 98.8, 98.9],
-};
+import {
+  CheckCircle2,
+  AlertCircle,
+  Download,
+  Globe2,
+  ArrowUp,
+  ArrowDown,
+  Save,
+  KeyRound,
+  Landmark,
+  RefreshCw,
+} from 'lucide-react';
 
 export default function WalletRailsPage() {
   const [rails, setRails] = useState<AdminPayoutRail[]>([]);
   const [activeRailId, setActiveRailId] = useState<string>('');
+  const [autoFailoverEnabled, setAutoFailoverEnabled] = useState<boolean>(true);
+  const [failoverOrder, setFailoverOrder] = useState<string[]>([]);
+  const [savedFailoverOrder, setSavedFailoverOrder] = useState<string[]>([]);
+  const [savingFailover, setSavingFailover] = useState(false);
+
   const [globalState, setGlobalState] = useState<AdminGlobalProvidersState | null>(null);
   const [switchingGlobal, setSwitchingGlobal] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -33,15 +47,45 @@ export default function WalletRailsPage() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    Promise.all([loadPayoutRails(), loadGlobalProviders()]).then(([data, globalData]) => {
-      setRails(data);
-      const active = data.find((r) => r.active);
-      if (active) setActiveRailId(active.id);
-      setGlobalState(globalData);
-      setLoading(false);
-    });
+  const fetchAll = useCallback(async () => {
+    setLoading(true);
+    const [railsData, globalData, settingsData] = await Promise.all([
+      loadPayoutRails(),
+      loadGlobalProviders(),
+      loadSystemSettings(),
+    ]);
+    setRails(railsData);
+    const active = railsData.find((r) => r.active);
+    if (active) setActiveRailId(active.id);
+
+    setAutoFailoverEnabled(Boolean(settingsData?.autoFailoverEnabled));
+
+    // Build initial failover order from backend settings.failoverOrder (aligned with known rails)
+    const railIds = railsData.map((r) => r.id.toUpperCase());
+    const fromSettings = (settingsData?.failoverOrder || [])
+      .map((id) => id.toUpperCase())
+      .filter((id) => railIds.includes(id));
+    const mergedOrder = [
+      ...fromSettings,
+      ...railIds.filter((id) => !fromSettings.includes(id)),
+    ];
+    // Ensure active primary is first if settings had no saved order
+    const finalOrder =
+      fromSettings.length > 0
+        ? mergedOrder
+        : active
+          ? [active.id.toUpperCase(), ...mergedOrder.filter((id) => id !== active.id.toUpperCase())]
+          : mergedOrder;
+
+    setFailoverOrder(finalOrder);
+    setSavedFailoverOrder(finalOrder);
+    setGlobalState(globalData);
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    void fetchAll();
+  }, [fetchAll]);
 
   const handleSetGlobalProvider = async (
     currency: 'USD' | 'GBP' | 'EUR',
@@ -54,7 +98,9 @@ export default function WalletRailsPage() {
     try {
       const updated = await setActiveGlobalProvider(currency, providerId);
       setGlobalState(updated);
-      setFeedback(`${currency} virtual account & payout rail switched to ${providerId.replace('_', ' ').toUpperCase()}.`);
+      setFeedback(
+        `${currency} virtual account & payout rail switched to ${providerId.replace('_', ' ').toUpperCase()}.`
+      );
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
       setError(err instanceof Error ? err.message : `Failed to switch ${currency} provider`);
@@ -71,6 +117,11 @@ export default function WalletRailsPage() {
       await setActivePayoutProvider(id);
       setActiveRailId(id);
       setRails((prev) => prev.map((r) => ({ ...r, active: r.id === id })));
+      setFailoverOrder((prev) => {
+        const upper = id.toUpperCase();
+        const rest = prev.filter((item) => item !== upper);
+        return [upper, ...rest];
+      });
       setFeedback(`Active primary payout rail switched to ${id}.`);
       setTimeout(() => setFeedback(null), 4000);
     } catch (err) {
@@ -80,32 +131,97 @@ export default function WalletRailsPage() {
     }
   };
 
-  const exportCSV = () => {
-    window.open('/api/admin/reconciliation/export-csv', '_blank');
+  const moveFailoverIndex = (index: number, delta: -1 | 1) => {
+    setFailoverOrder((prev) => {
+      const target = index + delta;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const [item] = next.splice(index, 1);
+      next.splice(target, 0, item);
+      return next;
+    });
   };
 
-  const orderedRails = [...rails].sort((a, b) =>
-    a.id === activeRailId ? -1 : b.id === activeRailId ? 1 : 0
-  );
+  const handleToggleAutoFailover = async (nextEnabled: boolean) => {
+    setSavingFailover(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await updateFailoverConfig(nextEnabled, failoverOrder);
+      setAutoFailoverEnabled(res.autoFailoverEnabled);
+      if (Array.isArray(res.failoverOrder) && res.failoverOrder.length > 0) {
+        const normalized = res.failoverOrder.map((r) => r.toUpperCase());
+        setFailoverOrder(normalized);
+        setSavedFailoverOrder(normalized);
+      }
+      setFeedback(
+        `Automatic failover ${nextEnabled ? 'ENABLED' : 'DISABLED'} and audit-logged.`
+      );
+      setTimeout(() => setFeedback(null), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update failover setting');
+    } finally {
+      setSavingFailover(false);
+    }
+  };
+
+  const handleSaveFailoverOrder = async () => {
+    setSavingFailover(true);
+    setError(null);
+    setFeedback(null);
+    try {
+      const res = await updateFailoverConfig(autoFailoverEnabled, failoverOrder);
+      const saved =
+        Array.isArray(res.failoverOrder) && res.failoverOrder.length > 0
+          ? res.failoverOrder.map((r) => r.toUpperCase())
+          : failoverOrder;
+      setFailoverOrder(saved);
+      setSavedFailoverOrder(saved);
+      setFeedback(`Failover priority order saved: ${saved.join(' → ')}.`);
+      setTimeout(() => setFeedback(null), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save failover priority order');
+    } finally {
+      setSavingFailover(false);
+    }
+  };
+
+  const exportCSV = () => {
+    window.open('/api/admin/reconciliation/export-csv', '_blank', 'noopener,noreferrer');
+  };
+
+  const orderDirty =
+    failoverOrder.length !== savedFailoverOrder.length ||
+    failoverOrder.some((id, idx) => savedFailoverOrder[idx] !== id);
+
+  const orderedRails = failoverOrder
+    .map((id) => rails.find((r) => r.id.toUpperCase() === id))
+    .filter((r): r is AdminPayoutRail => Boolean(r));
 
   const poolSegments = rails.map((rail, idx) => ({
     key: rail.id,
     label: rail.name,
     value: rail.balanceNGN,
     displayValue: formatNGN(rail.balanceNGN, { compact: true }),
-    tone: (idx === 0 ? 'success' : 'muted') as 'success' | 'muted',
+    tone: (idx === 0 ? 'success' : idx === 1 ? 'primary' : 'muted') as 'success' | 'primary' | 'muted',
   }));
 
   return (
     <PageReveal className="space-y-6 pb-12 min-w-0">
       <PageHeader
         title="Payout Rails & Treasury"
-        subtitle="Primary NGN disbursement provider selection and hot automatic failover order."
+        subtitle="Monnify, Squad & Bachs NGN disbursement provider selection, credential health, and failover priority routing."
         actions={
-          <Button variant="secondary" size="sm" onClick={exportCSV}>
-            <Download className="h-3.5 w-3.5" />
-            <span>Export Audit CSV</span>
-          </Button>
+          <>
+            <Button variant="outline" size="sm" onClick={() => void fetchAll()} disabled={loading}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </Button>
+            <Button variant="secondary" size="sm" onClick={exportCSV}>
+              <Download className="h-3.5 w-3.5" />
+              <span>Export Audit CSV</span>
+            </Button>
+          </>
         }
       />
 
@@ -138,11 +254,11 @@ export default function WalletRailsPage() {
         </StaggerItem>
       )}
 
-      {/* Provider Cards Grid (Flat surfaces, 1px dividers — NO nested cards) */}
+      {/* Provider Cards Grid (Monnify, Squad, Bachs) */}
       <StaggerItem index={1}>
         {loading && rails.length === 0 ? (
-          <div className="grid gap-5 md:grid-cols-2">
-            {Array.from({ length: 2 }).map((_, i) => (
+          <div className="grid gap-5 md:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, i) => (
               <div key={i} className="rounded-xl border border-border bg-card p-5 space-y-4">
                 <Skeleton className="h-5 w-44" />
                 <Skeleton className="h-8 w-40" />
@@ -151,11 +267,25 @@ export default function WalletRailsPage() {
               </div>
             ))}
           </div>
+        ) : rails.length === 0 ? (
+          <Card>
+            <EmptyState
+              icon={Landmark}
+              title="No NGN payout rails loaded"
+              description="Unable to load payout rail telemetry from the admin API."
+              action={
+                <Button variant="outline" size="sm" onClick={() => void fetchAll()}>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Retry</span>
+                </Button>
+              }
+            />
+          </Card>
         ) : (
           <div className={`grid gap-5 ${rails.length <= 2 ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}>
             {rails.map((rail) => {
               const isPrimary = activeRailId === rail.id;
-              const spark = RAIL_SPARKLINES[rail.id] ?? [99.0, 99.1, 99.2, rail.successRate];
+              const isConfigured = rail.configured;
               return (
                 <Card
                   key={rail.id}
@@ -166,9 +296,34 @@ export default function WalletRailsPage() {
                   <div>
                     {/* Header */}
                     <div className="flex items-start justify-between gap-2 pb-4 border-b border-border">
-                      <h2 className="font-mono text-[16px] font-bold text-foreground">
-                        {rail.name}
-                      </h2>
+                      <div className="min-w-0">
+                        <h2 className="font-mono text-[16px] font-bold text-foreground truncate">
+                          {rail.name}
+                        </h2>
+                        <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                          {isConfigured === true ? (
+                            <Badge variant="success" dot>
+                              <KeyRound className="h-2.5 w-2.5" />
+                              Configured
+                            </Badge>
+                          ) : isConfigured === false ? (
+                            <Badge
+                              variant="warning"
+                              dot
+                              title={
+                                rail.missingCredentials?.length
+                                  ? `Missing: ${rail.missingCredentials.join(', ')}`
+                                  : 'Provider environment credentials are not configured'
+                              }
+                            >
+                              <KeyRound className="h-2.5 w-2.5" />
+                              Missing Env Credentials
+                            </Badge>
+                          ) : (
+                            <Badge variant="outline">Credential Status N/A</Badge>
+                          )}
+                        </div>
+                      </div>
                       {isPrimary ? (
                         <Badge variant="success" live>
                           ACTIVE PRIMARY
@@ -179,34 +334,25 @@ export default function WalletRailsPage() {
                     </div>
 
                     {/* Hero Float Balance */}
-                    <div className="py-4 border-b border-border flex items-end justify-between gap-3">
-                      <div>
-                        <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-muted-foreground block">
-                          Available Float Pool
-                        </span>
-                        <AnimatedNumber
-                          value={rail.balanceNGN}
-                          format={(n) => formatNGN(n)}
-                          className="font-mono text-[26px] font-bold text-emerald-700 dark:text-emerald-400 mt-1 block leading-none"
-                        />
-                      </div>
-                      <Sparkline
-                        data={spark}
-                        tone={rail.successRate >= 99 ? 'success' : 'warning'}
-                        width={56}
-                        height={22}
-                        label={`${rail.name} success rate trend`}
+                    <div className="py-4 border-b border-border">
+                      <span className="text-[10px] font-mono uppercase tracking-[0.08em] text-muted-foreground block">
+                        Available Float Pool
+                      </span>
+                      <AnimatedNumber
+                        value={rail.balanceNGN}
+                        format={(n) => formatNGN(n)}
+                        className="font-mono text-[26px] font-bold text-emerald-700 dark:text-emerald-400 mt-1 block leading-none"
                       />
                     </div>
 
-                    {/* 2-Column Telemetry Strip (1px divider, no nested boxes) */}
+                    {/* 2-Column Telemetry Strip */}
                     <div className="grid grid-cols-2 divide-x divide-border border-b border-border py-3.5 text-xs font-mono">
                       <div className="pr-4">
                         <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">
                           Avg Latency
                         </span>
                         <span className="text-[15px] font-bold text-foreground tabular-nums mt-0.5 block">
-                          {rail.latencyMs}ms
+                          {rail.latencyMs > 0 ? `${rail.latencyMs}ms` : '—'}
                         </span>
                       </div>
                       <div className="pl-4">
@@ -214,7 +360,7 @@ export default function WalletRailsPage() {
                           Success Rate
                         </span>
                         <span className="text-[15px] font-bold text-emerald-700 dark:text-emerald-400 tabular-nums mt-0.5 block">
-                          {rail.successRate}%
+                          {rail.successRate > 0 ? `${rail.successRate}%` : '—'}
                         </span>
                       </div>
                     </div>
@@ -253,44 +399,109 @@ export default function WalletRailsPage() {
         )}
       </StaggerItem>
 
-      {/* Failover Architecture Card (Flat horizontal chain, zero nested card bloat) */}
-      <StaggerItem index={2}>
-        <Card
-          title="Dynamic Multi-Provider Failover Architecture"
-          subtitle="Automatic failover rules triggered when 5xx errors or latency thresholds exceed limits"
-          headerAction={
-            <Badge variant="success" live>
-              Auto-Failover Armed
-            </Badge>
-          }
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-            {orderedRails.map((rail, idx) => (
-              <React.Fragment key={rail.id}>
-                <div className="flex items-center gap-3 flex-1 min-w-0">
-                  <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border bg-secondary font-mono text-xs font-bold text-foreground">
-                    {idx + 1}
+      {/* Interactive Failover Priority Order Editor (SRS FR-5.9) */}
+      {orderedRails.length > 0 && (
+        <StaggerItem index={2}>
+          <Card
+            title="Dynamic Multi-Provider Failover Priority"
+            subtitle="Reorder NGN payout providers for automatic failover when 5xx errors or latency thresholds exceed limits"
+            headerAction={
+              <div className="flex items-center gap-3">
+                <Badge
+                  variant={autoFailoverEnabled ? 'success' : 'warning'}
+                  live={autoFailoverEnabled}
+                  dot={!autoFailoverEnabled}
+                >
+                  {autoFailoverEnabled ? 'Auto-Failover Armed' : 'Auto-Failover Disabled'}
+                </Badge>
+                <ToggleSwitch
+                  checked={autoFailoverEnabled}
+                  disabled={savingFailover}
+                  onChange={(next) => void handleToggleAutoFailover(next)}
+                  label="Toggle automatic failover"
+                />
+              </div>
+            }
+          >
+            <div className="space-y-4">
+              <div className="divide-y divide-border rounded-lg border border-border overflow-hidden">
+                {orderedRails.map((rail, idx) => (
+                  <div
+                    key={rail.id}
+                    className="flex items-center justify-between gap-3 px-4 py-3 bg-card hover:bg-muted/25 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-border bg-secondary font-mono text-xs font-bold text-foreground">
+                        {idx + 1}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-foreground text-xs truncate">
+                            {rail.name}
+                          </span>
+                          <Badge variant="outline">{rail.id}</Badge>
+                          {rail.configured === false && (
+                            <Badge variant="warning">Missing Env Credentials</Badge>
+                          )}
+                        </div>
+                        <span className="text-[11px] font-mono text-muted-foreground block mt-0.5">
+                          {idx === 0
+                            ? 'Primary Rail (Priority 1)'
+                            : `Hot Standby (Priority ${idx + 1})`}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        className="h-7 w-7"
+                        disabled={idx === 0 || savingFailover}
+                        onClick={() => moveFailoverIndex(idx, -1)}
+                        title="Move higher priority"
+                        aria-label={`Move ${rail.name} up`}
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="icon"
+                        variant="outline"
+                        className="h-7 w-7"
+                        disabled={idx === orderedRails.length - 1 || savingFailover}
+                        onClick={() => moveFailoverIndex(idx, 1)}
+                        title="Move lower priority"
+                        aria-label={`Move ${rail.name} down`}
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </div>
-                  <div className="min-w-0">
-                    <span className="font-bold text-foreground text-xs block truncate">
-                      {rail.name}
-                    </span>
-                    <span className="text-[11px] font-mono text-muted-foreground block">
-                      {idx === 0 ? 'Primary Rail (Priority 1)' : `Hot Standby (Priority ${idx + 1})`}
-                    </span>
-                  </div>
-                </div>
-                {idx < orderedRails.length - 1 && (
-                  <ArrowRight className="h-4 w-4 text-muted-foreground shrink-0 hidden sm:block" />
-                )}
-              </React.Fragment>
-            ))}
-          </div>
-        </Card>
-      </StaggerItem>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span className="font-mono text-[11px] text-muted-foreground">
+                  Active failover chain: <strong className="text-foreground">{failoverOrder.join(' → ')}</strong>
+                </span>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!orderDirty || savingFailover}
+                  loading={savingFailover}
+                  onClick={() => void handleSaveFailoverOrder()}
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>Save Failover Order</span>
+                </Button>
+              </div>
+            </div>
+          </Card>
+        </StaggerItem>
+      )}
 
       {/* Global Fiat BaaS Rails (USD · GBP · EUR) */}
-      {globalState && (
+      {globalState && globalState.providers.length > 0 && (
         <StaggerItem index={3}>
           <Card
             title="Global Fiat BaaS Rails (USD · GBP · EUR)"
@@ -328,7 +539,8 @@ export default function WalletRailsPage() {
                                 : 'border-border bg-background text-muted-foreground'
                             }`}
                           >
-                            {c}{isPrimary ? ' · Active' : ''}
+                            {c}
+                            {isPrimary ? ' · Active' : ''}
                           </span>
                         );
                       })}

@@ -6,6 +6,7 @@ import {
   setRateOverride,
   clearRateOverride,
   updateRateSpread,
+  setRateEnginePaused,
   AdminRateState,
 } from '@/lib/admin-data';
 import { Card } from '@/components/ui/card';
@@ -29,15 +30,19 @@ import {
   Zap,
   RotateCcw,
   Activity,
+  PauseCircle,
+  PlayCircle,
+  AlertTriangle,
 } from 'lucide-react';
 
 export default function RatesPage() {
   const [rateState, setRateState] = useState<AdminRateState | null>(null);
-  const [overrideValue, setOverrideValue] = useState('1585.50');
+  const [overrideValue, setOverrideValue] = useState('');
   const [spreadMargin, setSpreadMargin] = useState('0.9');
   const [loading, setLoading] = useState(true);
   const [savingOverride, setSavingOverride] = useState(false);
   const [savingSpread, setSavingSpread] = useState(false);
+  const [togglingPause, setTogglingPause] = useState(false);
   const [overrideSuccess, setOverrideSuccess] = useState(false);
   const [spreadSuccess, setSpreadSuccess] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -48,13 +53,36 @@ export default function RatesPage() {
     const data = await loadRateEngineState();
     setRateState(data);
     setOverrideValue(data.currentRateNGN > 0 ? data.currentRateNGN.toFixed(2) : '');
-    setSpreadMargin(String(data.spreadMarginPct ?? 0.9));
+    setSpreadMargin(String(data.spreadMarginPct ?? data.spreadPercentage ?? 0.9));
     setLoading(false);
   }, []);
 
   useEffect(() => {
     void refreshRates();
   }, [refreshRates]);
+
+  const handleTogglePause = async () => {
+    if (!rateState) return;
+    const currentlyPaused = Boolean(rateState.isPaused || rateState.paused);
+    const nextPaused = !currentlyPaused;
+    setTogglingPause(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await setRateEnginePaused(nextPaused);
+      await refreshRates();
+      setNotice(
+        nextPaused
+          ? 'FX rate feed PAUSED — automatic oracle polling halted and last rate frozen.'
+          : 'FX rate feed RESUMED — live oracle polling active.'
+      );
+      setTimeout(() => setNotice(null), 5000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to toggle rate feed pause state');
+    } finally {
+      setTogglingPause(false);
+    }
+  };
 
   const handleApplyOverride = async () => {
     const val = parseFloat(overrideValue);
@@ -147,33 +175,77 @@ export default function RatesPage() {
   }
 
   const state = rateState!;
+  const isPaused = Boolean(state.isPaused || state.paused);
   const isUnpolled = !state.lastPolledAt || state.lastPolledAt === 'Never';
-  const bidVal = Math.min(state.binanceP2PRate, state.bybitP2PRate);
-  const askVal = Math.max(state.binanceP2PRate, state.bybitP2PRate);
-  const spreadBps = bidVal > 0 ? (((askVal - bidVal) / bidVal) * 10000).toFixed(0) : '0';
+
+  const binanceRate =
+    typeof state.binanceP2PRate === 'number' && Number.isFinite(state.binanceP2PRate) && state.binanceP2PRate > 0
+      ? state.binanceP2PRate
+      : null;
+  const bybitRate =
+    typeof state.bybitP2PRate === 'number' && Number.isFinite(state.bybitP2PRate) && state.bybitP2PRate > 0
+      ? state.bybitP2PRate
+      : null;
+
+  const hasBothQuotes = binanceRate !== null && bybitRate !== null;
+  const quoteDivergenceNGN = hasBothQuotes ? Math.abs(binanceRate - bybitRate) : null;
+  const quoteDivergenceBps =
+    hasBothQuotes && Math.min(binanceRate, bybitRate) > 0
+      ? Math.round((quoteDivergenceNGN! / Math.min(binanceRate, bybitRate)) * 10000)
+      : null;
+  const spreadPct = state.spreadMarginPct ?? state.spreadPercentage ?? 0;
 
   return (
     <PageReveal className="space-y-6 pb-12 min-w-0">
       <PageHeader
         title="FX Rate Engine"
         badge={
-          state.isOverridden ? (
-            <Badge variant="warning" dot>
-              MANUAL OVERRIDE
-            </Badge>
-          ) : null
+          <div className="flex items-center gap-1.5">
+            {isPaused && (
+              <Badge variant="destructive" dot>
+                RATE FEED PAUSED
+              </Badge>
+            )}
+            {state.isOverridden && (
+              <Badge variant="warning" dot>
+                MANUAL OVERRIDE
+              </Badge>
+            )}
+          </div>
         }
-        subtitle="Live oracle polling, spread margin buffers, and persisted RateFeedLog snapshots."
+        subtitle="Live Binance & Bybit P2P oracle polling, spread margin buffers, pause controls, and RateFeedLog snapshots."
         actions={
           <>
             <Badge
-              variant={isUnpolled ? 'secondary' : state.isStale ? 'destructive' : 'success'}
-              live={!isUnpolled && !state.isStale}
-              dot={isUnpolled || Boolean(state.isStale)}
+              variant={isPaused ? 'destructive' : isUnpolled ? 'secondary' : state.isStale ? 'destructive' : 'success'}
+              live={!isPaused && !isUnpolled && !state.isStale}
+              dot={isPaused || isUnpolled || Boolean(state.isStale)}
               className="px-2.5 py-1"
             >
-              {isUnpolled ? 'Not polled' : `Updated: ${state.lastPolledAt}`}
+              {isPaused
+                ? 'Feed Paused'
+                : isUnpolled
+                  ? 'Not polled'
+                  : `Updated: ${state.lastPolledAt}`}
             </Badge>
+            <Button
+              variant={isPaused ? 'primary' : 'destructive'}
+              size="sm"
+              loading={togglingPause}
+              onClick={handleTogglePause}
+            >
+              {isPaused ? (
+                <>
+                  <PlayCircle className="h-3.5 w-3.5" />
+                  <span>Resume Feed</span>
+                </>
+              ) : (
+                <>
+                  <PauseCircle className="h-3.5 w-3.5" />
+                  <span>Pause Feed</span>
+                </>
+              )}
+            </Button>
             <Button variant="outline" size="sm" onClick={refreshRates} disabled={loading}>
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -181,6 +253,29 @@ export default function RatesPage() {
           </>
         }
       />
+
+      {isPaused && (
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-xs text-red-700 dark:text-destructive flex flex-wrap items-center justify-between gap-3 animate-fade-in">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold">FX Rate Feed is PAUSED (SRS FR-4.3)</p>
+              <p className="text-muted-foreground">
+                Automated market polling is suspended. Customer quotes remain frozen at the last active rate until resumed.
+                {state.pausedAt && (
+                  <span className="ml-1 font-mono">
+                    (Paused <RelativeTime value={state.pausedAt} showAbsolute />)
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+          <Button size="sm" variant="primary" loading={togglingPause} onClick={handleTogglePause}>
+            <PlayCircle className="h-3.5 w-3.5" />
+            <span>Resume Live Polling</span>
+          </Button>
+        </div>
+      )}
 
       {notice && (
         <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-700 dark:text-emerald-400 font-medium flex items-center gap-2 animate-fade-in">
@@ -196,7 +291,7 @@ export default function RatesPage() {
         </div>
       )}
 
-      {/* Unified 3-Column Rate Strip (Flat surface, 1px dividers — no nested cards) */}
+      {/* Unified 3-Column Rate Strip: Active Spend Rate | Binance P2P Quote | Bybit P2P Quote */}
       <StaggerItem index={0}>
         <section className="rounded-xl border border-border bg-card grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-border overflow-hidden">
           <div className="p-5 flex flex-col justify-between gap-3">
@@ -204,43 +299,66 @@ export default function RatesPage() {
               <span className="text-[10.5px] font-mono uppercase tracking-[0.08em] text-muted-foreground">
                 {state.isOverridden ? 'Fixed Override Rate' : 'Active Spend Rate'}
               </span>
-              <Badge variant={state.isOverridden ? 'warning' : 'success'} dot>
-                {state.isOverridden ? 'Override' : 'Live'}
+              <Badge
+                variant={isPaused ? 'destructive' : state.isOverridden ? 'warning' : 'success'}
+                dot
+              >
+                {isPaused ? 'Paused' : state.isOverridden ? 'Override' : 'Live'}
               </Badge>
             </div>
             <div>
-              <AnimatedNumber
-                value={state.currentRateNGN}
-                format={(n) => formatNGN(n, { decimals: 2 })}
-                className="font-mono text-[28px] font-bold tracking-tight text-emerald-700 dark:text-emerald-400 leading-none block"
-              />
-              <span className="text-[11px] font-mono text-muted-foreground mt-1.5 block">
-                NGN per 1.00 USDC / AUSD
+              {state.currentRateNGN > 0 ? (
+                <AnimatedNumber
+                  value={state.currentRateNGN}
+                  format={(n) => formatNGN(n, { decimals: 2 })}
+                  className="font-mono text-[28px] font-bold tracking-tight text-emerald-700 dark:text-emerald-400 leading-none block"
+                />
+              ) : (
+                <span className="font-mono text-[28px] font-bold text-muted-foreground leading-none block">
+                  —
+                </span>
+              )}
+              <span className="text-[11px] font-mono text-muted-foreground mt-1.5 block tabular-nums">
+                Blended raw:{' '}
+                {state.blendedMarketRate > 0
+                  ? formatNGN(state.blendedMarketRate, { decimals: 2 })
+                  : '—'}
               </span>
             </div>
             <div className="pt-2 border-t border-border flex items-center justify-between text-[11px] font-mono">
               <span className="text-muted-foreground">Spread Buffer</span>
-              <span className="font-bold text-foreground tabular-nums">{state.spreadMarginPct}%</span>
+              <span className="font-bold text-foreground tabular-nums">{spreadPct}%</span>
             </div>
           </div>
 
           <div className="p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10.5px] font-mono uppercase tracking-[0.08em] text-muted-foreground">
-                Upstream Bid Baseline
+                Binance P2P Quote
               </span>
-              <Badge variant={state.isStale ? 'warning' : 'success'} dot>
-                {state.isStale ? 'STALE' : 'HEALTHY'}
+              <Badge variant={binanceRate !== null ? (state.isStale ? 'warning' : 'success') : 'secondary'} dot>
+                {binanceRate === null ? 'NO QUOTE' : state.isStale ? 'STALE' : 'HEALTHY'}
               </Badge>
             </div>
             <div>
-              <AnimatedNumber
-                value={bidVal}
-                format={(n) => formatNGN(n, { decimals: 2 })}
-                className="font-mono text-[28px] font-bold tracking-tight text-foreground leading-none block"
-              />
+              {binanceRate !== null ? (
+                <AnimatedNumber
+                  value={binanceRate}
+                  format={(n) => formatNGN(n, { decimals: 2 })}
+                  className="font-mono text-[28px] font-bold tracking-tight text-foreground leading-none block"
+                />
+              ) : (
+                <span className="font-mono text-[28px] font-bold text-muted-foreground leading-none block">
+                  —
+                </span>
+              )}
               <span className="text-[11px] font-mono text-muted-foreground mt-1.5 block tabular-nums">
-                Blended raw: {formatNGN(state.blendedMarketRate, { decimals: 2 })}
+                {binanceRate !== null && state.blendedMarketRate > 0
+                  ? `vs Blended: ${binanceRate - state.blendedMarketRate >= 0 ? '+' : ''}${formatNGN(
+                      binanceRate - state.blendedMarketRate,
+                      { decimals: 2 }
+                    )}`
+                  : 'Awaiting Binance P2P quote'}
               </span>
             </div>
             <div className="pt-2 border-t border-border flex items-center justify-between text-[11px] font-mono">
@@ -254,20 +372,28 @@ export default function RatesPage() {
           <div className="p-5 flex flex-col justify-between gap-3">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[10.5px] font-mono uppercase tracking-[0.08em] text-muted-foreground">
-                Upstream Ask Baseline
+                Bybit P2P Quote
               </span>
-              <Badge variant="outline">
-                {state.isOverridden ? 'MANUAL' : 'AUTO ORACLE'}
+              <Badge variant={bybitRate !== null ? 'outline' : 'secondary'} dot={bybitRate === null}>
+                {bybitRate === null ? 'NO QUOTE' : state.isOverridden ? 'MANUAL' : 'LIVE FEED'}
               </Badge>
             </div>
             <div>
-              <AnimatedNumber
-                value={askVal}
-                format={(n) => formatNGN(n, { decimals: 2 })}
-                className="font-mono text-[28px] font-bold tracking-tight text-foreground leading-none block"
-              />
+              {bybitRate !== null ? (
+                <AnimatedNumber
+                  value={bybitRate}
+                  format={(n) => formatNGN(n, { decimals: 2 })}
+                  className="font-mono text-[28px] font-bold tracking-tight text-foreground leading-none block"
+                />
+              ) : (
+                <span className="font-mono text-[28px] font-bold text-muted-foreground leading-none block">
+                  —
+                </span>
+              )}
               <span className="text-[11px] font-mono text-muted-foreground mt-1.5 block tabular-nums">
-                Bid/Ask spread: {spreadBps} bps
+                {quoteDivergenceBps !== null && quoteDivergenceNGN !== null
+                  ? `Binance/Bybit divergence: ${formatNGN(quoteDivergenceNGN, { decimals: 2 })} (${quoteDivergenceBps} bps)`
+                  : 'Divergence unavailable'}
               </span>
             </div>
             <div className="pt-2 border-t border-border flex items-center justify-between text-[11px] font-mono">
@@ -425,13 +551,13 @@ export default function RatesPage() {
                         <Badge variant="outline">{row.source}</Badge>
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-muted-foreground tabular-nums whitespace-nowrap">
-                        {formatNGN(row.bidRate, { decimals: 2 })}
+                        {row.bidRate > 0 ? formatNGN(row.bidRate, { decimals: 2 }) : '—'}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-muted-foreground tabular-nums whitespace-nowrap">
-                        {formatNGN(row.askRate, { decimals: 2 })}
+                        {row.askRate > 0 ? formatNGN(row.askRate, { decimals: 2 }) : '—'}
                       </td>
                       <td className="px-5 py-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-400 tabular-nums whitespace-nowrap">
-                        {formatNGN(row.blendedRate, { decimals: 2 })}
+                        {row.blendedRate > 0 ? formatNGN(row.blendedRate, { decimals: 2 }) : '—'}
                       </td>
                     </tr>
                   ))}

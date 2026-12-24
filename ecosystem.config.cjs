@@ -20,7 +20,7 @@ module.exports = {
       instances: 1,
       autorestart: true,
       watch: false,
-      max_memory_restart: '750M',
+      max_memory_restart: '512M',
       min_uptime: '10s',
       max_restarts: 10,
       restart_delay: 3000,
@@ -28,8 +28,12 @@ module.exports = {
       merge_logs: true,
       time: true,
       env: {
+        PORT: '4000',
+        ENABLE_REDIS: 'true',
+      },
+      env_production: {
         NODE_ENV: 'production',
-        PORT: '8080',
+        PORT: '4000',
         ENABLE_REDIS: 'true',
       },
     },
@@ -41,7 +45,7 @@ module.exports = {
       instances: 1,
       autorestart: true,
       watch: false,
-      max_memory_restart: '750M',
+      max_memory_restart: '512M',
       min_uptime: '10s',
       max_restarts: 10,
       restart_delay: 3000,
@@ -49,6 +53,9 @@ module.exports = {
       merge_logs: true,
       time: true,
       env: {
+        ENABLE_REDIS: 'true',
+      },
+      env_production: {
         NODE_ENV: 'production',
         ENABLE_REDIS: 'true',
       },

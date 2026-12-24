@@ -83,39 +83,12 @@ export function Sparkline({
   );
 }
 
-// ─── DASHBOARD VOLUME AREA CHART (7d/30d/90d + prior period comparison) ─
+// ─── DASHBOARD VOLUME AREA CHART (honest available range, optional prior period) ─
 export interface VolumePoint {
   label: string;
   usdc: number;
   ngn: number;
   prevNgn?: number;
-}
-
-function derivePeriodSeries(
-  base: VolumePoint[],
-  period: '7d' | '30d' | '90d'
-): VolumePoint[] {
-  if (!base || base.length === 0) return [];
-  const scale = period === '7d' ? 1 : period === '30d' ? 3.8 : 11.4;
-  return base.map((p, idx) => {
-    const ngn = Math.round(p.ngn * scale);
-    const usdc = Math.round(p.usdc * scale);
-    const prevNgn =
-      typeof p.prevNgn === 'number'
-        ? Math.round(p.prevNgn * scale)
-        : Math.round(ngn * (0.82 + ((idx % 3) * 0.04)));
-    return {
-      label:
-        period === '7d'
-          ? p.label
-          : period === '30d'
-            ? `W${idx + 1}`
-            : `P${idx + 1}`,
-      usdc,
-      ngn,
-      prevNgn,
-    };
-  });
 }
 
 function ChartEmptyBaseline({
@@ -152,14 +125,25 @@ export function VolumeAreaChart({
   onPeriodChange?: (p: '7d' | '30d' | '90d') => void;
 }) {
   const reduced = useReducedMotion();
-  const [internalPeriod, setInternalPeriod] = React.useState<'7d' | '30d' | '90d'>('7d');
-  const period = controlledPeriod ?? internalPeriod;
-  const setPeriod = (p: '7d' | '30d' | '90d') => {
-    setInternalPeriod(p);
-    onPeriodChange?.(p);
-  };
+  const period = controlledPeriod ?? '7d';
 
-  const series = React.useMemo(() => derivePeriodSeries(data, period), [data, period]);
+  const series = React.useMemo(
+    () =>
+      (data || []).map((p) => ({
+        label: p.label,
+        usdc: Number.isFinite(p.usdc) ? p.usdc : 0,
+        ngn: Number.isFinite(p.ngn) ? p.ngn : 0,
+        ...(typeof p.prevNgn === 'number' && Number.isFinite(p.prevNgn)
+          ? { prevNgn: p.prevNgn }
+          : {}),
+      })),
+    [data]
+  );
+
+  const hasPriorSeries = React.useMemo(
+    () => series.some((p) => typeof p.prevNgn === 'number'),
+    [series]
+  );
 
   if (loading) return <ChartSkeleton height={232} />;
 
@@ -169,35 +153,45 @@ export function VolumeAreaChart({
         <div className="flex items-center gap-4 text-[11px] font-mono text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
             <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            <span>Current ({period})</span>
+            <span>
+              Settlement volume ({series.length > 0 ? `${series.length}d` : period})
+            </span>
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-3.5 border-t border-dashed border-muted-foreground" />
-            <span>Prior period</span>
-          </span>
+          {hasPriorSeries && (
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-0.5 w-3.5 border-t border-dashed border-muted-foreground" />
+              <span>Prior period</span>
+            </span>
+          )}
         </div>
 
-        <div
-          role="group"
-          aria-label="Volume time range"
-          className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5"
-        >
-          {(['7d', '30d', '90d'] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              onClick={() => setPeriod(p)}
-              className={cn(
-                'rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                period === p
-                  ? 'bg-secondary text-foreground font-bold'
-                  : 'text-muted-foreground hover:text-foreground'
-              )}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
+        {onPeriodChange ? (
+          <div
+            role="group"
+            aria-label="Volume time range"
+            className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5"
+          >
+            {(['7d', '30d', '90d'] as const).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => onPeriodChange(p)}
+                className={cn(
+                  'rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  period === p
+                    ? 'bg-secondary text-foreground font-bold'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="rounded-md border border-border bg-muted/40 px-2.5 py-1 font-mono text-[10.5px] text-muted-foreground">
+            Last {series.length || 7} days
+          </span>
+        )}
       </div>
 
       {series.length === 0 ? (
@@ -206,7 +200,7 @@ export function VolumeAreaChart({
         <div
           className="h-[224px] w-full"
           role="img"
-          aria-label={`Daily settlement volume chart for ${period}`}
+          aria-label={`Daily settlement volume chart for last ${series.length} days`}
         >
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={series} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
@@ -259,17 +253,19 @@ export function VolumeAreaChart({
                   );
                 }}
               />
-              <Area
-                type="monotone"
-                dataKey="prevNgn"
-                stroke="hsl(var(--muted-foreground))"
-                strokeOpacity={0.5}
-                strokeWidth={1.5}
-                strokeDasharray="4 4"
-                fill="none"
-                isAnimationActive={!reduced}
-                animationDuration={600}
-              />
+              {hasPriorSeries && (
+                <Area
+                  type="monotone"
+                  dataKey="prevNgn"
+                  stroke="hsl(var(--muted-foreground))"
+                  strokeOpacity={0.5}
+                  strokeWidth={1.5}
+                  strokeDasharray="4 4"
+                  fill="none"
+                  isAnimationActive={!reduced}
+                  animationDuration={600}
+                />
+              )}
               <Area
                 type="monotone"
                 dataKey="ngn"
@@ -317,20 +313,25 @@ export function RateHistoryChart({
   className?: string;
 }) {
   const reduced = useReducedMotion();
-  const [windowRange, setWindowRange] = React.useState<'1h' | '6h' | '24h'>('24h');
+  const [windowRange, setWindowRange] = React.useState<'1h' | '6h' | '24h' | 'all'>('24h');
 
   const points = React.useMemo(() => {
     if (!history || history.length === 0) return [];
-    const sorted = [...history].sort(
-      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
-    );
-    const sliceCount =
-      windowRange === '1h'
-        ? Math.min(3, sorted.length)
-        : windowRange === '6h'
-          ? Math.min(5, sorted.length)
-          : sorted.length;
-    return sorted.slice(-sliceCount).map((row) => {
+    const sorted = [...history]
+      .filter((row) => row && row.createdAt)
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+
+    const hoursMap: Record<'1h' | '6h' | '24h', number> = { '1h': 1, '6h': 6, '24h': 24 };
+    const filtered =
+      windowRange === 'all'
+        ? sorted
+        : sorted.filter((row) => {
+            const ts = new Date(row.createdAt).getTime();
+            if (Number.isNaN(ts)) return false;
+            return ts >= Date.now() - hoursMap[windowRange] * 3_600_000;
+          });
+
+    return filtered.map((row) => {
       const d = new Date(row.createdAt);
       const hh = Number.isNaN(d.getTime()) ? '' : String(d.getHours()).padStart(2, '0');
       const mm = Number.isNaN(d.getTime()) ? '' : String(d.getMinutes()).padStart(2, '0');
@@ -380,7 +381,7 @@ export function RateHistoryChart({
           aria-label="Rate history window"
           className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5"
         >
-          {(['1h', '6h', '24h'] as const).map((w) => (
+          {(['1h', '6h', '24h', 'all'] as const).map((w) => (
             <button
               key={w}
               type="button"
@@ -392,14 +393,21 @@ export function RateHistoryChart({
                   : 'text-muted-foreground hover:text-foreground'
               )}
             >
-              {w}
+              {w === 'all' ? 'All' : w}
             </button>
           ))}
         </div>
       </div>
 
       {points.length === 0 ? (
-        <ChartEmptyBaseline message="No RateFeedLog snapshots recorded in this window." height={220} />
+        <ChartEmptyBaseline
+          message={
+            history.length > 0 && windowRange !== 'all'
+              ? `No RateFeedLog snapshots recorded in the last ${windowRange}. Select "All" to inspect older readings.`
+              : 'No RateFeedLog snapshots recorded in this window.'
+          }
+          height={220}
+        />
       ) : (
         <div className="h-[224px] w-full" role="img" aria-label={`FX rate history over ${windowRange}`}>
           <ResponsiveContainer width="100%" height="100%">

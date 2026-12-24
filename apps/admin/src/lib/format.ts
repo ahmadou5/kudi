@@ -156,3 +156,142 @@ export function formatRelativeTime(input: string | Date | number | null | undefi
   return formatShortDate(d);
 }
 
+export interface ChainExplorerHint {
+  id: string;
+  name?: string;
+  shortName?: string;
+  type?: 'EVM' | 'SOLANA' | 'STELLAR';
+  stellarNetwork?: 'testnet' | 'public';
+  explorerTxUrlTemplate?: string;
+}
+
+function matchChainHint(chain: string, chains?: ChainExplorerHint[]): ChainExplorerHint | undefined {
+  if (!chains || chains.length === 0) return undefined;
+  const lower = chain.trim().toLowerCase();
+  return chains.find(
+    (c) =>
+      c.id.toLowerCase() === lower ||
+      (c.name && c.name.toLowerCase() === lower) ||
+      (c.shortName && c.shortName.toLowerCase() === lower) ||
+      lower.includes(c.id.toLowerCase()) ||
+      (c.shortName && lower.includes(c.shortName.toLowerCase()))
+  );
+}
+
+/**
+ * Resolves a chain-aware transaction explorer URL using configured chain templates first,
+ * falling back cleanly across Solana, Stellar, Monad, Base, Polygon, Arbitrum, Optimism, and BSC.
+ */
+export function getExplorerTxUrl(
+  chain: string | null | undefined,
+  txHash: string | null | undefined,
+  chains?: ChainExplorerHint[]
+): string | null {
+  if (!txHash) return null;
+  const cleanHash = txHash.trim();
+  if (!cleanHash) return null;
+  const lower = (chain || '').trim().toLowerCase();
+
+  const hint = matchChainHint(lower, chains);
+  if (hint?.explorerTxUrlTemplate) {
+    if (hint.explorerTxUrlTemplate.includes('{txHash}')) {
+      return hint.explorerTxUrlTemplate.replace('{txHash}', encodeURIComponent(cleanHash));
+    }
+    return `${hint.explorerTxUrlTemplate.replace(/\/+$/, '')}/${encodeURIComponent(cleanHash)}`;
+  }
+
+  if (lower.includes('stellar')) {
+    const net = lower.includes('public') || lower.includes('mainnet') ? 'public' : 'testnet';
+    return `https://stellar.expert/explorer/${net}/tx/${encodeURIComponent(cleanHash)}`;
+  }
+  if (lower.includes('solana')) {
+    const isDevnet = lower.includes('devnet');
+    return `https://solscan.io/tx/${encodeURIComponent(cleanHash)}${isDevnet ? '?cluster=devnet' : ''}`;
+  }
+  if (lower.includes('monad')) {
+    return `https://testnet.monadexplorer.com/tx/${encodeURIComponent(cleanHash)}`;
+  }
+  if (lower.includes('polygon')) {
+    return `https://polygonscan.com/tx/${encodeURIComponent(cleanHash)}`;
+  }
+  if (lower.includes('base')) {
+    return `https://basescan.org/tx/${encodeURIComponent(cleanHash)}`;
+  }
+  if (lower.includes('arbitrum')) {
+    return `https://arbiscan.io/tx/${encodeURIComponent(cleanHash)}`;
+  }
+  if (lower.includes('optimism') || lower === 'op') {
+    return `https://optimistic.etherscan.io/tx/${encodeURIComponent(cleanHash)}`;
+  }
+  if (lower.includes('bsc') || lower.includes('bnb')) {
+    return `https://bscscan.com/tx/${encodeURIComponent(cleanHash)}`;
+  }
+  return `https://etherscan.io/tx/${encodeURIComponent(cleanHash)}`;
+}
+
+/**
+ * Resolves a chain-aware address/account explorer URL.
+ */
+export function getExplorerAddressUrl(
+  chain: string | null | undefined,
+  address: string | null | undefined,
+  chains?: ChainExplorerHint[]
+): string | null {
+  if (!address) return null;
+  const cleanAddr = address.trim();
+  if (!cleanAddr) return null;
+  const lower = (chain || '').trim().toLowerCase();
+
+  const hint = matchChainHint(lower, chains);
+  if (hint?.explorerTxUrlTemplate && hint.explorerTxUrlTemplate.includes('/tx/')) {
+    const replacement =
+      hint.type === 'SOLANA' || hint.type === 'STELLAR' ? '/account/' : '/address/';
+    return hint.explorerTxUrlTemplate
+      .replace('/tx/', replacement)
+      .replace('{txHash}', encodeURIComponent(cleanAddr));
+  }
+
+  if (lower.includes('stellar')) {
+    const net = lower.includes('public') || lower.includes('mainnet') ? 'public' : 'testnet';
+    return `https://stellar.expert/explorer/${net}/account/${encodeURIComponent(cleanAddr)}`;
+  }
+  if (lower.includes('solana')) {
+    const isDevnet = lower.includes('devnet');
+    return `https://solscan.io/account/${encodeURIComponent(cleanAddr)}${isDevnet ? '?cluster=devnet' : ''}`;
+  }
+  if (lower.includes('monad')) {
+    return `https://testnet.monadexplorer.com/address/${encodeURIComponent(cleanAddr)}`;
+  }
+  if (lower.includes('polygon')) {
+    return `https://polygonscan.com/address/${encodeURIComponent(cleanAddr)}`;
+  }
+  if (lower.includes('base')) {
+    return `https://basescan.org/address/${encodeURIComponent(cleanAddr)}`;
+  }
+  if (lower.includes('arbitrum')) {
+    return `https://arbiscan.io/address/${encodeURIComponent(cleanAddr)}`;
+  }
+  if (lower.includes('optimism') || lower === 'op') {
+    return `https://optimistic.etherscan.io/address/${encodeURIComponent(cleanAddr)}`;
+  }
+  if (lower.includes('bsc') || lower.includes('bnb')) {
+    return `https://bscscan.com/address/${encodeURIComponent(cleanAddr)}`;
+  }
+  return `https://etherscan.io/address/${encodeURIComponent(cleanAddr)}`;
+}
+
+/**
+ * Returns the native gas symbol for a given chain identifier/label.
+ */
+export function getChainNativeSymbol(chain: string | null | undefined): string {
+  const lower = (chain || '').trim().toLowerCase();
+  if (lower.includes('solana')) return 'SOL';
+  if (lower.includes('monad')) return 'MON';
+  if (lower.includes('stellar')) return 'XLM';
+  if (lower.includes('polygon')) return 'POL';
+  if (lower.includes('bsc') || lower.includes('bnb')) return 'BNB';
+  if (lower.includes('avalanche') || lower.includes('avax')) return 'AVAX';
+  return 'ETH';
+}
+
+

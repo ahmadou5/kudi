@@ -61,6 +61,7 @@ export default function SetPinScreen() {
   const [step, setStep] = useState<Step>(firstStep);
   const [pin, setLocalPin] = useState('');
   const [newPin, setNewPin] = useState('');
+  const [verifiedCurrentPin, setVerifiedCurrentPin] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -107,6 +108,7 @@ export default function SetPinScreen() {
             return;
           }
         }
+        setVerifiedCurrentPin(pin);
         setError(null);
         setLocalPin('');
         setStep('enter_new');
@@ -131,7 +133,7 @@ export default function SetPinScreen() {
       if (pin === newPin) {
         setSaving(true);
         try {
-          await setPin(pin);
+          await setPin(pin, verifiedCurrentPin || undefined);
           setStep('success');
         } catch (e: any) {
           setError(e?.message || 'Failed to save PIN. Please try again.');

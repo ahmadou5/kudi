@@ -1,8 +1,12 @@
+import crypto from 'node:crypto';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import type { Server as SocketIOServer } from 'socket.io';
 import { prisma } from '@kudi/database';
+import { escapeHtml } from '@kudi/receipts';
 import { successResponse, errorResponse } from '../../utils/response';
 import { getAuthenticatedUser } from '../../utils/authGuards';
+import { sendTransactionalEmail } from '../../services/emailService';
+import { sendPushNotification } from '../../lib/notifications';
 
 const TICKET_CATEGORIES = new Set([
   'TRANSACTION_ISSUE',
@@ -31,14 +35,51 @@ function cleanStr(val: unknown, maxLen = 500): string | null {
 }
 
 function generateTicketNumber(): string {
-  const digits = Math.floor(1000 + Math.random() * 9000);
+  const digits = crypto.randomInt(100000, 1000000);
   const alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-  const suffix = alpha[Math.floor(Math.random() * alpha.length)];
+  const suffix = alpha[crypto.randomInt(0, alpha.length)];
   return `KUD-${digits}${suffix}`;
+}
+
+async function createTicketWithRetry<T>(creator: (ticketNumber: string) => Promise<T>): Promise<T> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    try {
+      return await creator(generateTicketNumber());
+    } catch (err: any) {
+      lastErr = err;
+      if (err?.code === 'P2002') {
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 export class SupportController {
   constructor(private readonly io?: SocketIOServer) {}
+
+  private async recordAdminAudit(
+    request: FastifyRequest,
+    params: { action: string; targetType: string; targetId: string; details?: Record<string, unknown> }
+  ): Promise<void> {
+    const actor = getAuthenticatedUser(request);
+    try {
+      await prisma.adminAuditLog.create({
+        data: {
+          actorId: actor?.userId ?? null,
+          actorEmail: actor?.email ?? (request.headers['x-admin-key'] ? 'admin-key' : null),
+          action: params.action,
+          targetType: params.targetType,
+          targetId: params.targetId,
+          details: params.details ? JSON.stringify(params.details) : null,
+        },
+      });
+    } catch {
+      // Non-fatal
+    }
+  }
 
   private async upsertSupportAlert(params: {
     ticketId: string;
@@ -117,6 +158,7 @@ export class SupportController {
       const tickets = await prisma.supportTicket.findMany({
         where: { userId: authUser.userId },
         orderBy: { lastMessageAt: 'desc' },
+        take: 100,
         include: {
           messages: {
             orderBy: { createdAt: 'desc' },
@@ -185,32 +227,34 @@ export class SupportController {
       const priority =
         category === 'TRANSACTION_ISSUE' || category === 'PAYOUT' ? 'HIGH' : 'NORMAL';
 
-      const ticket = await prisma.supportTicket.create({
-        data: {
-          ticketNumber: generateTicketNumber(),
-          userId: authUser.userId,
-          fullName,
-          email,
-          category,
-          subject,
-          transactionRef,
-          status: 'OPEN',
-          priority,
-          source: 'APP',
-          lastMessageAt: new Date(),
-          messages: {
-            create: {
-              senderType: 'USER',
-              senderId: authUser.userId,
-              senderName: fullName,
-              body: message,
+      const ticket = await createTicketWithRetry((ticketNumber) =>
+        prisma.supportTicket.create({
+          data: {
+            ticketNumber,
+            userId: authUser.userId,
+            fullName,
+            email,
+            category,
+            subject,
+            transactionRef,
+            status: 'OPEN',
+            priority,
+            source: 'APP',
+            lastMessageAt: new Date(),
+            messages: {
+              create: {
+                senderType: 'USER',
+                senderId: authUser.userId,
+                senderName: fullName,
+                body: message,
+              },
             },
           },
-        },
-        include: {
-          messages: { orderBy: { createdAt: 'asc' } },
-        },
-      });
+          include: {
+            messages: { orderBy: { createdAt: 'asc' } },
+          },
+        })
+      );
 
       void this.upsertSupportAlert({
         ticketId: ticket.id,
@@ -278,6 +322,12 @@ export class SupportController {
         return reply.status(404).send(errorResponse('NOT_FOUND', 'Support ticket not found', 404));
       }
 
+      if (ticket.status === 'CLOSED') {
+        return reply.status(400).send(
+          errorResponse('TICKET_CLOSED', 'This support ticket is closed. Please open a new request if you still need help.', 400)
+        );
+      }
+
       const [createdMessage, updatedTicket] = await prisma.$transaction([
         prisma.supportMessage.create({
           data: {
@@ -341,45 +391,42 @@ export class SupportController {
         return reply.status(400).send(errorResponse('VALIDATION_ERROR', 'Please describe your issue.', 400));
       }
 
-      // Link to an existing user account if their email matches
-      const matchedUser = await prisma.user.findUnique({
-        where: { email: email.toLowerCase() },
-        select: { id: true },
-      });
-
       const priority =
         category === 'TRANSACTION_ISSUE' || category === 'PAYOUT' ? 'HIGH' : 'NORMAL';
 
-      const ticket = await prisma.supportTicket.create({
-        data: {
-          ticketNumber: generateTicketNumber(),
-          userId: matchedUser?.id || null,
-          fullName,
-          email: email.toLowerCase(),
-          category,
-          subject,
-          transactionRef,
-          status: 'OPEN',
-          priority,
-          source: 'WEB',
-          lastMessageAt: new Date(),
-          messages: {
-            create: {
-              senderType: 'USER',
-              senderId: matchedUser?.id || null,
-              senderName: fullName,
-              body: message,
+      // Security: NEVER associate an unauthenticated public ticket with an existing userId by unverified email
+      const ticket = await createTicketWithRetry((ticketNumber) =>
+        prisma.supportTicket.create({
+          data: {
+            ticketNumber,
+            userId: null,
+            fullName,
+            email: email.toLowerCase(),
+            category,
+            subject,
+            transactionRef,
+            status: 'OPEN',
+            priority,
+            source: 'WEB',
+            lastMessageAt: new Date(),
+            messages: {
+              create: {
+                senderType: 'USER',
+                senderId: null,
+                senderName: fullName,
+                body: message,
+              },
             },
           },
-        },
-        select: {
-          id: true,
-          ticketNumber: true,
-          subject: true,
-          status: true,
-          createdAt: true,
-        },
-      });
+          select: {
+            id: true,
+            ticketNumber: true,
+            subject: true,
+            status: true,
+            createdAt: true,
+          },
+        })
+      );
 
       void this.upsertSupportAlert({
         ticketId: ticket.id,
@@ -402,7 +449,7 @@ export class SupportController {
 
   public listAdminTickets = async (request: FastifyRequest, reply: FastifyReply) => {
     try {
-      const query = (request.query || {}) as { status?: string; category?: string };
+      const query = (request.query || {}) as { status?: string; category?: string; limit?: string; offset?: string };
       const where: Record<string, unknown> = {};
       if (query.status && TICKET_STATUSES.has(query.status.toUpperCase())) {
         where.status = query.status.toUpperCase();
@@ -411,27 +458,39 @@ export class SupportController {
         where.category = query.category.toUpperCase();
       }
 
-      const tickets = await prisma.supportTicket.findMany({
-        where,
-        orderBy: { lastMessageAt: 'desc' },
-        include: {
-          user: {
-            select: {
-              id: true,
-              fullName: true,
-              email: true,
-              phoneNumber: true,
-              kycTier: true,
-              status: true,
+      let limit = parseInt(query.limit || '50', 10);
+      if (!Number.isFinite(limit) || limit <= 0) limit = 50;
+      limit = Math.min(limit, 200);
+
+      let offset = parseInt(query.offset || '0', 10);
+      if (!Number.isFinite(offset) || offset < 0) offset = 0;
+
+      const [tickets, total] = await Promise.all([
+        prisma.supportTicket.findMany({
+          where,
+          orderBy: { lastMessageAt: 'desc' },
+          take: limit,
+          skip: offset,
+          include: {
+            user: {
+              select: {
+                id: true,
+                fullName: true,
+                email: true,
+                phoneNumber: true,
+                kycTier: true,
+                status: true,
+              },
+            },
+            messages: {
+              orderBy: { createdAt: 'asc' },
             },
           },
-          messages: {
-            orderBy: { createdAt: 'asc' },
-          },
-        },
-      });
+        }),
+        prisma.supportTicket.count({ where }),
+      ]);
 
-      return reply.send(successResponse({ tickets }));
+      return reply.send(successResponse({ tickets, total, limit, offset }));
     } catch (err: any) {
       return reply
         .status(500)
@@ -481,7 +540,10 @@ export class SupportController {
     }
 
     try {
-      const existing = await prisma.supportTicket.findUnique({ where: { id } });
+      const existing = await prisma.supportTicket.findUnique({
+        where: { id },
+        include: { user: { select: { expoPushToken: true, email: true } } },
+      });
       if (!existing) {
         return reply.status(404).send(errorResponse('NOT_FOUND', 'Support ticket not found', 404));
       }
@@ -521,7 +583,7 @@ export class SupportController {
         }),
       ]);
 
-      // Notify the customer inside the mobile wallet app + real-time Socket.io
+      // Notify app customer via in-app Notification, Socket.io, AND Expo Push
       if (existing.userId) {
         try {
           const notif = await prisma.notification.create({
@@ -544,13 +606,45 @@ export class SupportController {
             message: createdMessage,
           });
           this.io?.to(existing.userId).emit('notification:new', notif);
+
+          if (existing.user?.expoPushToken) {
+            void sendPushNotification(existing.user.expoPushToken, 'SUPPORT_REPLY', {
+              ticketId: existing.id,
+              ticketNumber: existing.ticketNumber,
+              body: text,
+            }).catch(() => {});
+          }
         } catch {
           // Non-fatal
         }
       }
 
-      // Mark ops alert resolved since admin responded
+      // Send transactional email reply to both web & app users with real email
+      const recipientEmail = existing.email || existing.user?.email;
+      if (recipientEmail && !recipientEmail.endsWith('@kudi.app')) {
+        const html = `
+          <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; background: #0d0e12; color: #fff; border-radius: 12px;">
+            <h2 style="margin-top:0;">Kudi Support · Ticket #${escapeHtml(existing.ticketNumber)}</h2>
+            <p style="color:#9ca3af;">Subject: ${escapeHtml(existing.subject)}</p>
+            <div style="background:#161b26; padding:16px; border-radius:10px; border:1px solid #262938; white-space:pre-wrap;">${escapeHtml(text)}</div>
+            <p style="color:#6b7280; font-size:12px; margin-top:16px;">Replied by ${escapeHtml(adminName)} · Kudi Support</p>
+          </div>
+        `;
+        void sendTransactionalEmail(
+          recipientEmail,
+          `Re: [Ticket #${existing.ticketNumber}] ${existing.subject}`,
+          html,
+          `${adminName}: ${text}`
+        ).catch(() => {});
+      }
+
       void this.resolveSupportAlert(existing.id);
+      await this.recordAdminAudit(request, {
+        action: 'SUPPORT_TICKET_REPLY',
+        targetType: 'SUPPORT_TICKET',
+        targetId: existing.id,
+        details: { ticketNumber: existing.ticketNumber, oldStatus: existing.status, newStatus: nextStatus },
+      });
 
       return reply.status(201).send(successResponse({ message: createdMessage, ticket: updatedTicket }));
     } catch (err: any) {
@@ -581,6 +675,11 @@ export class SupportController {
     }
 
     try {
+      const existing = await prisma.supportTicket.findUnique({ where: { id }, select: { status: true, priority: true } });
+      if (!existing) {
+        return reply.status(404).send(errorResponse('NOT_FOUND', 'Support ticket not found', 404));
+      }
+
       const updated = await prisma.supportTicket.update({
         where: { id },
         data,
@@ -603,6 +702,13 @@ export class SupportController {
         void this.resolveSupportAlert(id);
       }
 
+      await this.recordAdminAudit(request, {
+        action: 'SUPPORT_TICKET_UPDATE',
+        targetType: 'SUPPORT_TICKET',
+        targetId: id,
+        details: { oldValue: existing, newValue: data },
+      });
+
       return reply.send(successResponse({ ticket: updated }));
     } catch (err: any) {
       return reply
@@ -614,8 +720,15 @@ export class SupportController {
   public deleteAdminTicket = async (request: FastifyRequest, reply: FastifyReply) => {
     const { id } = (request.params || {}) as { id: string };
     try {
+      const existing = await prisma.supportTicket.findUnique({ where: { id }, select: { ticketNumber: true } });
       await prisma.supportTicket.delete({ where: { id } });
       void this.resolveSupportAlert(id);
+      await this.recordAdminAudit(request, {
+        action: 'SUPPORT_TICKET_DELETE',
+        targetType: 'SUPPORT_TICKET',
+        targetId: id,
+        details: { ticketNumber: existing?.ticketNumber ?? null },
+      });
       return reply.send(successResponse({ deletedId: id }));
     } catch (err: any) {
       return reply

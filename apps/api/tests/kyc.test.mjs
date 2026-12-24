@@ -1,49 +1,102 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-
-const TIER_1_DAILY_LIMIT_NGN = 100000;
-const TIER_1_SINGLE_LIMIT_NGN = 200000;
-const TIER_2_DAILY_LIMIT_NGN = 5000000;
-const TIER_2_SINGLE_LIMIT_NGN = 2000000;
-
-function validateBvn(bvn) {
-  return /^\d{11}$/.test(String(bvn).trim());
-}
-
-function validateNin(nin) {
-  return /^\d{11}$/.test(String(nin).trim());
-}
-
-function processKycVerification(idNumber, idType) {
-  const isValid = idType === 'BVN' ? validateBvn(idNumber) : validateNin(idNumber);
-  if (!isValid) {
-    return { success: false, status: 'REJECTED', message: `Invalid ${idType} format` };
-  }
-  return { success: true, status: 'VERIFIED', tier: 'TIER_1' };
-}
+import { KYCTier } from '../../../packages/types/dist/index.mjs';
+import {
+  formatCheck,
+  hashIdentityNumber,
+  dailyLimitForTier,
+  singleLimitForTier,
+  exceedsSingleLimit,
+  setComplianceLimitOverrides,
+  resetComplianceLimitOverrides,
+  createSquadVirtualAccount,
+} from '../dist/testExports.mjs';
 
 test('kyc: validates BVN & NIN 11-digit format strictly', () => {
-  assert.equal(validateBvn('22233344455'), true);
-  assert.equal(validateBvn('12345'), false);
-  assert.equal(validateNin('99988877766'), true);
-  assert.equal(validateNin('abc'), false);
+  assert.equal(formatCheck('BVN', '22233344455'), null);
+  assert.ok(formatCheck('BVN', '12345'));
+  assert.equal(formatCheck('NIN', '99988877766'), null);
+  assert.ok(formatCheck('NIN', 'abc'));
 });
 
-test('kyc: upgrades user to TIER_1 upon successful BVN verification', () => {
-  const res = processKycVerification('22233344455', 'BVN');
-  assert.equal(res.success, true);
-  assert.equal(res.status, 'VERIFIED');
-  assert.equal(res.tier, 'TIER_1');
+test('kyc: computes deterministic salted SHA-256 hashes separated by ID type', () => {
+  const bvnHash1 = hashIdentityNumber('BVN', '22233344455');
+  const bvnHash2 = hashIdentityNumber('BVN', '22233344455');
+  const ninHash = hashIdentityNumber('NIN', '22233344455');
+
+  assert.equal(bvnHash1, bvnHash2);
+  assert.equal(bvnHash1.length, 64);
+  assert.notEqual(bvnHash1, ninHash);
 });
 
-test('kyc: Tier 1 document verification unlocks the Tier 1 spending limits', () => {
-  const res = processKycVerification('22233344455', 'BVN');
-  assert.equal(res.tier, 'TIER_1');
-  assert.equal(TIER_1_DAILY_LIMIT_NGN, 100000);
-  assert.equal(TIER_1_SINGLE_LIMIT_NGN, 200000);
+test('kyc: enforces TIER_1 single limit <= daily limit and live compliance overrides', () => {
+  resetComplianceLimitOverrides();
+  assert.equal(dailyLimitForTier(KYCTier.UNVERIFIED), 0);
+  assert.equal(dailyLimitForTier(KYCTier.TIER_1), 100_000);
+  assert.equal(singleLimitForTier(KYCTier.TIER_1), 100_000);
+  assert.ok(singleLimitForTier(KYCTier.TIER_1) <= dailyLimitForTier(KYCTier.TIER_1));
+  assert.equal(dailyLimitForTier(KYCTier.TIER_2), 5_000_000);
+  assert.equal(singleLimitForTier(KYCTier.TIER_2), 2_000_000);
+
+  assert.equal(exceedsSingleLimit(KYCTier.TIER_1, 100_000), false);
+  assert.equal(exceedsSingleLimit(KYCTier.TIER_1, 100_001), true);
+
+  // Dynamic compliance override clamping single <= daily
+  setComplianceLimitOverrides({
+    tier1DailyLimitNGN: 50_000,
+    tier1SingleLimitNGN: 80_000, // should clamp to 50_000
+    tier2DailyLimitNGN: 10_000_000,
+    tier2SingleLimitNGN: 3_000_000,
+  });
+  assert.equal(dailyLimitForTier(KYCTier.TIER_1), 50_000);
+  assert.equal(singleLimitForTier(KYCTier.TIER_1), 50_000);
+  assert.equal(dailyLimitForTier(KYCTier.TIER_2), 10_000_000);
+  assert.equal(singleLimitForTier(KYCTier.TIER_2), 3_000_000);
+
+  resetComplianceLimitOverrides();
 });
 
-test('kyc: Tier 2 hosted verification unlocks the Tier 2 spending limits', () => {
-  assert.equal(TIER_2_DAILY_LIMIT_NGN, 5000000);
-  assert.equal(TIER_2_SINGLE_LIMIT_NGN, 2000000);
+test('kyc: Squad virtual account rejects missing real PII instead of using fake fallbacks', async () => {
+  const prevKey = process.env.SQUAD_SECRET_KEY;
+  process.env.SQUAD_SECRET_KEY = 'sk_live_real_test_key_12345';
+  try {
+    await assert.rejects(
+      () =>
+        createSquadVirtualAccount({
+          customerIdentifier: 'KUDI_VA_1',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          // Missing mobileNum, dob, address
+        }),
+      /valid Nigerian phone number/i
+    );
+
+    await assert.rejects(
+      () =>
+        createSquadVirtualAccount({
+          customerIdentifier: 'KUDI_VA_1',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          mobileNum: '08091112222',
+          // Missing dob
+        }),
+      /date of birth is required/i
+    );
+
+    await assert.rejects(
+      () =>
+        createSquadVirtualAccount({
+          customerIdentifier: 'KUDI_VA_1',
+          firstName: 'Ada',
+          lastName: 'Lovelace',
+          mobileNum: '08091112222',
+          dob: '1994-05-12',
+          // Missing address
+        }),
+      /residential address is required/i
+    );
+  } finally {
+    if (prevKey === undefined) delete process.env.SQUAD_SECRET_KEY;
+    else process.env.SQUAD_SECRET_KEY = prevKey;
+  }
 });

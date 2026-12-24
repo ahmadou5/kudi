@@ -18,7 +18,6 @@ import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/ui/empty-state';
 import {
   VolumeAreaChart,
-  Sparkline,
   SegmentedDistributionBar,
 } from '@/components/ui/charts';
 import { DashboardSkeleton } from '@/components/ui/skeleton';
@@ -43,17 +42,13 @@ import {
   ArrowUpRight,
 } from 'lucide-react';
 
-const KPI_SPARKLINES: number[][] = [
-  [22.5, 29.9, 36.6, 45.1, 54.2, 63.0, 76.4],
-  [1180, 1215, 1260, 1304, 1352, 1390, 1428],
-  [1578, 1579, 1581, 1582, 1583, 1584, 1585.5],
-  [99.1, 99.3, 99.2, 99.4, 99.5, 99.4, 99.5],
-];
-
-const RAIL_SUCCESS_SPARKLINES: Record<string, number[]> = {
-  BACHS: [99.1, 99.3, 99.4, 99.2, 99.6, 99.5, 99.5],
-  SQUAD: [98.4, 98.7, 98.5, 98.8, 99.0, 98.8, 98.9],
-};
+function shortRailLabel(id: string, fallbackName: string): string {
+  const upper = (id || '').toUpperCase();
+  if (upper === 'BACHS') return 'Bachs';
+  if (upper === 'MONNIFY') return 'Monnify';
+  if (upper === 'SQUAD') return 'Squad';
+  return fallbackName || id;
+}
 
 export default function DashboardPage() {
   const reduced = useReducedMotion();
@@ -64,7 +59,7 @@ export default function DashboardPage() {
   } | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [rateInput, setRateInput] = useState('1585.50');
+  const [rateInput, setRateInput] = useState('');
   const [activeProvider, setActiveProvider] = useState('');
   const [overrideMsg, setOverrideMsg] = useState<string | null>(null);
   const [overrideSaved, setOverrideSaved] = useState(false);
@@ -100,6 +95,7 @@ export default function DashboardPage() {
     setActionErr(null);
     try {
       await setRateOverride(val);
+      await refreshDashboard();
       setOverrideSaved(true);
       setOverrideMsg(`Rate overridden to ${formatNGN(val, { decimals: 2 })} / USDC`);
       setTimeout(() => setOverrideSaved(false), 1200);
@@ -147,13 +143,22 @@ export default function DashboardPage() {
 
   const railPoolSegments = snapshot.payoutRails.map((rail, idx) => ({
     key: rail.id,
-    label: rail.id === 'BACHS' ? 'Bachs' : rail.id === 'SQUAD' ? 'Squad' : rail.name,
+    label: shortRailLabel(rail.id, rail.name),
     value: rail.balanceNGN,
     displayValue: formatNGN(rail.balanceNGN, { compact: true }),
-    tone: (idx === 0 ? 'success' : 'muted') as 'success' | 'muted',
+    tone: (idx === 0 ? 'success' : idx === 1 ? 'primary' : 'muted') as 'success' | 'primary' | 'muted',
   }));
 
+  const volumeSparkline =
+    snapshot.volumeChart.length >= 2 && snapshot.volumeChart.some((p) => p.ngn > 0)
+      ? snapshot.volumeChart.map((p) => p.ngn)
+      : undefined;
+
   const currentRateNum = parseFloat(rateInput) || snapshot.rateState.currentRateNGN;
+  const effectiveSpreadPct =
+    snapshot.rateState.spreadMarginPct ?? snapshot.rateState.spreadPercentage ?? 0;
+  const effectiveMarketRate =
+    snapshot.rateState.blendedMarketRate || snapshot.rateState.rawP2PRateNGN || 0;
 
   return (
     <PageReveal className="space-y-6 pb-10 min-w-0">
@@ -254,7 +259,7 @@ export default function DashboardPage() {
                   delta={kpi.delta}
                   tone={kpi.tone}
                   description={kpi.description}
-                  sparkline={KPI_SPARKLINES[i]}
+                  sparkline={i === 0 ? volumeSparkline : undefined}
                 />
               ))}
               <StatCard
@@ -268,7 +273,6 @@ export default function DashboardPage() {
                 delta={alertCapUSDC > 0 ? `Cap ${formatUSDC(alertCapUSDC, { decimals: 0 })}` : 'Backed'}
                 tone={alertCapUSDC > 0 && unbackedUSDC >= alertCapUSDC ? 'warning' : 'success'}
                 description="Pending treasury sweep"
-                sparkline={[420, 610, 540, 890, 780, 910, unbackedUSDC]}
               />
             </section>
           </StaggerItem>
@@ -320,7 +324,7 @@ export default function DashboardPage() {
               <Card
                 className="lg:col-span-2 min-w-0"
                 title="Daily Settlement Volume (USDC to NGN)"
-                subtitle="Processed volume across Monad and Solana deposit rails vs prior period"
+                subtitle="Processed volume across enabled stablecoin deposit chains"
               >
                 <VolumeAreaChart data={snapshot.volumeChart} />
               </Card>
@@ -330,9 +334,16 @@ export default function DashboardPage() {
                 title="FX Rate Engine"
                 subtitle="Active customer spend rate with spread margin"
                 headerAction={
-                  <Badge variant="secondary">
-                    Spread {snapshot.rateState.spreadMarginPct ?? 0.9}%
-                  </Badge>
+                  <div className="flex items-center gap-1.5">
+                    {(snapshot.rateState.isPaused || snapshot.rateState.paused) && (
+                      <Badge variant="destructive" dot>
+                        Paused
+                      </Badge>
+                    )}
+                    <Badge variant="secondary">
+                      Spread {effectiveSpreadPct}%
+                    </Badge>
+                  </div>
                 }
               >
                 <div className="flex flex-1 flex-col justify-between gap-5">
@@ -349,7 +360,10 @@ export default function DashboardPage() {
                       <span className="text-xs font-mono text-muted-foreground">/ USDC</span>
                     </div>
                     <p className="text-[11px] text-muted-foreground pt-1 font-mono tabular-nums">
-                      Market baseline: {formatNGN(snapshot.rateState.blendedMarketRate, { decimals: 2 })}
+                      Market baseline:{' '}
+                      {effectiveMarketRate > 0
+                        ? formatNGN(effectiveMarketRate, { decimals: 2 })
+                        : 'Unavailable'}
                     </p>
                   </div>
 
@@ -426,11 +440,10 @@ export default function DashboardPage() {
                       </div>
                     )}
 
-                    {/* Flat divider rows with per-rail success-rate sparkline */}
+                    {/* Flat divider rows for Monnify / Squad / Bachs payout rails */}
                     <div className="divide-y divide-border -mx-5">
                     {snapshot.payoutRails.map((rail) => {
                       const isSelected = activeProvider === rail.id;
-                      const spark = RAIL_SUCCESS_SPARKLINES[rail.id] ?? [99.0, 99.1, 99.2, 99.3, rail.successRate];
                       return (
                         <div
                           key={rail.id}
@@ -446,12 +459,15 @@ export default function DashboardPage() {
                                   Primary
                                 </Badge>
                               )}
+                              {rail.configured === false && (
+                                <Badge variant="warning">Missing Credentials</Badge>
+                              )}
                             </div>
                             <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono text-muted-foreground tabular-nums">
-                              <span>{rail.latencyMs}ms</span>
+                              <span>{rail.latencyMs > 0 ? `${rail.latencyMs}ms` : '—'}</span>
                               <span>·</span>
                               <span className="text-emerald-700 dark:text-emerald-400">
-                                {rail.successRate}% ok
+                                {rail.successRate > 0 ? `${rail.successRate}% ok` : '—'}
                               </span>
                               <span>·</span>
                               <span>Pool {formatNGN(rail.balanceNGN, { compact: true })}</span>
@@ -459,15 +475,6 @@ export default function DashboardPage() {
                           </div>
 
                           <div className="flex items-center gap-3 shrink-0">
-                            <div className="hidden sm:block">
-                              <Sparkline
-                                data={spark}
-                                tone={rail.successRate >= 99 ? 'success' : 'warning'}
-                                width={48}
-                                height={18}
-                                label={`${rail.name} success rate trend`}
-                              />
-                            </div>
                             <Button
                               size="sm"
                               variant={isSelected ? 'secondary' : 'outline'}
@@ -503,9 +510,7 @@ export default function DashboardPage() {
                 subtitle="Confirmed inflows across enabled deposit chains"
                 headerAction={
                   <Badge variant="outline">
-                    {snapshot.custodyTrack?.includes('Track B')
-                      ? 'Track B · Partner'
-                      : 'Track A · Self-Custody'}
+                    {snapshot.custodyTrack || 'Custody Unknown'}
                   </Badge>
                 }
               >

@@ -40,6 +40,7 @@ export interface FeeConfig {
 }
 
 export function getDefaultFeeConfig(): FeeConfig {
+  const rawFee = Number(process.env.USDC_FEE);
   return {
     fiatWithdrawal: {
       flatNGN: 20,
@@ -48,7 +49,7 @@ export function getDefaultFeeConfig(): FeeConfig {
       maxNGN: null
     },
     cryptoWithdrawal: {
-      flatUSDC: Number.isFinite(apiConfig.USDC_FEE) ? apiConfig.USDC_FEE : 0.01,
+      flatUSDC: Number.isFinite(rawFee) && rawFee > 0 ? rawFee : 0.01,
       percent: 0,
       minUSDC: 0,
       maxUSDC: null,

@@ -1,6 +1,6 @@
 import { KYCStatus, KYCTier, CryptoWithdrawal, WithdrawalStatus, MultiCurrencyBalances, WalletAssetCode } from '@kudi/types';
 import { prisma } from '@kudi/database';
-import { hashPin } from '../utils/hash';
+import { hashPin, hashPinAsync } from '../utils/hash';
 import { sendPushNotification } from '../lib/notifications';
 
 export interface UserRecord {
@@ -23,6 +23,7 @@ export interface UserRecord {
   kycStatus: KYCStatus;
   kycTier: KYCTier;
   kycMethod?: string;
+  kycRejectionReason?: string | null;
   wallets?: Array<{ chain: string; address: string; privyWalletId?: string; metadata?: Record<string, any> }>;
 }
 
@@ -43,6 +44,14 @@ export interface VirtualAccountRecord {
   bankCode: string;
   currency: string;
   provider: string;
+  routingNumber?: string;
+  iban?: string;
+  sortCode?: string;
+  bicSwift?: string;
+  bic?: string;
+  bankAddress?: string;
+  railLabel?: string;
+  metadata?: Record<string, any> | null;
 }
 
 export interface NotificationRecord {
@@ -56,28 +65,73 @@ export interface NotificationRecord {
   data?: Record<string, any>;
 }
 
+const USDC_LEDGER_TYPES = [
+  'DEPOSIT_CREDIT',
+  'SPEND_DEBIT',
+  'SPEND_REVERSAL',
+  'FEE_DEBIT',
+  'CRYPTO_SEND_DEBIT',
+  'CRYPTO_SEND_REVERSAL',
+  'CASHOUT_CRYPTO',
+  'USDC_DEBIT',
+  'USDC_CREDIT',
+  'FX_CONVERT',
+];
+
+function roundAssetAmount(amount: number, asset: WalletAssetCode): number {
+  const factor = asset === 'USDC' ? 1e6 : 100;
+  return Math.round(amount * factor) / factor;
+}
+
+function parseJsonSafe(raw?: string | null): Record<string, any> | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function mapDbVirtualAccount(va: any): VirtualAccountRecord {
+  const meta = parseJsonSafe(va.metadata);
+  return {
+    accountNumber: va.accountNumber,
+    accountName: va.accountName,
+    bankName: va.bankName,
+    bankCode: va.bankCode,
+    currency: va.currency,
+    provider: va.provider,
+    ...(va.routingNumber ? { routingNumber: va.routingNumber } : {}),
+    ...(va.iban ? { iban: va.iban } : {}),
+    ...(va.sortCode ? { sortCode: va.sortCode } : {}),
+    ...(va.bicSwift ? { bicSwift: va.bicSwift, bic: va.bicSwift } : {}),
+    ...(va.bankAddress ? { bankAddress: va.bankAddress } : {}),
+    ...(typeof meta?.railLabel === 'string' ? { railLabel: meta.railLabel } : {}),
+    ...(meta ? { metadata: meta } : {}),
+  };
+}
+
 /**
  * LedgerService — Production Ready Ledger Engine
  *
- * 100% Prisma PostgreSQL (Neon DB) Native.
- * No JSON files, no disk fallback storage.
+ * 100% Prisma PostgreSQL Native with atomic row-locked balance mutations.
  */
 export class LedgerService {
-  /**
-   * Raw SQL ledger entry insert — bypasses Prisma's enum type check on the `type` column.
-   * The Neon DB `type` column may still be a PostgreSQL enum; casting to the live enum keeps writes compatible until bootstrap normalizes it to text.
-   */
-  private async createLedgerEntry(params: {
-    userId: string;
-    type: string;
-    amountUSDC: number;
-    resultingBalanceUSDC: number;
-    referenceId: string;
-    metadata?: string | null;
-  }): Promise<void> {
+  private async createLedgerEntry(
+    params: {
+      userId: string;
+      type: string;
+      amountUSDC: number;
+      resultingBalanceUSDC: number;
+      referenceId: string;
+      metadata?: string | null;
+    },
+    client: Pick<typeof prisma, '$executeRaw'> = prisma
+  ): Promise<void> {
     const { userId, type, amountUSDC, resultingBalanceUSDC, referenceId, metadata } = params;
     try {
-      await prisma.$executeRaw`
+      await client.$executeRaw`
         INSERT INTO "LedgerEntry" (id, "userId", type, "amountUSDC", "resultingBalanceUSDC", "referenceId", metadata, "createdAt")
         VALUES (
           gen_random_uuid(),
@@ -89,28 +143,14 @@ export class LedgerService {
           ${metadata ?? null},
           NOW()
         )
+        ON CONFLICT (type, "referenceId") DO NOTHING
       `;
-    } catch {
-      try {
-        await prisma.ledgerEntry.create({
-          data: {
-            userId,
-            type,
-            amountUSDC,
-            resultingBalanceUSDC,
-            referenceId,
-            metadata: metadata ?? null
-          }
-        });
-      } catch (err: any) {
-        if (err?.code === 'P2002') {
-          console.warn(`[LedgerService] Duplicate ledger entry skipped: ${type}:${referenceId}`);
-          return;
-        }
-        console.error('[LedgerService] Critical: DB ledger entry creation error:', err?.message || err);
-      }
+    } catch (err: any) {
+      if (err?.code === 'P2002') return;
+      console.error('[LedgerService] DB ledger entry creation error:', err?.message || err);
     }
   }
+
   private async persistWithdrawal(withdrawal: CryptoWithdrawal): Promise<void> {
     try {
       await prisma.$executeRaw`
@@ -175,94 +215,80 @@ export class LedgerService {
     );
   }
 
+  private hydrateDbUser(dbUser: any): UserRecord {
+    const userRec: UserRecord = {
+      id: dbUser.id,
+      privyUserId: dbUser.privyUserId || undefined,
+      phoneNumber: dbUser.phoneNumber || undefined,
+      email: dbUser.email || undefined,
+      fullName: dbUser.fullName || undefined,
+      username: dbUser.username || undefined,
+      avatarUrl: dbUser.avatarUrl || undefined,
+      role: dbUser.role || 'USER',
+      passwordHash: dbUser.passwordHash || undefined,
+      status: dbUser.status || 'ACTIVE',
+      pinHash: dbUser.pinHash || undefined,
+      expoPushToken: dbUser.expoPushToken || undefined,
+      kycStatus: dbUser.kycStatus as KYCStatus,
+      kycTier: dbUser.kycTier as KYCTier,
+      kycMethod: dbUser.kycMethod || undefined,
+      kycRejectionReason: dbUser.kycRejectionReason ?? null,
+      wallets: (dbUser.wallets || []).map((w: any) => ({
+        chain: w.chain,
+        address: w.address,
+        ...(w.privyWalletId ? { privyWalletId: w.privyWalletId } : {}),
+        metadata: {
+          ...(w.privyWalletId ? { privyWalletId: w.privyWalletId } : {}),
+          ...(w.custodyType ? { custodyType: w.custodyType } : {}),
+          ...(parseJsonSafe(w.metadata) || {})
+        }
+      }))
+    };
+
+    this.users.set(dbUser.id, userRec);
+
+    if (Array.isArray(dbUser.virtualAccounts) && dbUser.virtualAccounts.length > 0) {
+      this.virtualAccounts.set(dbUser.id, dbUser.virtualAccounts.map(mapDbVirtualAccount));
+    }
+
+    if (Array.isArray(dbUser.balanceAccounts)) {
+      const usdcAcct = dbUser.balanceAccounts.find((b: any) => String(b.asset || '').toUpperCase() === 'USDC');
+      if (usdcAcct) {
+        this.ledger.set(dbUser.id, Number(usdcAcct.availableUSDC || 0));
+      }
+    }
+
+    return userRec;
+  }
+
   /**
-   * Syncs state directly from Neon PostgreSQL Database on startup.
+   * Syncs state directly from PostgreSQL Database on startup.
    */
   public async syncFromDatabase(): Promise<void> {
     try {
       const dbUsers = await prisma.user.findMany({
-        include: { wallets: true, virtualAccounts: true }
+        where: { status: { not: 'DELETED' } },
+        include: { wallets: true, virtualAccounts: true, balanceAccounts: true }
       });
 
       for (const u of dbUsers) {
-        const userRec: UserRecord = {
-          id: u.id,
-          privyUserId: u.privyUserId || undefined,
-          phoneNumber: u.phoneNumber || undefined,
-          email: u.email || undefined,
-          fullName: u.fullName || undefined,
-          username: u.username || undefined,
-          avatarUrl: u.avatarUrl || undefined,
-          role: u.role || 'USER',
-          passwordHash: u.passwordHash || undefined,
-          status: u.status || 'ACTIVE',
-          pinHash: u.pinHash || undefined,
-          expoPushToken: u.expoPushToken || undefined,
-          kycStatus: u.kycStatus as KYCStatus,
-          kycTier: u.kycTier as KYCTier,
-          wallets: u.wallets.map(w => ({
-            chain: w.chain,
-            address: w.address,
-            metadata: {
-              // Restore Privy wallet ID so sweep worker can sign from this wallet after restart
-              ...(w.privyWalletId ? { privyWalletId: w.privyWalletId } : {}),
-              // Restore any extra metadata (mock flag, etc.)
-              ...(w.metadata ? (() => { try { return JSON.parse(w.metadata!); } catch { return {}; } })() : {})
-            }
-          }))
-        };
-        this.users.set(u.id, userRec);
+        this.hydrateDbUser(u);
 
-        // Map virtual accounts
-        if (u.virtualAccounts && u.virtualAccounts.length > 0) {
-          this.virtualAccounts.set(
-            u.id,
-            u.virtualAccounts.map(va => ({
-              accountNumber: va.accountNumber,
-              accountName: va.accountName,
-              bankName: va.bankName,
-              bankCode: va.bankCode,
-              currency: va.currency,
-              provider: va.provider
-            }))
-          );
-        }
-
-        // Fetch latest balance from ledger entries in DB
-        try {
-          const entries = await prisma.ledgerEntry.findMany({
-            where: { userId: u.id },
-            orderBy: { createdAt: 'desc' },
-            take: 1
-          });
-          if (entries.length > 0) {
-            this.ledger.set(u.id, Number(entries[0].resultingBalanceUSDC));
-          }
-        } catch {
-          try {
-            const rawEntries: any[] = await prisma.$queryRaw`
-              SELECT "resultingBalanceUSDC" FROM "LedgerEntry"
-              WHERE "userId" = ${u.id}
-              ORDER BY "createdAt" DESC
-              LIMIT 1
-            `;
-            if (rawEntries.length > 0) {
-              this.ledger.set(u.id, Number(rawEntries[0].resultingBalanceUSDC));
-            }
-          } catch {
-            // Ignore if raw query fails
-          }
+        const hasUsdcAccount = u.balanceAccounts?.some((b) => String(b.asset).toUpperCase() === 'USDC');
+        if (!hasUsdcAccount) {
+          const fallbackBal = await this.latestLedgerBalance(u.id).catch(() => 0);
+          this.ledger.set(u.id, fallbackBal);
         }
       }
 
-      // Fetch processed signatures
       const sigs = await prisma.processedSignature.findMany();
       sigs.forEach(s => this.processedSignatures.add(s.signature));
 
-      // Fetch notifications
       const notifs = await prisma.notification.findMany({
-        orderBy: { createdAt: 'desc' }
+        orderBy: { createdAt: 'desc' },
+        take: 1000
       });
+      this.notifications.clear();
       for (const n of notifs) {
         const list = this.notifications.get(n.userId) || [];
         list.push({
@@ -273,20 +299,46 @@ export class LedgerService {
           type: n.type,
           read: n.read,
           createdAt: n.createdAt.toISOString(),
-          data: n.data ? JSON.parse(n.data) : undefined
+          data: parseJsonSafe(n.data) || undefined
         });
         this.notifications.set(n.userId, list);
       }
 
-      console.log(`[LedgerService] 🐘 Successfully synced ${dbUsers.length} user(s) & ${sigs.length} signature(s) from Neon DB.`);
+      console.log(`[LedgerService] Synced ${dbUsers.length} user(s) & ${sigs.length} signature(s) from DB.`);
     } catch (err: any) {
-      console.warn('[LedgerService] Warning syncing from Neon DB:', err?.message || err);
+      console.warn('[LedgerService] Warning syncing from DB:', err?.message || err);
     }
   }
 
   /**
-   * Upsert User record in Neon DB.
+   * Always fetches fresh user state from Postgres and updates in-memory cache.
    */
+  public async refreshUserCache(userId: string): Promise<UserRecord | undefined> {
+    try {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: userId },
+        include: { wallets: true, virtualAccounts: true, balanceAccounts: true }
+      });
+      if (!dbUser || dbUser.status === 'DELETED') {
+        this.users.delete(userId);
+        return undefined;
+      }
+      return this.hydrateDbUser(dbUser);
+    } catch (err: any) {
+      console.warn(`[LedgerService] refreshUserCache warning for ${userId}:`, err?.message || err);
+      return this.users.get(userId);
+    }
+  }
+
+  /**
+   * DB-backed user lookup: checks in-memory cache first, falls back to Postgres.
+   */
+  public async getUserAsync(userId: string): Promise<UserRecord | undefined> {
+    const cached = this.users.get(userId);
+    if (cached) return cached;
+    return this.refreshUserCache(userId);
+  }
+
   public async syncUserToDb(user: UserRecord, throwOnError = false): Promise<boolean> {
     try {
       await prisma.user.upsert({
@@ -305,7 +357,8 @@ export class LedgerService {
           expoPushToken: user.expoPushToken || undefined,
           kycStatus: user.kycStatus,
           kycTier: user.kycTier,
-          kycMethod: user.kycMethod || undefined
+          kycMethod: user.kycMethod || undefined,
+          ...(user.kycRejectionReason !== undefined ? { kycRejectionReason: user.kycRejectionReason } : {})
         },
         create: {
           id: user.id,
@@ -322,22 +375,22 @@ export class LedgerService {
           expoPushToken: user.expoPushToken || undefined,
           kycStatus: user.kycStatus || 'NOT_STARTED',
           kycTier: user.kycTier || 'UNVERIFIED',
-          kycMethod: user.kycMethod || undefined
+          kycMethod: user.kycMethod || undefined,
+          kycRejectionReason: user.kycRejectionReason ?? null
         }
       });
-      console.log(`[LedgerService] 🐘 User ${user.id} saved directly to Neon DB.`);
       return true;
     } catch (err: any) {
-      console.warn(`[LedgerService] ⚠️ Sync user ${user.id} to Neon DB error:`, err?.message);
+      console.warn(`[LedgerService] Sync user ${user.id} to DB error:`, err?.message);
       if (throwOnError) throw err;
       return false;
     }
   }
 
-  /**
-   * Upsert Wallet record in Neon DB.
-   */
-  public async syncWalletToDb(userId: string, wallet: { chain: string; address: string; tokenAddress?: string; privyWalletId?: string; metadata?: Record<string, any> }): Promise<void> {
+  public async syncWalletToDb(
+    userId: string,
+    wallet: { chain: string; address: string; tokenAddress?: string; privyWalletId?: string; metadata?: Record<string, any> }
+  ): Promise<void> {
     if (!wallet.address) return;
     try {
       const user = this.users.get(userId);
@@ -345,9 +398,13 @@ export class LedgerService {
         await this.syncUserToDb(user);
       }
 
-      const rawPrivyWalletId = (wallet as any).privyWalletId || (typeof wallet.metadata?.privyWalletId === 'string' ? wallet.metadata.privyWalletId : null);
-      const privyWalletId = rawPrivyWalletId;
-      const custodyType = privyWalletId ? 'SERVER_CUSTODY' : 'SERVER_CUSTODY';
+      const rawPrivyWalletId =
+        wallet.privyWalletId ||
+        (typeof wallet.metadata?.privyWalletId === 'string' ? wallet.metadata.privyWalletId : null);
+      const privyWalletId = rawPrivyWalletId || null;
+      const custodyType = privyWalletId
+        ? 'SERVER_CUSTODY'
+        : (typeof wallet.metadata?.custodyType === 'string' && wallet.metadata.custodyType) || 'SELF_CUSTODY';
       const metadata = wallet.metadata ? JSON.stringify(wallet.metadata) : null;
 
       await prisma.$executeRaw`
@@ -358,12 +415,11 @@ export class LedgerService {
           chain = EXCLUDED.chain,
           "tokenAddress" = EXCLUDED."tokenAddress",
           "privyWalletId" = COALESCE(EXCLUDED."privyWalletId", "Wallet"."privyWalletId"),
-          "custodyType" = EXCLUDED."custodyType",
+          "custodyType" = CASE WHEN COALESCE(EXCLUDED."privyWalletId", "Wallet"."privyWalletId") IS NOT NULL THEN 'SERVER_CUSTODY' ELSE EXCLUDED."custodyType" END,
           metadata = COALESCE(EXCLUDED.metadata, "Wallet".metadata)
       `;
-      console.log(`[LedgerService] 🐘 Wallet ${wallet.chain}:${wallet.address.slice(0, 10)}... saved directly to Neon DB for ${userId}.`);
     } catch (err: any) {
-      console.warn(`[LedgerService] ⚠️ Sync wallet ${wallet.address} to Neon DB error:`, err?.message);
+      console.warn(`[LedgerService] Sync wallet ${wallet.address} to DB error:`, err?.message);
     }
   }
 
@@ -372,8 +428,6 @@ export class LedgerService {
     const cleanPhone = phoneNumber?.trim();
     const cleanPrivy = privyUserId?.trim();
 
-    // Check if user already exists (by ID first, then by identifier)
-    // Never overwrite existing status, role, email, or phoneNumber.
     const existing = this.users.get(userId) || this.findUserByPrivyOrEmail(cleanPrivy, cleanEmail, cleanPhone);
     if (existing) {
       if (cleanEmail && !existing.email) existing.email = cleanEmail;
@@ -400,7 +454,6 @@ export class LedgerService {
     this.virtualAccounts.set(userId, []);
 
     void this.syncUserToDb(user);
-
     return user;
   }
 
@@ -414,6 +467,7 @@ export class LedgerService {
     const cleanPhone = phoneNumber ? phoneNumber.trim() : undefined;
 
     for (const user of this.users.values()) {
+      if (user.status === 'DELETED') continue;
       if (cleanPrivy && user.privyUserId && user.privyUserId.trim().toLowerCase() === cleanPrivy) {
         return user;
       }
@@ -427,27 +481,14 @@ export class LedgerService {
     return undefined;
   }
 
-  /**
-   * Async variant of findUserByPrivyOrEmail with a DB fallback.
-   *
-   * Root cause of the duplicate-account bug:
-   *   syncFromDatabase() is async — if a login request arrives before it finishes
-   *   (e.g. server just restarted), the in-memory map is empty → user not found
-   *   → new usr_${Date.now()} created → duplicate account with new wallets.
-   *
-   * This method solves it by querying the DB directly when the in-memory map misses.
-   * It also re-hydrates the in-memory cache so subsequent calls are fast.
-   */
   public async findOrFetchUserByIdentifier(
     privyUserId?: string,
     email?: string,
     phoneNumber?: string
   ): Promise<UserRecord | undefined> {
-    // Fast path: check in-memory cache first
     const inMemory = this.findUserByPrivyOrEmail(privyUserId, email, phoneNumber);
     if (inMemory) return inMemory;
 
-    // DB fallback — handles race condition where syncFromDatabase hasn't completed yet
     try {
       const cleanEmail = email?.trim().toLowerCase();
       const cleanPrivy = privyUserId?.trim();
@@ -461,84 +502,77 @@ export class LedgerService {
       if (orFilters.length === 0) return undefined;
 
       const dbUser = await prisma.user.findFirst({
-        where: { OR: orFilters },
-        include: { wallets: true, virtualAccounts: true }
+        where: {
+          status: { not: 'DELETED' },
+          OR: orFilters,
+        },
+        include: { wallets: true, virtualAccounts: true, balanceAccounts: true }
       });
 
       if (!dbUser) return undefined;
 
-      console.log(`[LedgerService] 🔁 DB fallback hit for ${cleanEmail || cleanPrivy || cleanPhone} — re-hydrating in-memory cache.`);
-
-      // Hydrate in-memory cache from DB record so subsequent requests are fast
-      const userRec: UserRecord = {
-        id: dbUser.id,
-        privyUserId: dbUser.privyUserId || undefined,
-        phoneNumber: dbUser.phoneNumber || undefined,
-        email: dbUser.email || undefined,
-        fullName: dbUser.fullName || undefined,
-        username: dbUser.username || undefined,
-        avatarUrl: dbUser.avatarUrl || undefined,
-        role: dbUser.role || 'USER',
-        passwordHash: dbUser.passwordHash || undefined,
-        status: dbUser.status || 'ACTIVE',
-        pinHash: dbUser.pinHash || undefined,
-        expoPushToken: dbUser.expoPushToken || undefined,
-        kycStatus: dbUser.kycStatus as KYCStatus,
-        kycTier: dbUser.kycTier as KYCTier,
-        wallets: (dbUser.wallets || []).map((w: any) => ({
-          chain: w.chain,
-          address: w.address,
-          metadata: {
-            ...(w.privyWalletId ? { privyWalletId: w.privyWalletId } : {}),
-            ...(w.metadata ? (() => { try { return JSON.parse(w.metadata); } catch { return {}; } })() : {})
-          }
-        }))
-      };
-
-      this.users.set(dbUser.id, userRec);
-
-      // Also restore virtual accounts
-      if (dbUser.virtualAccounts && dbUser.virtualAccounts.length > 0) {
-        this.virtualAccounts.set(
-          dbUser.id,
-          dbUser.virtualAccounts.map((va: any) => ({
-            accountNumber: va.accountNumber,
-            accountName: va.accountName,
-            bankName: va.bankName,
-            bankCode: va.bankCode,
-            currency: va.currency,
-            provider: va.provider
-          }))
-        );
+      const hydrated = this.hydrateDbUser(dbUser);
+      const hasUsdcAccount = dbUser.balanceAccounts?.some((b) => String(b.asset).toUpperCase() === 'USDC');
+      if (!hasUsdcAccount) {
+        const fallbackBal = await this.latestLedgerBalance(dbUser.id).catch(() => 0);
+        this.ledger.set(dbUser.id, fallbackBal);
       }
 
-      // Restore balance from DB
-      try {
-        const rawEntries: any[] = await prisma.$queryRaw`
-          SELECT "resultingBalanceUSDC" FROM "LedgerEntry"
-          WHERE "userId" = ${dbUser.id}
-          ORDER BY "createdAt" DESC
-          LIMIT 1
-        `;
-        if (rawEntries.length > 0) {
-          this.ledger.set(dbUser.id, Number(rawEntries[0].resultingBalanceUSDC));
-        }
-      } catch {
-        // Non-fatal: balance will be 0 until syncFromDatabase completes
-      }
-
-      return userRec;
+      return hydrated;
     } catch (err: any) {
       console.warn('[LedgerService] DB fallback lookup error:', err?.message || err);
       return undefined;
     }
   }
 
-  public updateUserKYC(userId: string, status: KYCStatus, tier: KYCTier, kycMethod?: string): void {
+  /**
+   * Look up a recipient by handle (userId, @username, email, or phoneNumber).
+   * Strictly DB-backed — NEVER auto-creates ghost users.
+   */
+  public async findUserByHandleAsync(handle: string): Promise<UserRecord | undefined> {
+    const trimmed = String(handle || '').trim();
+    if (!trimmed) return undefined;
+    const normalizedHandle = trimmed.startsWith('@') ? trimmed.slice(1).trim() : trimmed;
+    const lower = normalizedHandle.toLowerCase();
+
+    const byId = await this.getUserAsync(normalizedHandle);
+    if (byId && byId.status !== 'DELETED') return byId;
+
+    const byContact = await this.findOrFetchUserByIdentifier(undefined, lower, normalizedHandle);
+    if (byContact && byContact.status !== 'DELETED') return byContact;
+
+    try {
+      const dbUser = await prisma.user.findFirst({
+        where: {
+          status: { not: 'DELETED' },
+          OR: [
+            { username: { equals: normalizedHandle, mode: 'insensitive' } },
+            { email: { equals: lower, mode: 'insensitive' } },
+            { phoneNumber: normalizedHandle },
+          ],
+        },
+        include: { wallets: true, virtualAccounts: true, balanceAccounts: true },
+      });
+      if (!dbUser) return undefined;
+      return this.hydrateDbUser(dbUser);
+    } catch (err: any) {
+      console.warn('[LedgerService] findUserByHandleAsync error:', err?.message || err);
+      return undefined;
+    }
+  }
+
+  public updateUserKYC(
+    userId: string,
+    status: KYCStatus,
+    tier: KYCTier,
+    kycMethod?: string,
+    kycRejectionReason?: string | null
+  ): void {
     const user = this.users.get(userId) || { id: userId, kycStatus: status, kycTier: tier, kycMethod };
     user.kycStatus = status;
     user.kycTier = tier;
     if (kycMethod) user.kycMethod = kycMethod;
+    if (kycRejectionReason !== undefined) user.kycRejectionReason = kycRejectionReason;
     this.users.set(userId, user);
     void this.syncUserToDb(user);
   }
@@ -550,7 +584,22 @@ export class LedgerService {
     void this.syncUserToDb(user);
   }
 
-  public updateUserProfile(userId: string, data: { fullName?: string; firstName?: string; lastName?: string; username?: string; dob?: string; avatarUrl?: string; profileCompleted?: boolean }): UserRecord {
+  public async setUserPinAsync(userId: string, pin: string): Promise<void> {
+    const user =
+      (await this.getUserAsync(userId)) || {
+        id: userId,
+        kycStatus: KYCStatus.NOT_STARTED,
+        kycTier: KYCTier.UNVERIFIED,
+      };
+    user.pinHash = await hashPinAsync(pin);
+    this.users.set(userId, user);
+    await this.syncUserToDb(user, true);
+  }
+
+  public updateUserProfile(
+    userId: string,
+    data: { fullName?: string; firstName?: string; lastName?: string; username?: string; dob?: string; avatarUrl?: string; profileCompleted?: boolean }
+  ): UserRecord {
     const user = this.users.get(userId) || { id: userId, kycStatus: KYCStatus.NOT_STARTED, kycTier: KYCTier.UNVERIFIED };
     if (data.fullName !== undefined) user.fullName = data.fullName;
     if (data.firstName !== undefined) user.firstName = data.firstName;
@@ -567,56 +616,38 @@ export class LedgerService {
     return user;
   }
 
+  /**
+   * Soft-deletes a user account while preserving immutable financial ledger,
+   * deposit, withdrawal, and spend audit records for AML/regulatory compliance.
+   * Anonymizes PII and purges all in-memory caches.
+   */
   public async deleteUser(userId: string): Promise<boolean> {
-    // 1. Purge from in-memory users map
     this.users.delete(userId);
+    this.ledger.delete(userId);
+    this.virtualAccounts.delete(userId);
+    this.notifications.delete(userId);
 
-    // 2. Cascade delete all child database records in an atomic Prisma transaction
-    try {
-      await prisma.$transaction([
-        prisma.balanceAccount.deleteMany({ where: { userId } }),
-        prisma.ledgerEntry.deleteMany({ where: { userId } }),
-        prisma.wallet.deleteMany({ where: { userId } }),
-        prisma.deposit.deleteMany({ where: { userId } }),
-        prisma.withdrawal.deleteMany({ where: { userId } }),
-        prisma.spendTransaction.deleteMany({ where: { userId } }),
-        prisma.notification.deleteMany({ where: { userId } }),
-        prisma.virtualAccount.deleteMany({ where: { userId } }),
-        prisma.spendLimitEntry.deleteMany({ where: { userId } }),
-        prisma.spendLimitWindow.deleteMany({ where: { userId } }),
-        prisma.transfer.deleteMany({ where: { userId } }),
-        prisma.transferMetadata.deleteMany({ where: { userId } }),
-        prisma.referral.deleteMany({ where: { OR: [{ referrerId: userId }, { inviteeId: userId }] } }),
-        prisma.referralCode.deleteMany({ where: { userId } }),
-        prisma.user.delete({ where: { id: userId } })
-      ]);
-      console.log(`[LedgerService] 🗑️ User ${userId} and all related records completely purged.`);
-      return true;
-    } catch (err: any) {
-      console.error(`[LedgerService] Transaction delete failed for ${userId}, trying fallback:`, err?.message || err);
-      try {
-        await prisma.$executeRaw`DELETE FROM "BalanceAccount" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "LedgerEntry" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "Wallet" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "Deposit" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "Withdrawal" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "SpendTransaction" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "Notification" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "VirtualAccount" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "SpendLimitEntry" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "SpendLimitWindow" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "Transfer" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "TransferMetadata" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "Referral" WHERE "referrerId" = ${userId} OR "inviteeId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "ReferralCode" WHERE "userId" = ${userId}`;
-        await prisma.$executeRaw`DELETE FROM "User" WHERE id = ${userId}`;
-        console.log(`[LedgerService] 🗑️ User ${userId} completely purged via raw SQL.`);
-        return true;
-      } catch (rawErr: any) {
-        console.error(`[LedgerService] Raw SQL delete failed for ${userId}:`, rawErr?.message || rawErr);
-        throw rawErr;
-      }
-    }
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        status: 'DELETED',
+        email: null,
+        phoneNumber: null,
+        privyUserId: null,
+        fullName: 'Deleted User',
+        username: null,
+        avatarUrl: null,
+        pinHash: null,
+        passwordHash: null,
+        expoPushToken: null,
+        kycBvnHash: null,
+        kycNinHash: null,
+        kycRejectionReason: null,
+      },
+    });
+
+    console.log(`[LedgerService] Soft-deleted user ${userId} (PII anonymized, financial audit trail preserved).`);
+    return true;
   }
 
   public registerAdminUser(userId: string, email: string, passwordHash?: string, fullName?: string): UserRecord {
@@ -722,6 +753,17 @@ export class LedgerService {
     return all[asset] || 0;
   }
 
+  private async getTxUsdcBalance(tx: any, userId: string): Promise<number> {
+    const usdcRows: any[] = await tx.$queryRaw`
+      SELECT "availableUSDC"
+      FROM "BalanceAccount"
+      WHERE "userId" = ${userId} AND asset = 'USDC'
+      LIMIT 1
+    `;
+    if (usdcRows.length > 0) return Number(usdcRows[0].availableUSDC || 0);
+    return this.ledger.get(userId) || 0;
+  }
+
   public async debitAssetAsync(
     userId: string,
     asset: WalletAssetCode,
@@ -729,34 +771,65 @@ export class LedgerService {
     referenceId: string,
     metadata?: Record<string, unknown>
   ): Promise<{ success: boolean; newBalance: number; error?: string }> {
-    const cleanAmount = Math.round(amount * 100) / 100;
-    if (!(cleanAmount > 0)) return { success: false, newBalance: 0, error: 'Amount must be greater than zero' };
+    const cleanAmount = roundAssetAmount(amount, asset);
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      return { success: false, newBalance: 0, error: 'Amount must be greater than zero' };
+    }
 
-    return prisma.$transaction(async (tx) => {
-      const existing = await tx.balanceAccount.findUnique({
-        where: { userId_asset: { userId, asset } },
-      });
-      const current = Number(existing?.availableUSDC ?? 0);
+    const txResult = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
+        VALUES (gen_random_uuid(), ${userId}, ${asset}, 0, 0, 0, NOW(), NOW())
+        ON CONFLICT ("userId", asset) DO NOTHING
+      `;
+
+      const rows: any[] = await tx.$queryRaw`
+        SELECT "availableUSDC"
+        FROM "BalanceAccount"
+        WHERE "userId" = ${userId} AND asset = ${asset}
+        FOR UPDATE
+      `;
+      const current = rows.length ? Number(rows[0].availableUSDC) : 0;
       if (current + 1e-9 < cleanAmount) {
-        return { success: false, newBalance: current, error: `Insufficient ${asset} balance` };
+        return { success: false as const, newBalance: current, error: `Insufficient ${asset} balance` };
       }
-      const next = Math.max(0, Math.round((current - cleanAmount) * 100) / 100);
-      await tx.balanceAccount.upsert({
-        where: { userId_asset: { userId, asset } },
-        update: { availableUSDC: next, version: { increment: 1 } },
-        create: { userId, asset, availableUSDC: next, reservedUSDC: 0 },
-      });
-      if (asset === 'USDC') this.ledger.set(userId, next);
-      await this.createLedgerEntry({
-        userId,
-        type: `${asset}_DEBIT`,
-        amountUSDC: -cleanAmount,
-        resultingBalanceUSDC: next,
-        referenceId,
-        metadata: JSON.stringify({ asset, ...(metadata || {}) }),
-      });
-      return { success: true, newBalance: next };
+
+      const next = Math.max(0, roundAssetAmount(current - cleanAmount, asset));
+      await tx.$executeRaw`
+        UPDATE "BalanceAccount"
+        SET "availableUSDC" = ${next}, version = version + 1, "updatedAt" = NOW()
+        WHERE "userId" = ${userId} AND asset = ${asset}
+      `;
+
+      const resultingUsdcBalance = asset === 'USDC' ? next : await this.getTxUsdcBalance(tx, userId);
+
+      await this.createLedgerEntry(
+        {
+          userId,
+          type: `${asset}_DEBIT`,
+          amountUSDC: asset === 'USDC' ? -cleanAmount : 0,
+          resultingBalanceUSDC: resultingUsdcBalance,
+          referenceId,
+          metadata: JSON.stringify({
+            asset,
+            assetAmount: -cleanAmount,
+            resultingAssetBalance: next,
+            ...(metadata || {}),
+          }),
+        },
+        tx
+      );
+
+      return { success: true as const, newBalance: next, resultingUsdcBalance };
     });
+
+    if (txResult.success && asset === 'USDC') {
+      this.ledger.set(userId, txResult.newBalance);
+    }
+
+    return txResult.success
+      ? { success: true, newBalance: txResult.newBalance }
+      : { success: false, newBalance: txResult.newBalance, error: txResult.error };
   }
 
   public async creditAssetAsync(
@@ -766,31 +839,70 @@ export class LedgerService {
     referenceId: string,
     metadata?: Record<string, unknown>
   ): Promise<number> {
-    const cleanAmount = Math.round(amount * 100) / 100;
-    if (!(cleanAmount > 0)) return this.getAssetBalanceAsync(userId, asset);
+    const cleanAmount = roundAssetAmount(amount, asset);
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      return this.getAssetBalanceAsync(userId, asset);
+    }
 
-    return prisma.$transaction(async (tx) => {
-      const existing = await tx.balanceAccount.findUnique({
-        where: { userId_asset: { userId, asset } },
-      });
-      const current = Number(existing?.availableUSDC ?? 0);
-      const next = Math.round((current + cleanAmount) * 100) / 100;
-      await tx.balanceAccount.upsert({
-        where: { userId_asset: { userId, asset } },
-        update: { availableUSDC: next, version: { increment: 1 } },
-        create: { userId, asset, availableUSDC: next, reservedUSDC: 0 },
-      });
-      if (asset === 'USDC') this.ledger.set(userId, next);
-      await this.createLedgerEntry({
-        userId,
-        type: `${asset}_CREDIT`,
-        amountUSDC: cleanAmount,
-        resultingBalanceUSDC: next,
-        referenceId,
-        metadata: JSON.stringify({ asset, ...(metadata || {}) }),
-      });
+    const result = await prisma.$transaction(async (tx) => {
+      const entryType = `${asset}_CREDIT`;
+      const existingEntry: any[] = await tx.$queryRaw`
+        SELECT id FROM "LedgerEntry"
+        WHERE type = ${entryType} AND "referenceId" = ${referenceId}
+        LIMIT 1
+      `;
+
+      await tx.$executeRaw`
+        INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
+        VALUES (gen_random_uuid(), ${userId}, ${asset}, 0, 0, 0, NOW(), NOW())
+        ON CONFLICT ("userId", asset) DO NOTHING
+      `;
+
+      const rows: any[] = await tx.$queryRaw`
+        SELECT "availableUSDC"
+        FROM "BalanceAccount"
+        WHERE "userId" = ${userId} AND asset = ${asset}
+        FOR UPDATE
+      `;
+      const current = rows.length ? Number(rows[0].availableUSDC) : 0;
+
+      if (existingEntry.length > 0) {
+        return current;
+      }
+
+      const next = roundAssetAmount(current + cleanAmount, asset);
+      await tx.$executeRaw`
+        UPDATE "BalanceAccount"
+        SET "availableUSDC" = ${next}, version = version + 1, "updatedAt" = NOW()
+        WHERE "userId" = ${userId} AND asset = ${asset}
+      `;
+
+      const resultingUsdcBalance = asset === 'USDC' ? next : await this.getTxUsdcBalance(tx, userId);
+
+      await this.createLedgerEntry(
+        {
+          userId,
+          type: entryType,
+          amountUSDC: asset === 'USDC' ? cleanAmount : 0,
+          resultingBalanceUSDC: resultingUsdcBalance,
+          referenceId,
+          metadata: JSON.stringify({
+            asset,
+            assetAmount: cleanAmount,
+            resultingAssetBalance: next,
+            ...(metadata || {}),
+          }),
+        },
+        tx
+      );
+
       return next;
     });
+
+    if (asset === 'USDC') {
+      this.ledger.set(userId, result);
+    }
+    return result;
   }
 
   public async convertCurrencyAsync(params: {
@@ -803,8 +915,8 @@ export class LedgerService {
     reference: string;
   }): Promise<{ success: boolean; balances?: MultiCurrencyBalances; error?: string }> {
     const { userId, fromAsset, toAsset, rate, reference } = params;
-    const cleanFrom = Math.round(params.fromAmount * 100) / 100;
-    const cleanTo = Math.round(params.toAmount * 100) / 100;
+    const cleanFrom = roundAssetAmount(params.fromAmount, fromAsset);
+    const cleanTo = roundAssetAmount(params.toAmount, toAsset);
     if (!(cleanFrom > 0) || !(cleanTo > 0)) {
       return { success: false, error: 'Conversion amount must be greater than zero' };
     }
@@ -813,67 +925,120 @@ export class LedgerService {
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      const src = await tx.balanceAccount.findUnique({
-        where: { userId_asset: { userId, asset: fromAsset } },
-      });
-      const srcBal = Number(src?.availableUSDC ?? 0);
+      // Lock BalanceAccount rows in deterministic asset order to prevent deadlocks
+      const orderedAssets = [fromAsset, toAsset].sort();
+      for (const a of orderedAssets) {
+        await tx.$executeRaw`
+          INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
+          VALUES (gen_random_uuid(), ${userId}, ${a}, 0, 0, 0, NOW(), NOW())
+          ON CONFLICT ("userId", asset) DO NOTHING
+        `;
+      }
+
+      const lockedRows: Array<{ asset: string; availableUSDC: number }> = await tx.$queryRaw`
+        SELECT asset, "availableUSDC"
+        FROM "BalanceAccount"
+        WHERE "userId" = ${userId} AND asset IN (${orderedAssets[0]}, ${orderedAssets[1]})
+        ORDER BY asset ASC
+        FOR UPDATE
+      `;
+
+      const byAsset = new Map(lockedRows.map((r) => [String(r.asset).toUpperCase(), Number(r.availableUSDC || 0)]));
+      const srcBal = byAsset.get(fromAsset) ?? 0;
       if (srcBal + 1e-9 < cleanFrom) {
         return { ok: false as const, error: `Insufficient ${fromAsset} balance` };
       }
 
-      const nextSrc = Math.max(0, Math.round((srcBal - cleanFrom) * 100) / 100);
-      await tx.balanceAccount.upsert({
-        where: { userId_asset: { userId, asset: fromAsset } },
-        update: { availableUSDC: nextSrc, version: { increment: 1 } },
-        create: { userId, asset: fromAsset, availableUSDC: nextSrc, reservedUSDC: 0 },
-      });
+      const nextSrc = Math.max(0, roundAssetAmount(srcBal - cleanFrom, fromAsset));
+      const dstBal = byAsset.get(toAsset) ?? 0;
+      const nextDst = roundAssetAmount(dstBal + cleanTo, toAsset);
 
-      const dst = await tx.balanceAccount.findUnique({
-        where: { userId_asset: { userId, asset: toAsset } },
-      });
-      const dstBal = Number(dst?.availableUSDC ?? 0);
-      const nextDst = Math.round((dstBal + cleanTo) * 100) / 100;
-      await tx.balanceAccount.upsert({
-        where: { userId_asset: { userId, asset: toAsset } },
-        update: { availableUSDC: nextDst, version: { increment: 1 } },
-        create: { userId, asset: toAsset, availableUSDC: nextDst, reservedUSDC: 0 },
-      });
+      await tx.$executeRaw`
+        UPDATE "BalanceAccount"
+        SET "availableUSDC" = ${nextSrc}, version = version + 1, "updatedAt" = NOW()
+        WHERE "userId" = ${userId} AND asset = ${fromAsset}
+      `;
 
-      if (fromAsset === 'USDC') this.ledger.set(userId, nextSrc);
-      if (toAsset === 'USDC') this.ledger.set(userId, nextDst);
+      await tx.$executeRaw`
+        UPDATE "BalanceAccount"
+        SET "availableUSDC" = ${nextDst}, version = version + 1, "updatedAt" = NOW()
+        WHERE "userId" = ${userId} AND asset = ${toAsset}
+      `;
 
-      return { ok: true as const, nextSrc, nextDst };
+      const resultingUsdcBalance =
+        fromAsset === 'USDC'
+          ? nextSrc
+          : toAsset === 'USDC'
+            ? nextDst
+            : await this.getTxUsdcBalance(tx, userId);
+
+      await this.createLedgerEntry(
+        {
+          userId,
+          type: 'FX_CONVERT',
+          amountUSDC: fromAsset === 'USDC' ? -cleanFrom : toAsset === 'USDC' ? cleanTo : 0,
+          resultingBalanceUSDC: resultingUsdcBalance,
+          referenceId: reference,
+          metadata: JSON.stringify({
+            asset: fromAsset,
+            fromAsset,
+            toAsset,
+            fromAmount: cleanFrom,
+            toAmount: cleanTo,
+            rate,
+            resultingFromBalance: nextSrc,
+            resultingToBalance: nextDst,
+          }),
+        },
+        tx
+      );
+
+      return { ok: true as const, nextSrc, nextDst, resultingUsdcBalance };
     });
 
     if (!result.ok) {
       return { success: false, error: result.error };
     }
 
-    await this.createLedgerEntry({
-      userId,
-      type: 'FX_CONVERT',
-      amountUSDC: fromAsset === 'USDC' ? -cleanFrom : toAsset === 'USDC' ? cleanTo : 0,
-      resultingBalanceUSDC: await this.getBalanceAsync(userId),
-      referenceId: reference,
-      metadata: JSON.stringify({ fromAsset, toAsset, fromAmount: cleanFrom, toAmount: cleanTo, rate }),
-    });
-
+    this.ledger.set(userId, result.resultingUsdcBalance);
     const balances = await this.getMultiCurrencyBalancesAsync(userId);
     return { success: true, balances };
   }
 
-  public setBalance(userId: string, newBalance: number): void {
-    this.ledger.set(userId, newBalance);
-    void this.ensureBalanceAccount(userId, newBalance).catch((err) =>
+  public setBalance(userId: string, newBalance: number, persist = true): void {
+    const clean = roundAssetAmount(newBalance, 'USDC');
+    this.ledger.set(userId, clean);
+    if (!persist) return;
+    void prisma.$executeRaw`
+      INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
+      SELECT gen_random_uuid(), id, 'USDC', ${clean}, 0, 1, NOW(), NOW()
+      FROM "User"
+      WHERE id = ${userId}
+      ON CONFLICT ("userId", asset) DO UPDATE SET
+        "availableUSDC" = EXCLUDED."availableUSDC",
+        version = "BalanceAccount".version + 1,
+        "updatedAt" = NOW()
+    `.catch((err) =>
       console.warn('[LedgerService] BalanceAccount sync warning:', err?.message || err)
     );
   }
 
   private async latestLedgerBalance(userId: string): Promise<number> {
+    const acctRows: any[] = await prisma.$queryRaw`
+      SELECT "availableUSDC"
+      FROM "BalanceAccount"
+      WHERE "userId" = ${userId} AND asset = 'USDC'
+      LIMIT 1
+    `;
+    if (acctRows.length > 0) {
+      return Number(acctRows[0].availableUSDC || 0);
+    }
+
     const rows: any[] = await prisma.$queryRaw`
       SELECT "resultingBalanceUSDC"
       FROM "LedgerEntry"
       WHERE "userId" = ${userId}
+        AND type = ANY(${USDC_LEDGER_TYPES})
       ORDER BY "createdAt" DESC
       LIMIT 1
     `;
@@ -893,7 +1058,7 @@ export class LedgerService {
       return balance;
     }
 
-    const initialBalance = seedBalance ?? await this.latestLedgerBalance(userId);
+    const initialBalance = seedBalance ?? (await this.latestLedgerBalance(userId));
     const inserted = await prisma.$executeRaw`
       INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
       SELECT gen_random_uuid(), id, 'USDC', ${initialBalance}, 0, 0, NOW(), NOW()
@@ -915,7 +1080,8 @@ export class LedgerService {
     metadata?: Record<string, any>;
     dailyLimit?: { amountNGN: number; limitNGN: number; sourceType?: string; metadata?: Record<string, any> };
   }): Promise<number> {
-    const { userId, amountUSDC, reference, type, metadata, dailyLimit } = params;
+    const { userId, reference, type, metadata, dailyLimit } = params;
+    const amountUSDC = roundAssetAmount(params.amountUSDC, 'USDC');
     if (!Number.isFinite(amountUSDC) || amountUSDC <= 0) {
       throw new Error('Debit amount must be positive');
     }
@@ -925,6 +1091,7 @@ export class LedgerService {
         SELECT "resultingBalanceUSDC"
         FROM "LedgerEntry"
         WHERE "userId" = ${userId}
+          AND type = ANY(${USDC_LEDGER_TYPES})
         ORDER BY "createdAt" DESC
         LIMIT 1
       `;
@@ -943,7 +1110,7 @@ export class LedgerService {
         FOR UPDATE
       `;
       const current = rows.length ? Number(rows[0].availableUSDC) : 0;
-      if (current < amountUSDC) {
+      if (current + 1e-9 < amountUSDC) {
         throw new Error(`INSUFFICIENT_BALANCE:${current}`);
       }
 
@@ -976,7 +1143,7 @@ export class LedgerService {
         }
       }
 
-      const next = current - amountUSDC;
+      const next = Math.max(0, roundAssetAmount(current - amountUSDC, 'USDC'));
 
       await tx.$executeRaw`
         UPDATE "BalanceAccount"
@@ -986,7 +1153,7 @@ export class LedgerService {
 
       await tx.$executeRaw`
         INSERT INTO "LedgerEntry" (id, "userId", type, "amountUSDC", "resultingBalanceUSDC", "referenceId", metadata, "createdAt")
-        VALUES (gen_random_uuid(), ${userId}, ${type}, ${amountUSDC}, ${next}, ${reference}, ${metadata ? JSON.stringify(metadata) : null}, NOW())
+        VALUES (gen_random_uuid(), ${userId}, ${type}, ${amountUSDC}, ${next}, ${reference}, ${metadata ? JSON.stringify({ asset: 'USDC', ...metadata }) : null}, NOW())
         ON CONFLICT (type, "referenceId") DO NOTHING
       `;
 
@@ -1019,6 +1186,183 @@ export class LedgerService {
     return newBalance;
   }
 
+  /**
+   * Executes an inter-app P2P USDC transfer atomically in ONE single DB transaction:
+   * locks both BalanceAccount rows in deterministic order, enforces sender daily limit,
+   * debits sender, credits recipient, and inserts both LedgerEntry records.
+   */
+  public async transferBetweenUsersAtomic(params: {
+    fromUserId: string;
+    toUserId: string;
+    amountUSDC: number;
+    reference: string;
+    toHandle: string;
+    exchangeRateNGN: number;
+    dailyLimit: { amountNGN: number; limitNGN: number; sourceType?: string };
+  }): Promise<{ newSenderBalance: number; newRecipientBalance: number }> {
+    const { fromUserId, toUserId, reference, toHandle, exchangeRateNGN, dailyLimit } = params;
+    const amountUSDC = roundAssetAmount(params.amountUSDC, 'USDC');
+    if (!Number.isFinite(amountUSDC) || amountUSDC <= 0) {
+      throw new Error('Transfer amount must be positive');
+    }
+    if (fromUserId === toUserId) {
+      throw new Error('SELF_TRANSFER_BLOCKED');
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const orderedUsers = [fromUserId, toUserId].sort();
+      for (const uid of orderedUsers) {
+        await tx.$executeRaw`
+          INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
+          VALUES (gen_random_uuid(), ${uid}, 'USDC', 0, 0, 0, NOW(), NOW())
+          ON CONFLICT ("userId", asset) DO NOTHING
+        `;
+      }
+
+      const lockedRows: Array<{ userId: string; availableUSDC: number }> = await tx.$queryRaw`
+        SELECT "userId", "availableUSDC"
+        FROM "BalanceAccount"
+        WHERE asset = 'USDC' AND "userId" IN (${orderedUsers[0]}, ${orderedUsers[1]})
+        ORDER BY "userId" ASC
+        FOR UPDATE
+      `;
+
+      const balMap = new Map(lockedRows.map((r) => [r.userId, Number(r.availableUSDC || 0)]));
+      const senderBal = balMap.get(fromUserId) ?? 0;
+      if (senderBal + 1e-9 < amountUSDC) {
+        throw new Error(`INSUFFICIENT_BALANCE:${senderBal}`);
+      }
+
+      // Enforce daily limit atomically inside same tx
+      const amountNGN = Math.max(0, Math.floor(dailyLimit.amountNGN));
+      const limitNGN = Math.max(0, Math.floor(dailyLimit.limitNGN));
+      await tx.$executeRaw`
+        INSERT INTO "SpendLimitWindow" (id, "userId", "spentDate", "createdAt", "updatedAt")
+        VALUES (gen_random_uuid(), ${fromUserId}, date_trunc('day', NOW()), NOW(), NOW())
+        ON CONFLICT ("userId", "spentDate") DO UPDATE SET "updatedAt" = "SpendLimitWindow"."updatedAt"
+      `;
+      await tx.$queryRaw`
+        SELECT id
+        FROM "SpendLimitWindow"
+        WHERE "userId" = ${fromUserId} AND "spentDate" = date_trunc('day', NOW())
+        FOR UPDATE
+      `;
+      const spentRows: any[] = await tx.$queryRaw`
+        SELECT COALESCE(SUM("amountNGN"), 0) AS "spentTodayNGN"
+        FROM "SpendLimitEntry"
+        WHERE "userId" = ${fromUserId}
+          AND "spentDate" = date_trunc('day', NOW())
+          AND status = 'APPLIED'
+      `;
+      const spentTodayNGN = spentRows.length ? Math.floor(Number(spentRows[0].spentTodayNGN || 0)) : 0;
+      if (limitNGN <= 0 || spentTodayNGN + amountNGN > limitNGN) {
+        throw new Error(`DAILY_LIMIT_EXCEEDED:${spentTodayNGN}:${limitNGN}:${amountNGN}`);
+      }
+
+      const nextSenderBal = Math.max(0, roundAssetAmount(senderBal - amountUSDC, 'USDC'));
+      const recipientBal = balMap.get(toUserId) ?? 0;
+      const nextRecipientBal = roundAssetAmount(recipientBal + amountUSDC, 'USDC');
+
+      await tx.$executeRaw`
+        UPDATE "BalanceAccount"
+        SET "availableUSDC" = ${nextSenderBal}, version = version + 1, "updatedAt" = NOW()
+        WHERE "userId" = ${fromUserId} AND asset = 'USDC'
+      `;
+      await tx.$executeRaw`
+        UPDATE "BalanceAccount"
+        SET "availableUSDC" = ${nextRecipientBal}, version = version + 1, "updatedAt" = NOW()
+        WHERE "userId" = ${toUserId} AND asset = 'USDC'
+      `;
+
+      await tx.$executeRaw`
+        INSERT INTO "LedgerEntry" (id, "userId", type, "amountUSDC", "resultingBalanceUSDC", "referenceId", metadata, "createdAt")
+        VALUES (
+          gen_random_uuid(),
+          ${fromUserId},
+          'SPEND_DEBIT',
+          ${amountUSDC},
+          ${nextSenderBal},
+          ${reference},
+          ${JSON.stringify({
+            asset: 'USDC',
+            type: 'SPEND_INTER_APP',
+            title: `Transfer to ${toHandle}`,
+            subtitle: 'Kudi Inter-App Transfer',
+            toUserId,
+            amountNGN,
+            exchangeRateNGN,
+          })},
+          NOW()
+        )
+        ON CONFLICT (type, "referenceId") DO NOTHING
+      `;
+
+      await tx.$executeRaw`
+        INSERT INTO "LedgerEntry" (id, "userId", type, "amountUSDC", "resultingBalanceUSDC", "referenceId", metadata, "createdAt")
+        VALUES (
+          gen_random_uuid(),
+          ${toUserId},
+          'DEPOSIT_CREDIT',
+          ${amountUSDC},
+          ${nextRecipientBal},
+          ${`rec_${reference}`},
+          ${JSON.stringify({
+            asset: 'USDC',
+            type: 'SPEND_INTER_APP_RECEIVED',
+            title: 'Inter-App Transfer Received',
+            subtitle: 'Kudi Transfer',
+            fromUserId,
+          })},
+          NOW()
+        )
+        ON CONFLICT (type, "referenceId") DO NOTHING
+      `;
+
+      await tx.$executeRaw`
+        INSERT INTO "SpendLimitEntry" (
+          id, "userId", reference, "sourceType", "amountUSDC", "amountNGN", "limitNGN", "spentDate", status, metadata, "createdAt", "updatedAt"
+        ) VALUES (
+          gen_random_uuid(),
+          ${fromUserId},
+          ${reference},
+          ${dailyLimit.sourceType || 'INTER_APP_TRANSFER'},
+          ${amountUSDC},
+          ${amountNGN},
+          ${limitNGN},
+          date_trunc('day', NOW()),
+          'APPLIED',
+          ${JSON.stringify({ toUserId, toHandle })},
+          NOW(),
+          NOW()
+        )
+        ON CONFLICT (reference) DO NOTHING
+      `;
+
+      return { newSenderBalance: nextSenderBal, newRecipientBalance: nextRecipientBal };
+    });
+
+    this.ledger.set(fromUserId, result.newSenderBalance);
+    this.ledger.set(toUserId, result.newRecipientBalance);
+
+    // Cache-only in-memory record (DB LedgerEntries already committed atomically above)
+    this.transactions.set(reference, {
+      fromUserId,
+      toUserId,
+      amount: amountUSDC.toFixed(2),
+      currency: 'USDC',
+      reference,
+      timestamp: new Date().toISOString(),
+      metadata: {
+        title: `Transfer to ${toHandle}`,
+        subtitle: 'Kudi Inter-App Transfer',
+        type: 'SPEND_INTER_APP',
+        status: 'CONFIRMED',
+      },
+    });
+
+    return result;
+  }
+
   public async releaseSpendLimitEntry(reference: string, reason: string): Promise<void> {
     await prisma.$executeRaw`
       UPDATE "SpendLimitEntry"
@@ -1031,24 +1375,40 @@ export class LedgerService {
     `;
   }
 
-  public async creditBalanceAtomic(params: {
+  public async creditBalanceAtomicDetailed(params: {
     userId: string;
     amountUSDC: number;
     reference: string;
     type: string;
     metadata?: Record<string, any>;
-  }): Promise<number> {
-    const { userId, amountUSDC, reference, type, metadata } = params;
+  }): Promise<{ newBalance: number; alreadyProcessed: boolean }> {
+    const { userId, reference, type, metadata } = params;
+    const amountUSDC = roundAssetAmount(params.amountUSDC, 'USDC');
     if (!Number.isFinite(amountUSDC) || amountUSDC <= 0) {
       throw new Error('Credit amount must be positive');
     }
 
-    const newBalance = await prisma.$transaction(async (tx) => {
-      // 1. Idempotency check: if this (type, referenceId) was already processed, return current balance
+    const result = await prisma.$transaction(async (tx) => {
       const existingEntry: any[] = await tx.$queryRaw`
         SELECT id FROM "LedgerEntry"
         WHERE type = ${type} AND "referenceId" = ${reference}
         LIMIT 1
+      `;
+
+      const latestRows: any[] = await tx.$queryRaw`
+        SELECT "resultingBalanceUSDC"
+        FROM "LedgerEntry"
+        WHERE "userId" = ${userId}
+          AND type = ANY(${USDC_LEDGER_TYPES})
+        ORDER BY "createdAt" DESC
+        LIMIT 1
+      `;
+      const initialBalance = latestRows.length ? Number(latestRows[0].resultingBalanceUSDC) : (this.ledger.get(userId) || 0);
+
+      await tx.$executeRaw`
+        INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
+        VALUES (gen_random_uuid(), ${userId}, 'USDC', ${initialBalance}, 0, 0, NOW(), NOW())
+        ON CONFLICT ("userId", asset) DO NOTHING
       `;
 
       const rows: any[] = await tx.$queryRaw`
@@ -1057,43 +1417,30 @@ export class LedgerService {
         WHERE "userId" = ${userId} AND asset = 'USDC'
         FOR UPDATE
       `;
-
-      const latestRows: any[] = await tx.$queryRaw`
-        SELECT "resultingBalanceUSDC"
-        FROM "LedgerEntry"
-        WHERE "userId" = ${userId}
-        ORDER BY "createdAt" DESC
-        LIMIT 1
-      `;
-      const initialBalance = latestRows.length ? Number(latestRows[0].resultingBalanceUSDC) : (this.ledger.get(userId) || 0);
       const current = rows.length ? Number(rows[0].availableUSDC) : initialBalance;
 
       if (existingEntry.length > 0) {
         console.log(`[LedgerService] Credit ${type}:${reference} already processed — skipping duplicate credit.`);
-        return current;
+        return { newBalance: current, alreadyProcessed: true };
       }
 
-      // 2. Reversal safety check: if this is a reversal, ensure a matching SPEND_DEBIT exists
+      // Reversal safety check: if this is a reversal, ensure a matching debit exists
       if (type === 'SPEND_REVERSAL' || reference.startsWith('rev_')) {
         const originalRef = reference.replace(/^rev_/, '');
+        const strippedCashoutRef = originalRef.replace(/^CASHOUT_/, '');
         const matchingDebit: any[] = await tx.$queryRaw`
           SELECT id FROM "LedgerEntry"
-          WHERE type = 'SPEND_DEBIT' AND "referenceId" = ${originalRef}
+          WHERE type IN ('SPEND_DEBIT', 'CRYPTO_SEND_DEBIT', 'CASHOUT_CRYPTO')
+            AND ("referenceId" = ${originalRef} OR "referenceId" = ${strippedCashoutRef})
           LIMIT 1
         `;
         if (matchingDebit.length === 0) {
-          console.warn(`[LedgerService] ⚠️ Refusing reversal credit for ${reference}: original SPEND_DEBIT (${originalRef}) was never recorded.`);
-          return current;
+          console.warn(`[LedgerService] Refusing reversal credit for ${reference}: original debit (${originalRef}) was never recorded.`);
+          return { newBalance: current, alreadyProcessed: true };
         }
       }
 
-      await tx.$executeRaw`
-        INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
-        VALUES (gen_random_uuid(), ${userId}, 'USDC', ${initialBalance}, 0, 0, NOW(), NOW())
-        ON CONFLICT ("userId", asset) DO NOTHING
-      `;
-
-      const next = current + amountUSDC;
+      const next = roundAssetAmount(current + amountUSDC, 'USDC');
 
       await tx.$executeRaw`
         UPDATE "BalanceAccount"
@@ -1103,120 +1450,222 @@ export class LedgerService {
 
       await tx.$executeRaw`
         INSERT INTO "LedgerEntry" (id, "userId", type, "amountUSDC", "resultingBalanceUSDC", "referenceId", metadata, "createdAt")
-        VALUES (gen_random_uuid(), ${userId}, ${type}, ${amountUSDC}, ${next}, ${reference}, ${metadata ? JSON.stringify(metadata) : null}, NOW())
+        VALUES (gen_random_uuid(), ${userId}, ${type}, ${amountUSDC}, ${next}, ${reference}, ${metadata ? JSON.stringify({ asset: 'USDC', ...metadata }) : null}, NOW())
         ON CONFLICT (type, "referenceId") DO NOTHING
       `;
 
-      return next;
+      return { newBalance: next, alreadyProcessed: false };
     });
 
-    this.ledger.set(userId, newBalance);
-    return newBalance;
+    this.ledger.set(userId, result.newBalance);
+    return result;
   }
 
-  public recordSpend(reference: string, record: any): void {
-    this.spends.set(reference, record);
+  public async creditBalanceAtomic(params: {
+    userId: string;
+    amountUSDC: number;
+    reference: string;
+    type: string;
+    metadata?: Record<string, any>;
+  }): Promise<number> {
+    const res = await this.creditBalanceAtomicDetailed(params);
+    return res.newBalance;
+  }
 
-    prisma.spendTransaction.upsert({
-      where: { reference },
-      update: {
-        status: record.status || 'PENDING',
-        payoutProvider: record.payoutProvider || undefined,
-        providerReference: record.providerReference || undefined
-      },
-      create: {
+  public async recordSpend(reference: string, record: any): Promise<void> {
+    const normalizedStatus = String(record.status || 'PENDING').trim().toUpperCase();
+    const normalizedRecord = {
+      ...record,
+      status: normalizedStatus,
+      feeNGN: Number(record.feeNGN) || 0,
+      currency: String(record.currency || 'NGN').toUpperCase(),
+    };
+    this.spends.set(reference, normalizedRecord);
+
+    try {
+      await prisma.spendTransaction.upsert({
+        where: { reference },
+        update: {
+          status: normalizedStatus,
+          feeNGN: normalizedRecord.feeNGN,
+          currency: normalizedRecord.currency,
+          payoutProvider: record.payoutProvider || undefined,
+          providerReference: record.providerReference || undefined
+        },
+        create: {
+          userId: record.userId,
+          reference,
+          amountUSDC: Number(record.amountUSDC) || 0,
+          exchangeRateNGN: Number(record.exchangeRateNGN) || 0,
+          amountNGN: Number(record.amountNGN) || 0,
+          feeNGN: normalizedRecord.feeNGN,
+          currency: normalizedRecord.currency,
+          recipientBankCode: record.recipientBankCode || '000',
+          recipientAccountNumber: record.recipientAccountNumber || '0000000000',
+          recipientAccountName: record.recipientAccountName || 'Unknown',
+          payoutProvider: record.payoutProvider || 'UNKNOWN',
+          providerReference: record.providerReference || null,
+          status: normalizedStatus
+        }
+      });
+    } catch (err: any) {
+      console.warn('[LedgerService] DB spend transaction record warning:', err?.message);
+    }
+
+    // Ensure SPEND_DEBIT is durably persisted in LedgerEntry (ON CONFLICT DO NOTHING if already written by debitBalanceAtomic)
+    if (normalizedRecord.currency === 'NGN') {
+      const currentBal = this.getBalance(record.userId);
+      await this.createLedgerEntry({
         userId: record.userId,
-        reference,
+        type: 'SPEND_DEBIT',
         amountUSDC: Number(record.amountUSDC) || 0,
-        exchangeRateNGN: Number(record.exchangeRateNGN) || 1585.50,
-        amountNGN: Number(record.amountNGN) || 0,
-        feeNGN: Number(record.feeNGN) || 0,
-        recipientBankCode: record.recipientBankCode || '000',
-        recipientAccountNumber: record.recipientAccountNumber || '0000000000',
-        recipientAccountName: record.recipientAccountName || 'Unknown',
-        payoutProvider: record.payoutProvider || 'UNKNOWN',
-        providerReference: record.providerReference || null,
-        status: record.status || 'PENDING'
-      }
-    }).catch(err => console.warn('[LedgerService] DB spend transaction record warning:', err?.message));
-
-    // Record LedgerEntry debit directly in Neon DB (raw SQL to bypass enum type mismatch)
-    const currentBal = this.getBalance(record.userId);
-    void this.createLedgerEntry({
-      userId: record.userId,
-      type: 'SPEND_DEBIT',
-      amountUSDC: Number(record.amountUSDC) || 0,
-      resultingBalanceUSDC: currentBal,
-      referenceId: reference,
-      metadata: JSON.stringify({
-        title: 'Bank Payout',
-        subtitle: `${record.recipientAccountName || 'Bank Transfer'} (${record.recipientAccountNumber || ''})`,
-        amountNGN: record.amountNGN,
-        exchangeRateNGN: record.exchangeRateNGN,
-        recipientBankCode: record.recipientBankCode
-      })
-    });
+        resultingBalanceUSDC: currentBal,
+        referenceId: reference,
+        metadata: JSON.stringify({
+          asset: 'USDC',
+          title: 'Bank Payout',
+          subtitle: `${record.recipientAccountName || 'Bank Transfer'} (${record.recipientAccountNumber || ''})`,
+          amountNGN: record.amountNGN,
+          feeNGN: normalizedRecord.feeNGN,
+          exchangeRateNGN: record.exchangeRateNGN,
+          recipientBankCode: record.recipientBankCode
+        })
+      });
+    }
   }
 
   public getSpend(reference: string): any {
     return this.spends.get(reference);
   }
 
+  public async getSpendAsync(reference: string): Promise<any | undefined> {
+    const cached = this.spends.get(reference);
+    if (cached) return cached;
+
+    try {
+      const dbSpend = await prisma.spendTransaction.findUnique({ where: { reference } });
+      if (!dbSpend) return undefined;
+      const mapped = {
+        id: dbSpend.id,
+        userId: dbSpend.userId,
+        reference: dbSpend.reference,
+        amountUSDC: Number(dbSpend.amountUSDC).toFixed(2),
+        exchangeRateNGN: Number(dbSpend.exchangeRateNGN),
+        amountNGN: Number(dbSpend.amountNGN),
+        feeNGN: Number(dbSpend.feeNGN),
+        currency: dbSpend.currency || 'NGN',
+        recipientBankCode: dbSpend.recipientBankCode,
+        recipientAccountNumber: dbSpend.recipientAccountNumber,
+        recipientAccountName: dbSpend.recipientAccountName,
+        payoutProvider: dbSpend.payoutProvider,
+        providerReference: dbSpend.providerReference || undefined,
+        status: dbSpend.status,
+        failureReason: dbSpend.failureReason || undefined,
+        timestamp: dbSpend.createdAt.toISOString(),
+      };
+      this.spends.set(reference, mapped);
+      return mapped;
+    } catch (err: any) {
+      console.warn('[LedgerService] getSpendAsync DB lookup error:', err?.message || err);
+      return undefined;
+    }
+  }
+
   public async reverseSpendTransaction(
     reference: string,
     reason: string = 'PAYOUT_FAILED'
   ): Promise<{ reversed: boolean; message: string }> {
-    let spend = this.spends.get(reference);
-
-    if (!spend) {
-      try {
-        const dbSpend = await prisma.spendTransaction.findUnique({
-          where: { reference }
-        });
-        if (dbSpend) {
-          spend = {
-            userId: dbSpend.userId,
-            reference: dbSpend.reference,
-            amountUSDC: String(dbSpend.amountUSDC),
-            amountNGN: dbSpend.amountNGN,
-            status: dbSpend.status
-          };
-          this.spends.set(reference, spend);
-        }
-      } catch (err: any) {
-        console.warn('[LedgerService] Spend lookup error:', err?.message || err);
-      }
-    }
-
-    if (!spend) {
-      return { reversed: false, message: `Spend transaction ${reference} not found` };
-    }
-
-    if (spend.status === 'FAILED' || spend.status === 'REVERSED') {
-      return { reversed: false, message: `Spend transaction ${reference} already marked as ${spend.status}` };
-    }
-
-    spend.status = 'REVERSED';
-    this.spends.set(reference, spend);
+    // Atomically transition SpendTransaction status in Postgres BEFORE refunding balance.
+    // Eliminates duplicate refunds under concurrent webhooks + reconciler polls.
+    let updatedRows: Array<{
+      id: string;
+      userId: string;
+      reference: string;
+      amountUSDC: number;
+      amountNGN: number;
+      currency: string;
+    }> = [];
 
     try {
-      await prisma.spendTransaction.update({
-        where: { reference },
-        data: { status: 'REVERSED' }
-      });
+      updatedRows = await prisma.$queryRaw`
+        UPDATE "SpendTransaction"
+        SET status = 'REVERSED',
+            "failureReason" = ${reason},
+            "updatedAt" = NOW()
+        WHERE reference = ${reference}
+          AND UPPER(status) NOT IN ('REVERSED', 'FAILED')
+        RETURNING id, "userId", reference, "amountUSDC", "amountNGN", COALESCE(currency, 'NGN') AS currency
+      `;
     } catch (err: any) {
-      console.warn('[LedgerService] Failed to update SpendTransaction status:', err?.message || err);
+      console.error('[LedgerService] Atomic SpendTransaction reversal update error:', err?.message || err);
+      return { reversed: false, message: `Database error reversing ${reference}` };
+    }
+
+    if (updatedRows.length === 0) {
+      const existing = await prisma.spendTransaction.findUnique({ where: { reference } }).catch(() => null);
+      if (!existing) {
+        return { reversed: false, message: `Spend transaction ${reference} not found` };
+      }
+      return {
+        reversed: false,
+        message: `Spend transaction ${reference} already marked as ${existing.status}`,
+      };
+    }
+
+    const row = updatedRows[0];
+    const cached = this.spends.get(reference);
+    if (cached) {
+      cached.status = 'REVERSED';
+      cached.failureReason = reason;
+      this.spends.set(reference, cached);
     }
 
     await this.releaseSpendLimitEntry(reference, reason);
 
-    const amountUSDC = Number(spend.amountUSDC) || 0;
-    if (amountUSDC > 0) {
+    const currency = String(row.currency || 'NGN').toUpperCase();
+    const amountUSDC = Number(row.amountUSDC) || 0;
+    const amountFiat = Number(row.amountNGN) || 0;
+
+    if (['USD', 'GBP', 'EUR'].includes(currency) && amountFiat > 0) {
+      await this.creditAssetAsync(
+        row.userId,
+        currency as WalletAssetCode,
+        amountFiat,
+        `rev_${reference}`,
+        {
+          reference,
+          reason,
+          type: 'SPEND_REVERSAL',
+          title: `${currency} Payout Reversal`,
+          subtitle: `Restored to ${currency} Balance (${reason})`,
+        }
+      );
+
+      this.addNotification(
+        row.userId,
+        'Payout Reversed — Balance Restored',
+        `Your payout of ${currency} ${amountFiat.toFixed(2)} was not completed and has been refunded to your ${currency} balance.`,
+        'PAYMENT_FAILED',
+        { reference, reason, currency, amount: amountFiat }
+      );
+
+      void this.getUserPushTokenAsync(row.userId)
+        .then((token) => {
+          if (!token) return;
+          return sendPushNotification(token, 'PAYOUT_REVERSED', {
+            reference,
+            reason,
+            currency,
+            amount: amountFiat,
+          });
+        })
+        .catch(() => {});
+    } else if (amountUSDC > 0) {
       await this.creditBalanceAtomic({
-        userId: spend.userId,
+        userId: row.userId,
         amountUSDC,
         reference: `rev_${reference}`,
-        type: 'DEPOSIT_CREDIT',
+        type: 'SPEND_REVERSAL',
         metadata: {
           reference,
           reason,
@@ -1227,12 +1676,25 @@ export class LedgerService {
       });
 
       this.addNotification(
-        spend.userId,
-        'Payout Reversed — Balance Restored 🔄',
-        `Your payout of ₦${spend.amountNGN || 0} (${amountUSDC.toFixed(2)} USDC) was not completed by the bank and has been refunded to your wallet.`,
+        row.userId,
+        'Payout Reversed — Balance Restored',
+        `Your payout of ₦${amountFiat || 0} (${amountUSDC.toFixed(2)} USDC) was not completed by the bank and has been refunded to your wallet.`,
         'PAYMENT_FAILED',
         { reference, reason, amountUSDC }
       );
+
+      void this.getUserPushTokenAsync(row.userId)
+        .then((token) => {
+          if (!token) return;
+          return sendPushNotification(token, 'PAYOUT_REVERSED', {
+            reference,
+            reason,
+            amountUSDC,
+            amountNGN: amountFiat,
+            currency: 'NGN',
+          });
+        })
+        .catch(() => {});
     }
 
     return { reversed: true, message: `Spend transaction ${reference} reversed and balance refunded` };
@@ -1248,11 +1710,37 @@ export class LedgerService {
     }
 
     try {
-      await prisma.spendTransaction.update({
-        where: { reference },
-        data: { status: 'SUCCESS' }
-      });
-    } catch (err: any) {
+      const updatedRows: Array<{
+        userId: string;
+        amountNGN: number;
+        amountUSDC: number;
+        currency: string;
+        recipientAccountName: string;
+      }> = await prisma.$queryRaw`
+        UPDATE "SpendTransaction"
+        SET status = 'SUCCESS', "updatedAt" = NOW()
+        WHERE reference = ${reference}
+          AND UPPER(status) NOT IN ('SUCCESS', 'REVERSED')
+        RETURNING "userId", "amountNGN", "amountUSDC", COALESCE(currency, 'NGN') AS currency, "recipientAccountName"
+      `;
+
+      if (updatedRows.length > 0) {
+        const row = updatedRows[0];
+        void this.getUserPushTokenAsync(row.userId)
+          .then((token) => {
+            if (!token) return;
+            return sendPushNotification(token, 'SPEND_COMPLETED', {
+              reference,
+              amountNGN: Number(row.amountNGN || 0),
+              amount: Number(row.amountNGN || 0),
+              amountUSDC: Number(row.amountUSDC || 0),
+              currency: row.currency || 'NGN',
+              recipientAccountName: row.recipientAccountName,
+            });
+          })
+          .catch(() => {});
+      }
+    } catch {
       // Ignored if not found
     }
 
@@ -1265,39 +1753,6 @@ export class LedgerService {
       timestamp: record.timestamp || new Date().toISOString()
     };
     this.transactions.set(record.reference, tx);
-
-    // Record LedgerEntry in Neon DB for inter-app transfers
-    if (record.metadata?.type === 'SPEND_INTER_APP') {
-      const amount = Number(record.amount) || 0;
-      const senderBal = this.getBalance(record.fromUserId);
-      void this.createLedgerEntry({
-        userId: record.fromUserId,
-        type: 'SPEND_DEBIT',
-        amountUSDC: amount,
-        resultingBalanceUSDC: senderBal,
-        referenceId: record.reference,
-        metadata: JSON.stringify({
-          title: record.metadata.title || 'Inter-App Transfer',
-          subtitle: record.metadata.subtitle || 'Kudi Transfer',
-          toUserId: record.toUserId
-        })
-      });
-
-      const recipientBal = this.getBalance(record.toUserId);
-      void this.createLedgerEntry({
-        userId: record.toUserId,
-        type: 'DEPOSIT_CREDIT',
-        amountUSDC: amount,
-        resultingBalanceUSDC: recipientBal,
-        referenceId: `rec_${record.reference}`,
-        metadata: JSON.stringify({
-          title: 'Inter-App Transfer Received',
-          subtitle: 'Kudi Transfer',
-          fromUserId: record.fromUserId
-        })
-      });
-    }
-
     return tx;
   }
 
@@ -1318,14 +1773,12 @@ export class LedgerService {
   public async getUserTransactionsAsync(userId: string): Promise<TransactionRecord[]> {
     const mergedMap = new Map<string, TransactionRecord>();
 
-    // 1. Load in-memory transactions
     for (const tx of this.transactions.values()) {
       if (tx.fromUserId === userId || tx.toUserId === userId) {
         mergedMap.set(tx.reference, tx);
       }
     }
 
-    // 2. Load directly from Neon PostgreSQL DB ledger entries
     let dbEntries: Array<{
       referenceId: string;
       type: string;
@@ -1361,20 +1814,16 @@ export class LedgerService {
       }
     }
 
-    // Pass 1: build the map from ledger entries, skipping reversal entries
     for (const entry of dbEntries) {
       if (!mergedMap.has(entry.referenceId)) {
-        let meta: Record<string, any> = {};
-        try {
-          if (entry.metadata) meta = typeof entry.metadata === 'string' ? JSON.parse(entry.metadata) : entry.metadata;
-        } catch {
-          meta = {};
-        }
+        const meta = parseJsonSafe(entry.metadata) || {};
 
         const type = meta.type || entry.type;
-        const isReversal = type === 'CRYPTO_SEND_REVERSAL' || entry.referenceId.startsWith('rev_');
+        const isReversal =
+          type === 'CRYPTO_SEND_REVERSAL' ||
+          type === 'SPEND_REVERSAL' ||
+          entry.referenceId.startsWith('rev_');
 
-        // Reversals are internal accounting — mark the original send FAILED instead
         if (isReversal) {
           const originalRef = entry.referenceId.replace(/^rev_/, '');
           const original = mergedMap.get(originalRef);
@@ -1382,11 +1831,10 @@ export class LedgerService {
             original.metadata = { ...original.metadata, status: 'FAILED' };
             mergedMap.set(originalRef, original);
           }
-          // Do NOT add a separate card for the reversal
           continue;
         }
 
-        const isDeposit = (type === 'DEPOSIT_CREDIT' || type === 'DEPOSIT') && !isReversal;
+        const isDeposit = (type === 'DEPOSIT_CREDIT' || type === 'DEPOSIT' || entry.type.endsWith('_CREDIT')) && !isReversal;
         const isConvert = type === 'FX_CONVERT' || entry.referenceId.startsWith('CONV');
         const isCryptoSend =
           !isConvert &&
@@ -1402,27 +1850,37 @@ export class LedgerService {
           if (!subtitle) subtitle = `${fromAsset} → ${toAsset}`;
         } else {
           if (!title) {
-            if (isDeposit) title = 'USDC Deposit';
+            if (isDeposit) title = `${meta.asset || 'USDC'} Deposit`;
             else if (isCryptoSend) title = `Send to ${(meta.chain || 'solana').toUpperCase()}`;
             else title = 'Bank Payout';
           }
 
           if (!subtitle) {
-            if (isDeposit) subtitle = `${(meta.chain || 'solana').toUpperCase()} Network`;
+            if (isDeposit) subtitle = `${(meta.chain || meta.provider || 'solana').toUpperCase()} Network`;
             else if (isCryptoSend && meta.toAddress) subtitle = `${meta.toAddress.slice(0, 6)}...${meta.toAddress.slice(-4)}`;
             else subtitle = 'Bank Transfer';
           }
         }
 
+        const displayCurrency = isConvert
+          ? String(meta.toAsset || 'USD').toUpperCase()
+          : typeof meta.asset === 'string' && meta.asset !== 'USDC'
+            ? meta.asset.toUpperCase()
+            : meta.chain === 'monad'
+              ? 'AUSD'
+              : 'USDC';
+
+        const displayAmount = isConvert && Number.isFinite(Number(meta.toAmount))
+          ? Number(meta.toAmount)
+          : typeof meta.assetAmount === 'number' && displayCurrency !== 'USDC'
+            ? Math.abs(meta.assetAmount)
+            : entry.amountUSDC;
+
         const txRecord: TransactionRecord = {
           fromUserId: isDeposit ? 'CHAIN_DEPOSIT' : userId,
           toUserId: isDeposit ? userId : isConvert ? 'FX_CONVERT' : (meta.toAddress || 'BANK_PAYOUT'),
-          amount: isConvert && Number.isFinite(Number(meta.toAmount)) ? Number(meta.toAmount) : entry.amountUSDC,
-          currency: isConvert
-            ? String(meta.toAsset || 'USD').toUpperCase()
-            : meta.chain === 'monad'
-              ? 'AUSD'
-              : 'USDC',
+          amount: displayAmount,
+          currency: displayCurrency,
           reference: entry.referenceId,
           timestamp: entry.createdAt.toISOString(),
           metadata: {
@@ -1441,14 +1899,13 @@ export class LedgerService {
       }
     }
 
-    // Pass 2: for any reversal entries, retroactively mark the original send FAILED
     for (const entry of dbEntries) {
-      let meta: Record<string, any> = {};
-      try {
-        if (entry.metadata) meta = typeof entry.metadata === 'string' ? JSON.parse(entry.metadata) : entry.metadata;
-      } catch { meta = {}; }
+      const meta = parseJsonSafe(entry.metadata) || {};
       const type = meta.type || entry.type;
-      const isReversal = type === 'CRYPTO_SEND_REVERSAL' || entry.referenceId.startsWith('rev_');
+      const isReversal =
+        type === 'CRYPTO_SEND_REVERSAL' ||
+        type === 'SPEND_REVERSAL' ||
+        entry.referenceId.startsWith('rev_');
       if (isReversal) {
         const originalRef = entry.referenceId.replace(/^rev_/, '');
         const original = mergedMap.get(originalRef);
@@ -1459,7 +1916,6 @@ export class LedgerService {
       }
     }
 
-    // Pass 3: Enrich transactions with live Withdrawal status & txHash from DB
     try {
       const dbWithdrawals: any[] = await prisma.$queryRaw`
         SELECT reference, status, "txHash"
@@ -1487,64 +1943,69 @@ export class LedgerService {
   }
 
   public async addVirtualAccount(userId: string, va: VirtualAccountRecord): Promise<void> {
+    const metadataObj = {
+      ...(va.metadata || {}),
+      ...(va.railLabel ? { railLabel: va.railLabel } : {}),
+    };
+    const serializedMeta = Object.keys(metadataObj).length > 0 ? JSON.stringify(metadataObj) : null;
+    const bicSwift = va.bicSwift || va.bic || null;
+
+    await prisma.virtualAccount.upsert({
+      where: {
+        provider_accountNumber: {
+          provider: va.provider,
+          accountNumber: va.accountNumber,
+        }
+      },
+      update: {
+        accountName: va.accountName,
+        bankName: va.bankName,
+        bankCode: va.bankCode,
+        currency: va.currency || 'NGN',
+        userId,
+        routingNumber: va.routingNumber ?? null,
+        iban: va.iban ?? null,
+        sortCode: va.sortCode ?? null,
+        bicSwift,
+        bankAddress: va.bankAddress ?? null,
+        metadata: serializedMeta,
+      },
+      create: {
+        userId,
+        accountNumber: va.accountNumber,
+        accountName: va.accountName,
+        bankName: va.bankName,
+        bankCode: va.bankCode,
+        currency: va.currency || 'NGN',
+        provider: va.provider,
+        routingNumber: va.routingNumber ?? null,
+        iban: va.iban ?? null,
+        sortCode: va.sortCode ?? null,
+        bicSwift,
+        bankAddress: va.bankAddress ?? null,
+        metadata: serializedMeta,
+      }
+    });
+
     const existing = this.virtualAccounts.get(userId) || [];
     const filtered = existing.filter(a => !(a.provider === va.provider && a.accountNumber === va.accountNumber));
-    filtered.push(va);
+    filtered.push({
+      ...va,
+      ...(bicSwift ? { bicSwift, bic: bicSwift } : {}),
+      ...(Object.keys(metadataObj).length > 0 ? { metadata: metadataObj } : {}),
+    });
     this.virtualAccounts.set(userId, filtered);
-
-    try {
-      await prisma.virtualAccount.upsert({
-        where: {
-          provider_accountNumber: {
-            provider: va.provider,
-            accountNumber: va.accountNumber,
-          }
-        },
-        update: {
-          accountName: va.accountName,
-          bankName: va.bankName,
-          bankCode: va.bankCode,
-          currency: va.currency || 'NGN',
-          userId,
-        },
-        create: {
-          userId,
-          accountNumber: va.accountNumber,
-          accountName: va.accountName,
-          bankName: va.bankName,
-          bankCode: va.bankCode,
-          currency: va.currency || 'NGN',
-          provider: va.provider,
-        }
-      });
-    } catch (err: any) {
-      console.error('[LedgerService] Failed to upsert virtual account into DB:', err?.message || err);
-      throw err instanceof Error ? err : new Error(String(err));
-    }
   }
 
   public async getUserVirtualAccountsAsync(userId: string): Promise<VirtualAccountRecord[]> {
-    const memAccounts = this.virtualAccounts.get(userId);
-    if (memAccounts && memAccounts.length > 0) {
-      return memAccounts;
-    }
-
     try {
       const dbAccounts = await prisma.virtualAccount.findMany({
-        where: { userId }
+        where: { userId },
+        orderBy: { createdAt: 'desc' }
       });
-      if (dbAccounts.length > 0) {
-        const mapped: VirtualAccountRecord[] = dbAccounts.map(va => ({
-          accountNumber: va.accountNumber,
-          accountName: va.accountName,
-          bankName: va.bankName,
-          bankCode: va.bankCode,
-          currency: va.currency,
-          provider: va.provider
-        }));
-        this.virtualAccounts.set(userId, mapped);
-        return mapped;
-      }
+      const mapped: VirtualAccountRecord[] = dbAccounts.map(mapDbVirtualAccount);
+      this.virtualAccounts.set(userId, mapped);
+      return mapped;
     } catch (err: any) {
       console.warn('[LedgerService] VirtualAccount DB query warning:', err?.message || err);
     }
@@ -1557,7 +2018,10 @@ export class LedgerService {
     return user?.wallets;
   }
 
-  public setUserWallets(userId: string, wallets: Array<{ chain: string; address: string; privyWalletId?: string; metadata?: Record<string, any> }>): void {
+  public setUserWallets(
+    userId: string,
+    wallets: Array<{ chain: string; address: string; privyWalletId?: string; metadata?: Record<string, any> }>
+  ): void {
     const user = this.users.get(userId);
     if (user) {
       user.wallets = wallets;
@@ -1565,7 +2029,16 @@ export class LedgerService {
 
       for (const w of wallets) {
         if (!w.address) continue;
-        void this.syncWalletToDb(userId, { chain: w.chain, address: w.address, tokenAddress: w.metadata?.tokenAddress, metadata: w.metadata });
+        const resolvedPrivyWalletId =
+          w.privyWalletId ||
+          (typeof w.metadata?.privyWalletId === 'string' ? w.metadata.privyWalletId : undefined);
+        void this.syncWalletToDb(userId, {
+          chain: w.chain,
+          address: w.address,
+          tokenAddress: w.metadata?.tokenAddress,
+          privyWalletId: resolvedPrivyWalletId,
+          metadata: w.metadata
+        });
       }
     }
   }
@@ -1577,12 +2050,11 @@ export class LedgerService {
       this.users.set(userId, user);
     }
 
-    // Always persist directly to Postgres even if in-memory cache isn't hydrated yet
     prisma.user.update({
       where: { id: userId },
       data: { expoPushToken: token }
     }).catch((err: any) => {
-      console.warn(`[LedgerService] ⚠️ Save push token for ${userId} failed:`, err?.message || err);
+      console.warn(`[LedgerService] Save push token for ${userId} failed:`, err?.message || err);
     });
   }
 
@@ -1615,21 +2087,40 @@ export class LedgerService {
   }
 
   public getAllUsers(): UserRecord[] {
-    return Array.from(this.users.values());
+    return Array.from(this.users.values()).filter((u) => u.status !== 'DELETED');
   }
 
-  public creditUserBalance(userId: string, amountUSDC: number, reference: string, metadata?: Record<string, any>): number {
-    const current = this.getBalance(userId);
-    const newBal = current + amountUSDC;
-    this.setBalance(userId, newBal);
-
+  /**
+   * Atomically credits a user's USDC BalanceAccount in Postgres (via creditBalanceAtomicDetailed),
+   * writes an idempotent LedgerEntry, adds an in-app notification, and sends an Expo Push notification.
+   */
+  public async creditUserBalance(
+    userId: string,
+    amountUSDC: number,
+    reference: string,
+    metadata?: Record<string, any>
+  ): Promise<number> {
     const refId = reference || `dep_${Date.now()}`;
-    const amountNGN = typeof metadata?.amountNGN === 'number' && metadata.amountNGN > 0
-      ? metadata.amountNGN
-      : undefined;
-    const tokenSymbol = typeof metadata?.tokenSymbol === 'string' && metadata.tokenSymbol
-      ? metadata.tokenSymbol
-      : 'USDC';
+    const { newBalance, alreadyProcessed } = await this.creditBalanceAtomicDetailed({
+      userId,
+      amountUSDC,
+      reference: refId,
+      type: 'DEPOSIT_CREDIT',
+      metadata,
+    });
+
+    if (alreadyProcessed) {
+      return newBalance;
+    }
+
+    const amountNGN =
+      typeof metadata?.amountNGN === 'number' && metadata.amountNGN > 0
+        ? metadata.amountNGN
+        : undefined;
+    const tokenSymbol =
+      typeof metadata?.tokenSymbol === 'string' && metadata.tokenSymbol
+        ? metadata.tokenSymbol
+        : 'USDC';
 
     this.recordTransaction({
       fromUserId: amountNGN ? 'FIAT_DEPOSIT' : 'CHAIN_DEPOSIT',
@@ -1656,7 +2147,6 @@ export class LedgerService {
       { amountUSDC, amountNGN, tokenSymbol, reference: refId, ...metadata }
     );
 
-    // Dispatch Expo Push notification for every deposit (fiat or crypto)
     void this.getUserPushTokenAsync(userId)
       .then((pushToken) => {
         if (!pushToken) return;
@@ -1667,36 +2157,22 @@ export class LedgerService {
           chain: metadata?.chain,
           provider: metadata?.provider,
           reference: refId,
-          newBalance: newBal
+          newBalance
         });
       })
       .catch((err: any) => {
         console.warn(`[LedgerService] Deposit push notification warning for ${userId}:`, err?.message || err);
       });
 
-    // Save directly to Neon DB (raw SQL to bypass enum type mismatch)
-    void this.createLedgerEntry({
-      userId,
-      type: 'DEPOSIT_CREDIT',
-      amountUSDC,
-      resultingBalanceUSDC: newBal,
-      referenceId: refId,
-      metadata: metadata ? JSON.stringify(metadata) : null
-    });
-
-    return newBal;
+    return newBalance;
   }
 
-  /**
-   * Notifications are read from Neon (the worker writes rows directly there),
-   * and the in-memory cache is refreshed as a side effect so legacy in-memory
-   * paths stay warm. DB is the single source of truth for read/unread state.
-   */
   public async getUserNotifications(userId: string): Promise<NotificationRecord[]> {
     try {
       const rows = await prisma.notification.findMany({
         where: { userId },
-        orderBy: { createdAt: 'desc' }
+        orderBy: { createdAt: 'desc' },
+        take: 100
       });
       const records: NotificationRecord[] = rows.map(n => ({
         id: n.id,
@@ -1706,7 +2182,7 @@ export class LedgerService {
         type: n.type,
         read: n.read,
         createdAt: n.createdAt.toISOString(),
-        data: n.data ? JSON.parse(n.data) : undefined
+        data: parseJsonSafe(n.data) || undefined
       }));
       this.notifications.set(userId, records);
       return records;
@@ -1717,10 +2193,16 @@ export class LedgerService {
     }
   }
 
-  public addNotification(userId: string, title: string, body: string, type: string = 'SYSTEM', data?: Record<string, any>): NotificationRecord {
+  public addNotification(
+    userId: string,
+    title: string,
+    body: string,
+    type: string = 'SYSTEM',
+    data?: Record<string, any>
+  ): NotificationRecord {
     const list = this.notifications.get(userId) || [];
     const item: NotificationRecord = {
-      id: `noti_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      id: `noti_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
       userId,
       title,
       body,
@@ -1732,7 +2214,6 @@ export class LedgerService {
     list.unshift(item);
     this.notifications.set(userId, list);
 
-    // Save directly to Neon DB
     prisma.notification.create({
       data: {
         id: item.id,
@@ -1753,8 +2234,6 @@ export class LedgerService {
     const target = list.find(n => n.id === notificationId);
     if (target) target.read = true;
     try {
-      // updateMany: no-op (count 0) instead of throwing when the id is unknown
-      // to this instance (e.g. row created by the worker, different replica).
       const res = await prisma.notification.updateMany({
         where: { id: notificationId, userId },
         data: { read: true }
@@ -1801,6 +2280,11 @@ export class LedgerService {
     }).catch(err => console.warn('[LedgerService] DB processed signature record warning:', err?.message));
   }
 
+  /**
+   * Atomically debits the user's USDC BalanceAccount AND inserts the PENDING Withdrawal
+   * row in ONE single Postgres transaction. A failed debit or daily-limit check can NEVER
+   * leave an orphaned PENDING withdrawal row for the worker to broadcast.
+   */
   public async createWithdrawal(params: {
     reference: string;
     userId: string;
@@ -1810,48 +2294,171 @@ export class LedgerService {
     chain: string;
     dailyLimit?: { amountNGN: number; limitNGN: number; sourceType?: string; metadata?: Record<string, any> };
   }): Promise<CryptoWithdrawal> {
-    const now = new Date().toISOString();
-    // The platform fee (USDC -> treasury) is deducted on-chain alongside the send
-    // amount, so the ledger debit must include it or the balance drifts upward.
+    const now = new Date();
+    const nowIso = now.toISOString();
     const feeUSDC = Number.isFinite(params.feeUSDC) ? Number(params.feeUSDC) : 0.01;
-    const totalDebitUSDC = Math.round((params.amountUSDC + feeUSDC) * 1e6) / 1e6;
+    const totalDebitUSDC = roundAssetAmount(params.amountUSDC + feeUSDC, 'USDC');
+    if (!Number.isFinite(totalDebitUSDC) || totalDebitUSDC <= 0) {
+      throw new Error('Withdrawal amount must be positive');
+    }
+
     const withdrawal: CryptoWithdrawal = {
       id: `wd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-      ...params,
+      reference: params.reference,
+      userId: params.userId,
+      amountUSDC: params.amountUSDC,
+      toAddress: params.toAddress,
       chain: params.chain as CryptoWithdrawal['chain'],
       feeUSDC,
       status: WithdrawalStatus.PENDING,
-      createdAt: now,
-      updatedAt: now
+      createdAt: nowIso,
+      updatedAt: nowIso
     };
 
-    this.withdrawals.set(params.reference, withdrawal);
-    void this.persistWithdrawal(withdrawal);
+    const newBalance = await prisma.$transaction(async (tx) => {
+      const latestRows: any[] = await tx.$queryRaw`
+        SELECT "resultingBalanceUSDC"
+        FROM "LedgerEntry"
+        WHERE "userId" = ${params.userId}
+          AND type = ANY(${USDC_LEDGER_TYPES})
+        ORDER BY "createdAt" DESC
+        LIMIT 1
+      `;
+      const initialBalance = latestRows.length ? Number(latestRows[0].resultingBalanceUSDC) : (this.ledger.get(params.userId) || 0);
 
-    const newBalance = await this.debitBalanceAtomic({
-      userId: params.userId,
-      amountUSDC: totalDebitUSDC,
-      reference: params.reference,
-      type: 'SPEND_DEBIT',
-      metadata: {
+      await tx.$executeRaw`
+        INSERT INTO "BalanceAccount" (id, "userId", asset, "availableUSDC", "reservedUSDC", version, "createdAt", "updatedAt")
+        VALUES (gen_random_uuid(), ${params.userId}, 'USDC', ${initialBalance}, 0, 0, NOW(), NOW())
+        ON CONFLICT ("userId", asset) DO NOTHING
+      `;
+
+      const rows: any[] = await tx.$queryRaw`
+        SELECT "availableUSDC"
+        FROM "BalanceAccount"
+        WHERE "userId" = ${params.userId} AND asset = 'USDC'
+        FOR UPDATE
+      `;
+      const current = rows.length ? Number(rows[0].availableUSDC) : 0;
+      if (current + 1e-9 < totalDebitUSDC) {
+        throw new Error(`INSUFFICIENT_BALANCE:${current}`);
+      }
+
+      if (params.dailyLimit) {
+        const amountNGN = Math.max(0, Math.floor(params.dailyLimit.amountNGN));
+        const limitNGN = Math.max(0, Math.floor(params.dailyLimit.limitNGN));
+        await tx.$executeRaw`
+          INSERT INTO "SpendLimitWindow" (id, "userId", "spentDate", "createdAt", "updatedAt")
+          VALUES (gen_random_uuid(), ${params.userId}, date_trunc('day', NOW()), NOW(), NOW())
+          ON CONFLICT ("userId", "spentDate") DO UPDATE SET "updatedAt" = "SpendLimitWindow"."updatedAt"
+        `;
+        await tx.$queryRaw`
+          SELECT id
+          FROM "SpendLimitWindow"
+          WHERE "userId" = ${params.userId}
+            AND "spentDate" = date_trunc('day', NOW())
+          FOR UPDATE
+        `;
+        const spentRows: any[] = await tx.$queryRaw`
+          SELECT COALESCE(SUM("amountNGN"), 0) AS "spentTodayNGN"
+          FROM "SpendLimitEntry"
+          WHERE "userId" = ${params.userId}
+            AND "spentDate" = date_trunc('day', NOW())
+            AND status = 'APPLIED'
+        `;
+        const spentTodayNGN = spentRows.length ? Math.floor(Number(spentRows[0].spentTodayNGN || 0)) : 0;
+        if (limitNGN <= 0 || spentTodayNGN + amountNGN > limitNGN) {
+          throw new Error(`DAILY_LIMIT_EXCEEDED:${spentTodayNGN}:${limitNGN}:${amountNGN}`);
+        }
+      }
+
+      const next = Math.max(0, roundAssetAmount(current - totalDebitUSDC, 'USDC'));
+
+      await tx.$executeRaw`
+        UPDATE "BalanceAccount"
+        SET "availableUSDC" = ${next}, version = version + 1, "updatedAt" = NOW()
+        WHERE "userId" = ${params.userId} AND asset = 'USDC'
+      `;
+
+      const ledgerMeta = {
         ...withdrawal,
+        asset: 'USDC',
         type: 'CRYPTO_SEND_DEBIT',
         title: `Send to ${params.chain.toUpperCase()}`,
         subtitle: `${params.toAddress.slice(0, 6)}...${params.toAddress.slice(-4)}`,
         amountNGN: params.dailyLimit?.amountNGN,
         feeUSDC,
-        totalDebitUSDC
-      },
-      dailyLimit: params.dailyLimit
+        totalDebitUSDC,
+      };
+
+      await tx.$executeRaw`
+        INSERT INTO "LedgerEntry" (id, "userId", type, "amountUSDC", "resultingBalanceUSDC", "referenceId", metadata, "createdAt")
+        VALUES (
+          gen_random_uuid(),
+          ${params.userId},
+          'CRYPTO_SEND_DEBIT',
+          ${totalDebitUSDC},
+          ${next},
+          ${params.reference},
+          ${JSON.stringify(ledgerMeta)},
+          NOW()
+        )
+        ON CONFLICT (type, "referenceId") DO NOTHING
+      `;
+
+      if (params.dailyLimit) {
+        await tx.$executeRaw`
+          INSERT INTO "SpendLimitEntry" (
+            id, "userId", reference, "sourceType", "amountUSDC", "amountNGN", "limitNGN", "spentDate", status, metadata, "createdAt", "updatedAt"
+          ) VALUES (
+            gen_random_uuid(),
+            ${params.userId},
+            ${params.reference},
+            ${params.dailyLimit.sourceType || 'CRYPTO_SEND_DEBIT'},
+            ${totalDebitUSDC},
+            ${Math.max(0, Math.floor(params.dailyLimit.amountNGN))},
+            ${Math.max(0, Math.floor(params.dailyLimit.limitNGN))},
+            date_trunc('day', NOW()),
+            'APPLIED',
+            ${JSON.stringify(params.dailyLimit.metadata || ledgerMeta)},
+            NOW(),
+            NOW()
+          )
+          ON CONFLICT (reference) DO NOTHING
+        `;
+      }
+
+      await tx.$executeRaw`
+        INSERT INTO "Withdrawal" (id, reference, "userId", "amountUSDC", "feeUSDC", "toAddress", chain, status, "txHash", "blockNumber", "failureReason", "createdAt", "updatedAt")
+        VALUES (
+          ${withdrawal.id},
+          ${withdrawal.reference},
+          ${withdrawal.userId},
+          ${withdrawal.amountUSDC},
+          ${feeUSDC},
+          ${withdrawal.toAddress},
+          ${withdrawal.chain},
+          ${WithdrawalStatus.PENDING},
+          NULL,
+          NULL,
+          NULL,
+          ${now},
+          ${now}
+        )
+      `;
+
+      return next;
     });
 
+    // Update in-memory caches ONLY after atomic commit succeeds
+    this.ledger.set(params.userId, newBalance);
+    this.withdrawals.set(params.reference, withdrawal);
     this.recordTransaction({
       fromUserId: params.userId,
       toUserId: `onchain_${params.chain}_${params.toAddress.slice(0, 8)}`,
       amount: params.amountUSDC.toFixed(2),
       currency: params.chain === 'monad' ? 'AUSD' : 'USDC',
       reference: params.reference,
-      timestamp: now,
+      timestamp: nowIso,
       metadata: {
         title: `Send to ${params.chain.toUpperCase()}`,
         subtitle: `${params.toAddress.slice(0, 6)}...${params.toAddress.slice(-4)}`,
@@ -1881,7 +2488,6 @@ export class LedgerService {
     }
 
     void this.persistWithdrawal(withdrawal);
-
     return withdrawal;
   }
 
@@ -1908,25 +2514,28 @@ export class LedgerService {
     return this.withdrawals.get(reference);
   }
 
-  public rollbackWithdrawal(reference: string, userId: string, amountUSDC: number): void {
-    this.updateWithdrawal(reference, {
+  public async rollbackWithdrawal(reference: string, userId: string, amountUSDC: number): Promise<void> {
+    const updated = this.updateWithdrawal(reference, {
       status: WithdrawalStatus.FAILED,
       failureReason: 'Balance restored after broadcast failure'
     });
+    if (updated) {
+      await this.persistWithdrawal(updated);
+    } else {
+      await prisma.$executeRaw`
+        UPDATE "Withdrawal"
+        SET status = 'FAILED', "failureReason" = 'Balance restored after broadcast failure', "updatedAt" = NOW()
+        WHERE reference = ${reference}
+      `.catch(() => {});
+    }
 
-    this.addNotification(
-      userId,
-      'Crypto Send Failed ❌',
-      `Your send of ${amountUSDC.toFixed(2)} USDC failed. Your balance has been restored.`,
-      'PAYMENT_FAILED',
-      { reference, amountUSDC }
-    );
+    await this.releaseSpendLimitEntry(reference, 'BROADCAST_FAILURE');
 
-    void this.creditBalanceAtomic({
+    await this.creditBalanceAtomic({
       userId,
       amountUSDC,
       reference: `rev_${reference}`,
-      type: 'DEPOSIT_CREDIT',
+      type: 'CRYPTO_SEND_REVERSAL',
       metadata: {
         reference,
         reason: 'BROADCAST_FAILURE',
@@ -1934,10 +2543,16 @@ export class LedgerService {
         title: 'Crypto Send Reversal',
         subtitle: 'Restored to Balance'
       }
-    }).then(() => {
-      console.log(`[LedgerService] 🔄 Rolled back ${amountUSDC} USDC for withdrawal ${reference} — balance restored for ${userId}`);
-    }).catch((err) => {
-      console.error(`[LedgerService] Critical rollback failure for ${reference}:`, err?.message || err);
     });
+
+    this.addNotification(
+      userId,
+      'Crypto Send Failed',
+      `Your send of ${amountUSDC.toFixed(2)} USDC failed. Your balance has been restored.`,
+      'PAYMENT_FAILED',
+      { reference, amountUSDC }
+    );
+
+    console.log(`[LedgerService] Rolled back ${amountUSDC} USDC for withdrawal ${reference} — balance restored for ${userId}`);
   }
 }

@@ -8,20 +8,15 @@ import { sendPushNotification } from '../../lib/notifications';
 import { errorResponse, successResponse } from '../../utils/response';
 import { dailyLimitForTier } from '../../utils/dailyLimits';
 import { getAuthenticatedUser } from '../../utils/authGuards';
-import { generateReference } from '../../utils/hash';
+import { generateReference, verifyPinAsync } from '../../utils/hash';
+import { checkPinLockout, clearPinFailures, recordPinFailure } from '../../utils/pinLockout';
 
 const VALID_ASSETS: WalletAssetCode[] = ['USDC', 'NGN', 'USD', 'GBP', 'EUR'];
 const VALID_GLOBAL_CURRENCIES: GlobalFiatCurrency[] = ['USD', 'GBP', 'EUR'];
 
-// Baseline USD cross-rates (1 USD = X currency); NGN always comes from live RateService
-const DEFAULT_USD_CROSS = {
-  USD: 1,
-  USDC: 1,
-  EUR: 0.92,
-  GBP: 0.79,
-};
-
 export class BalanceController {
+  private lastKnownFx: { EUR: number; GBP: number } = { EUR: 0.92, GBP: 0.79 };
+
   constructor(
     private ledgerService: LedgerService,
     private rateService: RateService,
@@ -30,24 +25,39 @@ export class BalanceController {
   ) {}
 
   private async getUsdRates(): Promise<Record<WalletAssetCode, number>> {
-    const ngnRate = await this.rateService.ensureFreshRate();
+    const [ngnRate, eurFx, gbpFx] = await Promise.all([
+      this.rateService.ensureFreshRate(),
+      this.rateService.getFxRate('USD', 'EUR').catch(() => null),
+      this.rateService.getFxRate('USD', 'GBP').catch(() => null),
+    ]);
+
+    if (eurFx && Number.isFinite(eurFx.rate) && eurFx.rate > 0) {
+      this.lastKnownFx.EUR = eurFx.rate;
+    }
+    if (gbpFx && Number.isFinite(gbpFx.rate) && gbpFx.rate > 0) {
+      this.lastKnownFx.GBP = gbpFx.rate;
+    }
+
     return {
       USDC: 1,
-      USD: DEFAULT_USD_CROSS.USD,
-      EUR: DEFAULT_USD_CROSS.EUR,
-      GBP: DEFAULT_USD_CROSS.GBP,
+      USD: 1,
+      EUR: this.lastKnownFx.EUR,
+      GBP: this.lastKnownFx.GBP,
       NGN: ngnRate,
     };
   }
 
   public getBalance = async (request: FastifyRequest, _reply: FastifyReply) => {
     const { userId } = request.params as { userId: string };
-    const balances = await this.ledgerService.getMultiCurrencyBalancesAsync(userId);
+    const [balances, user, rates] = await Promise.all([
+      this.ledgerService.getMultiCurrencyBalancesAsync(userId),
+      this.ledgerService.getUserAsync(userId),
+      this.getUsdRates(),
+    ]);
+
     const balanceUSDC = balances.USDC;
-    const user = this.ledgerService.getUser(userId);
     const tier = user?.kycTier || KYCTier.UNVERIFIED;
     const dailyLimitNGN = dailyLimitForTier(tier);
-    const rates = await this.getUsdRates();
     const currentRate = rates.NGN;
     const spendableNGN = balanceUSDC * currentRate;
 
@@ -55,7 +65,7 @@ export class BalanceController {
       userId,
       balanceUSDC: balanceUSDC.toFixed(2),
       balances: {
-        USDC: Number(balances.USDC.toFixed(2)),
+        USDC: Number(balances.USDC.toFixed(6)),
         NGN: Number(balances.NGN.toFixed(2)),
         USD: Number(balances.USD.toFixed(2)),
         GBP: Number(balances.GBP.toFixed(2)),
@@ -77,11 +87,47 @@ export class BalanceController {
       return reply.status(401).send(errorResponse('UNAUTHORIZED', 'Authentication required', 401));
     }
 
+    if (this.rateService.isPaused()) {
+      return reply
+        .status(503)
+        .send(errorResponse('RATE_ENGINE_PAUSED', 'Currency conversion is temporarily paused while FX rates are under review.', 503));
+    }
+
     const body = (request.body || {}) as {
       fromAsset?: string;
       toAsset?: string;
       amount?: number;
+      pin?: string;
     };
+
+    const user = await this.ledgerService.getUserAsync(authUser.userId);
+    if (!user) {
+      return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found', 404));
+    }
+
+    // Enforce transaction PIN with lockout protection
+    const lockout = await checkPinLockout(request.server, authUser.userId);
+    if (lockout.locked) {
+      return reply.status(429).send(
+        errorResponse(
+          'PIN_LOCKED',
+          `Too many failed PIN attempts. Try again in ${Math.ceil((lockout.retryAfterSec || 900) / 60)} minute(s).`,
+          429
+        )
+      );
+    }
+
+    const pinValid = await verifyPinAsync(body.pin || '', user.pinHash);
+    if (!pinValid) {
+      const fail = await recordPinFailure(request.server, authUser.userId);
+      if (fail.locked) {
+        return reply.status(429).send(
+          errorResponse('PIN_LOCKED', 'Too many failed PIN attempts. Your PIN has been locked for 15 minutes.', 429)
+        );
+      }
+      return reply.status(401).send(errorResponse('INVALID_PIN', 'Incorrect transaction PIN entered', 401));
+    }
+    await clearPinFailures(request.server, authUser.userId);
 
     const fromAsset = String(body.fromAsset || '').toUpperCase() as WalletAssetCode;
     const toAsset = String(body.toAsset || '').toUpperCase() as WalletAssetCode;
@@ -98,9 +144,9 @@ export class BalanceController {
     }
 
     const rates = await this.getUsdRates();
-    // Convert fromAsset -> USD -> toAsset
     const amountInUsd = amount / rates[fromAsset];
-    const toAmount = Math.round(amountInUsd * rates[toAsset] * 100) / 100;
+    const toFactor = toAsset === 'USDC' ? 1e6 : 100;
+    const toAmount = Math.round(amountInUsd * rates[toAsset] * toFactor) / toFactor;
     const crossRate = rates[toAsset] / rates[fromAsset];
 
     if (!(toAmount > 0)) {
@@ -126,7 +172,7 @@ export class BalanceController {
       reference,
       fromAsset,
       toAsset,
-      fromAmount: Number(amount.toFixed(2)),
+      fromAmount: fromAsset === 'USDC' ? Number(amount.toFixed(6)) : Number(amount.toFixed(2)),
       toAmount,
       rate: Number(crossRate.toFixed(6)),
       balances: conv.balances,
@@ -142,7 +188,7 @@ export class BalanceController {
       return reply.status(400).send(errorResponse('INVALID_CURRENCY', 'Currency must be USD, GBP, or EUR', 400));
     }
 
-    const user = this.ledgerService.getUser(userId);
+    const user = await this.ledgerService.getUserAsync(userId);
     if (!user) {
       return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found', 404));
     }
@@ -152,7 +198,6 @@ export class BalanceController {
       );
     }
 
-    // Check if user already has a virtual account for this currency
     const existing = await this.ledgerService.getUserVirtualAccountsAsync(userId);
     const match = existing.find((a) => a.currency.toUpperCase() === currency);
     if (match) {
@@ -163,9 +208,6 @@ export class BalanceController {
       return reply.status(503).send(errorResponse('PROVIDER_UNAVAILABLE', 'Global fiat provider registry not initialized', 503));
     }
 
-    // Kick off provisioning asynchronously so the user isn't blocked on the screen.
-    // As soon as the partner returns the virtual account, we persist it, send a
-    // push + in-app notification, and emit `virtual_account:ready` over Socket.io.
     void (async () => {
       try {
         const details = await this.globalFiatRegistry!.provisionVirtualAccountWithFailover({
@@ -182,6 +224,18 @@ export class BalanceController {
           bankCode: details.bankCode,
           currency: details.currency,
           provider: details.provider.toUpperCase(),
+          routingNumber: details.routingNumber,
+          iban: details.iban,
+          sortCode: details.sortCode,
+          bicSwift: details.bic,
+          bic: details.bic,
+          bankAddress: details.bankAddress,
+          railLabel: details.railLabel,
+          metadata: {
+            ...(details.metadata || {}),
+            railLabel: details.railLabel,
+            ...(details.externalAccountId ? { externalAccountId: details.externalAccountId } : {}),
+          },
         };
         await this.ledgerService.addVirtualAccount(userId, saved);
 
@@ -193,8 +247,9 @@ export class BalanceController {
           { currency, bankName: details.bankName, accountNumber: details.accountNumber, railLabel: details.railLabel }
         );
 
-        if (user.expoPushToken) {
-          void sendPushNotification(user.expoPushToken, 'VIRTUAL_ACCOUNT_READY', {
+        const pushToken = await this.ledgerService.getUserPushTokenAsync(userId);
+        if (pushToken) {
+          void sendPushNotification(pushToken, 'VIRTUAL_ACCOUNT_READY', {
             currency,
             bankName: details.bankName,
             accountNumber: details.accountNumber,
@@ -202,14 +257,15 @@ export class BalanceController {
           }).catch(() => {});
         }
 
-        this.io?.to(`user:${userId}`).emit('virtual_account:ready', {
+        // Emit to the user's authenticated Socket.io room (`userId`)
+        this.io?.to(userId).emit('virtual_account:ready', {
           currency,
-          account: { ...saved, ...details },
+          account: saved,
         });
       } catch (err: any) {
         const reason = err?.message || `Could not provision ${currency} virtual account.`;
         console.warn(`[BalanceController] Async ${currency} provisioning failed for ${userId}:`, reason);
-        this.io?.to(`user:${userId}`).emit('virtual_account:failed', {
+        this.io?.to(userId).emit('virtual_account:failed', {
           currency,
           message: reason,
         });

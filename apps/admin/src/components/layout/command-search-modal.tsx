@@ -73,15 +73,15 @@ export function CommandSearchModal({
     const userMatches: SearchEntry[] = usersCache
       .filter(
         (u) =>
-          u.fullName.toLowerCase().includes(q) ||
-          u.email.toLowerCase().includes(q) ||
-          u.phoneNumber.toLowerCase().includes(q)
+          (u.fullName || '').toLowerCase().includes(q) ||
+          (u.email || '').toLowerCase().includes(q) ||
+          (u.phoneNumber || '').toLowerCase().includes(q)
       )
       .slice(0, 5)
       .map((u) => ({
         href: `/users/${u.id}`,
-        title: u.fullName,
-        sub: `${u.email || u.phoneNumber} · ${u.kycTier} · ${formatUSDC(u.balanceUSDC)}`,
+        title: u.fullName || u.email || u.id,
+        sub: `${u.email || u.phoneNumber || u.id} · ${u.kycTier} · ${formatUSDC(u.balanceUSDC)}`,
         category: 'User',
         Icon: UserIcon,
       }));
@@ -89,15 +89,15 @@ export function CommandSearchModal({
     const txMatches: SearchEntry[] = txCache
       .filter(
         (tx) =>
-          tx.reference.toLowerCase().includes(q) ||
-          tx.userName.toLowerCase().includes(q) ||
-          tx.recipientAccountNumber.includes(q)
+          (tx.reference || '').toLowerCase().includes(q) ||
+          (tx.userName || '').toLowerCase().includes(q) ||
+          (tx.recipientAccountNumber || '').includes(q)
       )
       .slice(0, 5)
       .map((tx) => ({
-        href: `/transactions`,
+        href: `/transactions?ref=${encodeURIComponent(tx.reference || tx.id)}`,
         title: truncateReference(tx.reference),
-        sub: `${tx.userName} · ${formatNGN(tx.amountNGN)} · ${tx.status}`,
+        sub: `${tx.userName || tx.userEmail || tx.userId} · ${formatNGN(tx.amountNGN)} · ${tx.status}`,
         category: 'Payout',
         Icon: ArrowUpRight,
       }));

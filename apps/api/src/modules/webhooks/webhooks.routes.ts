@@ -20,9 +20,22 @@ export async function webhooksRoutes(server: FastifyInstance, controller: Webhoo
       }
     });
 
+    // NGN payment providers
+    instance.post('/api/v1/webhooks/monnify', controller.handleMonnifyWebhook);
     instance.post('/api/v1/webhooks/squad', controller.handleSquadWebhook);
-    instance.post('/api/v1/webhooks/korapay', controller.handleKorapayWebhook);
     instance.post('/api/v1/webhooks/bachs', controller.handleBachsWebhook);
+    instance.post('/api/v1/webhooks/korapay', controller.handleKorapayWebhook);
+
+    // Global fiat BaaS providers (USD / GBP / EUR)
+    instance.post('/api/v1/webhooks/bridge', controller.handleBridgeWebhook);
+    instance.post('/api/v1/webhooks/bvnk', controller.handleBvnkWebhook);
+    instance.post('/api/v1/webhooks/clear-junction', controller.handleClearJunctionWebhook);
+
+    // Identity verification (KYC) providers
+    instance.post('/api/v1/webhooks/dojah', controller.handleDojahWebhook);
+    instance.post('/api/v1/webhooks/sumsub', controller.handleSumsubWebhook);
+
+    // Wallet / Auth provider
     instance.post('/api/v1/webhooks/privy', controller.handlePrivyWebhook);
   });
 }

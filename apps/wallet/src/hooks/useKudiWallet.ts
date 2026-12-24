@@ -395,12 +395,13 @@ export function useKudiWallet() {
   const convertCurrency = async (
     fromAsset: 'USDC' | 'NGN' | 'USD' | 'GBP' | 'EUR',
     toAsset: 'USDC' | 'NGN' | 'USD' | 'GBP' | 'EUR',
-    amount: number
+    amount: number,
+    pin?: string
   ): Promise<{ success: boolean; toAmount?: number; rate?: number; reference?: string; message?: string }> => {
     try {
       const res = await authorizedApiFetch('/api/v1/convert', {
         method: 'POST',
-        body: JSON.stringify({ fromAsset, toAsset, amount }),
+        body: JSON.stringify({ fromAsset, toAsset, amount, ...(pin ? { pin } : {}) }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {

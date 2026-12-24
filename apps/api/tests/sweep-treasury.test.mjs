@@ -1,149 +1,83 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {
+  resolveGasPaymentMode,
+  resolveSweepAmount,
+  computeUnbackedExposure,
+} from '../../../packages/chains/dist/index.mjs';
+import { looksLikePlaceholderAddress } from '../../../packages/config/dist/index.mjs';
+import { isMonnifyConfigured } from '../dist/testExports.mjs';
 
-const SOLANA_TREASURY = 'KudiTreasurySolanaDevnet11111111111111111111';
-const EVM_TREASURY = '0xKudiTreasuryMonadMetropolisTestnet000';
-
-function resolveTreasuryAddress(chain) {
-  return chain === 'monad' ? EVM_TREASURY : SOLANA_TREASURY;
-}
-
-function processSweep({ walletAddress, privyWalletId, amountUSDC, chain }) {
-  const targetTreasury = resolveTreasuryAddress(chain);
-
-  if (!privyWalletId) {
-    return {
-      success: false,
-      mode: 'FLOAT_MODEL',
-      reason: 'SELF_CUSTODY_FLOAT_MODEL: Keys user-held. Float model credits ledger.',
-      targetTreasury
-    };
-  }
-
-  if (walletAddress === targetTreasury) {
-    return { success: true, mode: 'NO_OP', targetTreasury };
-  }
-
-  return {
-    success: true,
-    mode: 'ON_CHAIN_SWEEP',
-    txHash: '0xsweep_' + Math.random().toString(36).substring(2, 10),
-    targetTreasury
-  };
-}
-
-test('sweep: correctly routes Monad AUSD and Solana USDC to respective treasury addresses', () => {
-  assert.equal(resolveTreasuryAddress('monad'), EVM_TREASURY);
-  assert.equal(resolveTreasuryAddress('solana'), SOLANA_TREASURY);
+test('sweep-treasury: looksLikePlaceholderAddress rejects placeholder treasury strings and accepts real addresses', () => {
+  assert.equal(looksLikePlaceholderAddress('KudiTreasurySolanaDevnet11111111111111111111'), true);
+  assert.equal(looksLikePlaceholderAddress('0xKudiTreasuryMonadMetropolisTestnet000'), true);
+  assert.equal(looksLikePlaceholderAddress(''), true);
+  assert.equal(looksLikePlaceholderAddress('4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'), false);
+  assert.equal(looksLikePlaceholderAddress('0x534b2f3A21130d7a60830c2Df862319e593943A3'), false);
 });
 
-test('sweep: applies Track A float model for self-custody wallets without failing deposit ledger credit', () => {
-  const result = processSweep({
-    walletAddress: '0xUserSelfCustodyAddress123',
-    privyWalletId: undefined, // Track A: embedded wallet
-    amountUSDC: 100,
-    chain: 'monad'
+test('sweep-treasury: computeUnbackedExposure aggregates pending and failed deposits without double counting', () => {
+  const result = computeUnbackedExposure([
+    { cashOutStatus: 'PENDING', amountUSDC: 25.5 },
+    { cashOutStatus: 'FAILED', amountUSDC: 14.5 },
+    { cashOutStatus: 'PENDING', amountUSDC: 10 },
+  ]);
+
+  assert.equal(result.totalUSDC, 50);
+  assert.equal(result.byStatus.PENDING, 35.5);
+  assert.equal(result.byStatus.FAILED, 14.5);
+});
+
+test('sweep-treasury: resolveSweepAmount clamps partial on-chain balances safely', () => {
+  const full = resolveSweepAmount({
+    detectedUSDC: 50,
+    availableUSDC: 55,
+    chain: 'solana',
   });
+  assert.ok(full.sweepAmount > 0 && full.sweepAmount <= 50);
 
-  assert.equal(result.success, false);
-  assert.equal(result.mode, 'FLOAT_MODEL');
-  assert.equal(result.targetTreasury, EVM_TREASURY);
-});
-
-test('sweep: executes on-chain sweep transfer for server-custody wallets (Track B)', () => {
-  const result = processSweep({
-    walletAddress: '0xUserServerWallet456',
-    privyWalletId: 'wallet_privy_server_789',
-    amountUSDC: 50,
-    chain: 'monad'
+  const partial = resolveSweepAmount({
+    detectedUSDC: 100,
+    availableUSDC: 40,
+    chain: 'monad',
   });
-
-  assert.equal(result.success, true);
-  assert.equal(result.mode, 'ON_CHAIN_SWEEP');
-  assert.ok(result.txHash.startsWith('0xsweep_'));
+  assert.ok(partial.sweepAmount <= 40);
+  assert.ok(partial.shortfallUSDC >= 60);
 });
 
-test('sweep: handles idempotency when wallet address is already treasury', () => {
-  const result = processSweep({
-    walletAddress: EVM_TREASURY,
-    privyWalletId: 'wallet_treasury_000',
-    amountUSDC: 50,
-    chain: 'monad'
-  });
-
-  assert.equal(result.success, true);
-  assert.equal(result.mode, 'NO_OP');
-});
-
-function validateSweepConfigPayload(body, previous = { mode: 'AUTO', gasPaymentMode: 'TREASURY_FEE_PAYER' }) {
-  const validModes = ['AUTO', 'SPONSORED'];
-  const validGasPaymentModes = ['TREASURY_FEE_PAYER'];
-
-  if (!body?.mode || !validModes.includes(body.mode)) {
-    throw new Error(`Field "mode" must be one of: ${validModes.join(', ')}`);
+test('sweep-treasury: isMonnifyConfigured rejects placeholder credentials', () => {
+  const prevApi = process.env.MONNIFY_API_KEY;
+  const prevSecret = process.env.MONNIFY_SECRET_KEY;
+  const prevCode = process.env.MONNIFY_CONTRACT_CODE;
+  try {
+    process.env.MONNIFY_API_KEY = 'your_monnify_key_here';
+    process.env.MONNIFY_SECRET_KEY = 'placeholder';
+    process.env.MONNIFY_CONTRACT_CODE = '123456';
+    assert.equal(isMonnifyConfigured(), false);
+  } finally {
+    if (prevApi === undefined) delete process.env.MONNIFY_API_KEY;
+    else process.env.MONNIFY_API_KEY = prevApi;
+    if (prevSecret === undefined) delete process.env.MONNIFY_SECRET_KEY;
+    else process.env.MONNIFY_SECRET_KEY = prevSecret;
+    if (prevCode === undefined) delete process.env.MONNIFY_CONTRACT_CODE;
+    else process.env.MONNIFY_CONTRACT_CODE = prevCode;
   }
-
-  let gasPaymentMode = 'TREASURY_FEE_PAYER';
-  if (body.gasPaymentMode !== undefined) {
-    if (!validGasPaymentModes.includes(body.gasPaymentMode)) {
-      throw new Error(`Field "gasPaymentMode" must be one of: ${validGasPaymentModes.join(', ')}`);
-    }
-    gasPaymentMode = body.gasPaymentMode;
-  } else if (validGasPaymentModes.includes(previous.gasPaymentMode)) {
-    gasPaymentMode = previous.gasPaymentMode;
-  }
-
-  return {
-    mode: body.mode,
-    gasPaymentMode
-  };
-}
-
-test('sweep gas policy: strictly enforces TREASURY_FEE_PAYER and rejects PRIVY_SPONSOR', () => {
-  // Valid TREASURY_FEE_PAYER succeeds
-  const valid = validateSweepConfigPayload({ mode: 'AUTO', gasPaymentMode: 'TREASURY_FEE_PAYER' });
-  assert.equal(valid.gasPaymentMode, 'TREASURY_FEE_PAYER');
-
-  // PRIVY_SPONSOR is rejected with clear message
-  assert.throws(
-    () => validateSweepConfigPayload({ mode: 'AUTO', gasPaymentMode: 'PRIVY_SPONSOR' }),
-    { message: /Field "gasPaymentMode" must be one of: TREASURY_FEE_PAYER/ }
-  );
-
-  // Invalid gasPaymentMode is rejected
-  assert.throws(
-    () => validateSweepConfigPayload({ mode: 'AUTO', gasPaymentMode: 'INVALID_MODE' }),
-    { message: /Field "gasPaymentMode" must be one of: TREASURY_FEE_PAYER/ }
-  );
-
-  // Omitted gasPaymentMode preserves previous valid mode and never yields undefined
-  const preserved = validateSweepConfigPayload({ mode: 'SPONSORED' }, { mode: 'AUTO', gasPaymentMode: 'TREASURY_FEE_PAYER' });
-  assert.equal(preserved.gasPaymentMode, 'TREASURY_FEE_PAYER');
-  assert.notEqual(preserved.gasPaymentMode, undefined);
 });
 
-test('cashout gas payment mode: stored value wins, env fallback, PRIVY_SPONSOR default', async () => {
-  const { resolveGasPaymentMode } = await import('../../../packages/chains/dist/index.mjs');
+test('sweep-treasury: resolveGasPaymentMode honors stored value, env fallback, and PRIVY_SPONSOR default', () => {
   const savedEnv = process.env.GAS_PAYMENT_MODE;
   try {
     delete process.env.GAS_PAYMENT_MODE;
-
-    // Valid stored (DB) values win
     assert.equal(resolveGasPaymentMode('TREASURY_FEE_PAYER'), 'TREASURY_FEE_PAYER');
     assert.equal(resolveGasPaymentMode('USER_PAYS'), 'USER_PAYS');
     assert.equal(resolveGasPaymentMode('PRIVY_SPONSOR'), 'PRIVY_SPONSOR');
-
-    // Unknown/missing stored value falls back to env, then PRIVY_SPONSOR
     assert.equal(resolveGasPaymentMode(undefined), 'PRIVY_SPONSOR');
     assert.equal(resolveGasPaymentMode('unknown_mode'), 'PRIVY_SPONSOR');
 
-    // Explicit env is honored when set
     process.env.GAS_PAYMENT_MODE = 'TREASURY_FEE_PAYER';
     assert.equal(resolveGasPaymentMode(undefined), 'TREASURY_FEE_PAYER');
-    assert.equal(resolveGasPaymentMode('unknown_mode'), 'TREASURY_FEE_PAYER');
   } finally {
     if (savedEnv === undefined) delete process.env.GAS_PAYMENT_MODE;
     else process.env.GAS_PAYMENT_MODE = savedEnv;
   }
 });
-

@@ -5,7 +5,7 @@
 api.usekudi.fun {
     encode gzip zstd
 
-    reverse_proxy 127.0.0.1:8080 {
+    reverse_proxy 127.0.0.1:4000 {
         health_uri /api/v1/health
         health_interval 30s
         health_timeout 5s

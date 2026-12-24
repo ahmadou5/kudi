@@ -1,12 +1,20 @@
 import 'dotenv/config';
-import { Worker, type Job } from 'bullmq';
-import type { ConnectionOptions } from 'bullmq';
-import { ChainType, type EVMChainConfig } from '@kudi/types';
+import { Queue, Worker, type ConnectionOptions, type Job } from 'bullmq';
+import {
+  ChainType,
+  type EVMChainConfig,
+  type SolanaChainConfig,
+  type StellarChainConfig
+} from '@kudi/types';
+import { workerConfig } from '@kudi/config';
 import { pollRateEngine } from '../processors/ratePollerProcessor';
-import { processCryptoWithdrawals, recoverStaleProcessingWithdrawals } from '../processors/cryptoWithdrawalProcessor';
+import {
+  processCryptoWithdrawals,
+  recoverStaleProcessingWithdrawals
+} from '../processors/cryptoWithdrawalProcessor';
 import { recordReconciliationSnapshot } from '../processors/reconciliationProcessor';
 import { ChainDepositProcessor } from '../processors/chainDepositProcessor';
-import { WebhookProcessor } from '../processors/webhookProcessor';
+import { WebhookProcessor, type WebhookJobPayload } from '../processors/webhookProcessor';
 import { PerformTransferJob } from '../jobs/performTransfer';
 import { processPerformTransferJob } from './transferWorker';
 
@@ -15,7 +23,7 @@ import { processPerformTransferJob } from './transferWorker';
 // Railway / Upstash / Redis Cloud without individual REDIS_HOST/PORT/PASS vars.
 // ---------------------------------------------------------------------------
 export function buildRedisConnection(): ConnectionOptions | undefined {
-  const redisUrl = process.env.REDIS_URL;
+  const redisUrl = workerConfig.REDIS_URL || process.env.REDIS_URL;
 
   if (!redisUrl) {
     console.error(
@@ -27,7 +35,7 @@ export function buildRedisConnection(): ConnectionOptions | undefined {
 
   try {
     const parsed = new URL(redisUrl);
-    console.log(`[Worker] ✅ Redis URL validated → ${parsed.hostname}:${parsed.port}`);
+    console.log(`[Worker] ✅ Redis URL validated → ${parsed.hostname}:${parsed.port || (parsed.protocol === 'rediss:' ? 6380 : 6379)}`);
 
     const isTLS = parsed.protocol === 'rediss:';
     return {
@@ -35,59 +43,123 @@ export function buildRedisConnection(): ConnectionOptions | undefined {
       port: parsed.port ? Number(parsed.port) : (isTLS ? 6380 : 6379),
       password: parsed.password ? decodeURIComponent(parsed.password) : undefined,
       username: parsed.username ? decodeURIComponent(parsed.username) : undefined,
-      tls: isTLS ? {} : undefined,
+      tls: isTLS ? {} : undefined
     };
   } catch {
-    console.error('[Worker] ❌ REDIS_URL is not a valid URL:', redisUrl);
+    console.error('[Worker] ❌ REDIS_URL is not a valid URL');
     return undefined;
   }
 }
 
+export interface WorkerChainConfigs {
+  monadConfig: EVMChainConfig;
+  solanaConfig: Partial<SolanaChainConfig>;
+  stellarConfig: Partial<StellarChainConfig>;
+}
 
+export function buildDefaultWorkerChainConfigs(): WorkerChainConfigs {
+  return {
+    monadConfig: {
+      id: 'monad-testnet',
+      name: 'Monad Metropolis Testnet',
+      chainId: workerConfig.MONAD_CHAIN_ID,
+      type: ChainType.EVM,
+      rpcUrl: workerConfig.MONAD_RPC_URL,
+      rpcUrlFallback: workerConfig.MONAD_RPC_URL_FALLBACK,
+      tokenContractAddress: workerConfig.AUSD_TOKEN_ADDRESS,
+      tokenSymbol: 'AUSD',
+      tokenDecimals: 6,
+      confirmationThreshold: 1,
+      enabled: true
+    },
+    solanaConfig: {
+      id: 'solana-devnet',
+      name: 'Solana SPL-Token RPC',
+      type: ChainType.SOLANA,
+      rpcUrl: workerConfig.SOLANA_RPC_URL,
+      rpcUrlFallback: workerConfig.SOLANA_RPC_URL_FALLBACK,
+      usdcMintAddress: workerConfig.USDC_MINT_ADDRESS,
+      confirmationThreshold: 1,
+      enabled: true
+    },
+    stellarConfig: {
+      id: 'stellar',
+      name: workerConfig.STELLAR_NETWORK === 'public' ? 'Stellar Public' : 'Stellar Testnet',
+      type: ChainType.STELLAR,
+      horizonUrl: workerConfig.STELLAR_HORIZON_URL,
+      horizonUrlFallback: workerConfig.STELLAR_HORIZON_URL_FALLBACK,
+      network: workerConfig.STELLAR_NETWORK,
+      usdcIssuer: workerConfig.STELLAR_USDC_ISSUER,
+      confirmationThreshold: 1,
+      enabled: true
+    }
+  };
+}
+
+export const RECURRING_JOB_SCHEDULES: ReadonlyArray<{ queue: string; every: number; label: string }> = [
+  { queue: 'chain-deposit-poller', every: 15_000, label: 'Chain deposit poll (15s)' },
+  { queue: 'deposit-sweep', every: 30_000, label: 'Automated deposit sweep retries (30s)' },
+  { queue: 'rate-poller', every: 30_000, label: 'Rate engine poll (30s)' },
+  { queue: 'crypto-withdrawal', every: 20_000, label: 'Crypto withdrawal processor (20s)' },
+  { queue: 'stale-withdrawal-recovery', every: 60_000, label: 'Stale withdrawal recovery (60s)' },
+  { queue: 'reconciliation', every: 300_000, label: 'Reconciliation snapshot (5m)' },
+  { queue: 'worker-heartbeat', every: 30_000, label: 'Worker heartbeat (30s)' }
+];
+
+// ---------------------------------------------------------------------------
+// Seed all repeatable (polling & sweep) jobs into their BullMQ queues.
+// Uses upsertJobScheduler so restarts are idempotent — no duplicate jobs.
+// ---------------------------------------------------------------------------
+export async function scheduleRecurringJobs(): Promise<void> {
+  const connection = buildRedisConnection();
+  if (!connection) {
+    console.warn('[Scheduler] ⚠️ No Redis connection — skipping recurring job scheduling.');
+    return;
+  }
+
+  for (const { queue: queueName, every, label } of RECURRING_JOB_SCHEDULES) {
+    const q = new Queue(queueName, { connection });
+    try {
+      await q.upsertJobScheduler(
+        `${queueName}-recurring`,
+        { every },
+        { name: queueName, data: {}, opts: { removeOnComplete: 10, removeOnFail: 50 } }
+      );
+      console.log(`[Scheduler] ✅ Scheduled: ${label}`);
+    } catch (err: unknown) {
+      console.error(
+        `[Scheduler] ❌ Failed to schedule ${queueName}:`,
+        err instanceof Error ? err.message : err
+      );
+    } finally {
+      await q.close();
+    }
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Worker factory — called ONCE after dotenv has loaded, not at import time.
-// Returns all BullMQ Worker instances. Exits process if Redis is unavailable.can you run it for me
-
+// Returns all BullMQ Worker instances. Returns empty array if Redis is absent.
 // ---------------------------------------------------------------------------
 export function createAllWorkers(
-  heartbeatFn: () => Promise<void>
+  heartbeatFn: () => Promise<void>,
+  chainConfigs?: WorkerChainConfigs
 ): Worker[] {
   const connection = buildRedisConnection();
 
   if (!connection) {
     console.error('[Worker] ❌ Cannot create BullMQ workers without a Redis connection. Skipping worker creation.');
-    // Instead of exiting the whole process, return an empty array so the app can continue (e.g., for tests).
     return [];
   }
 
   console.log('[Worker] ✅ Redis connection configured');
 
-  // Chain configs — resolved here so env is definitely loaded
-  const monadConfig: EVMChainConfig = {
-    id: 'monad-testnet',
-    name: 'Monad Metropolis Testnet',
-    chainId: Number(process.env.MONAD_CHAIN_ID) || 10143,
-    type: ChainType.EVM,
-    rpcUrl: process.env.MONAD_RPC_URL || 'https://testnet-rpc.monad.xyz',
-    tokenContractAddress: process.env.AUSD_TOKEN_ADDRESS || '0x534b2f3A21130d7a60830c2Df862319e593943A3',
-    tokenSymbol: 'AUSD',
-    tokenDecimals: 6,
-    confirmationThreshold: 1,
-    enabled: true,
-  };
-
-  const solanaConfig = {
-    id: 'solana-devnet',
-    name: 'Solana SPL-Token RPC',
-    rpcUrl: process.env.SOLANA_RPC_URL,
-    rpcUrlFallback: process.env.SOLANA_RPC_URL_FALLBACK,
-    usdcMintAddress: process.env.USDC_MINT_ADDRESS,
-    confirmationThreshold: 1,
-    enabled: true,
-  };
-
-  const depositProcessor = new ChainDepositProcessor(monadConfig, solanaConfig);
+  const resolvedConfigs = chainConfigs ?? buildDefaultWorkerChainConfigs();
+  const depositProcessor = new ChainDepositProcessor(
+    resolvedConfigs.monadConfig,
+    resolvedConfigs.solanaConfig,
+    resolvedConfigs.stellarConfig
+  );
   const webhookProcessor = new WebhookProcessor();
 
   // --- PerformTransfer Worker ---
@@ -106,7 +178,9 @@ export function createAllWorkers(
   // --- Rate Poller Worker ---
   const ratePollerWorker = new Worker(
     'rate-poller',
-    async () => { await pollRateEngine(); },
+    async () => {
+      await pollRateEngine();
+    },
     { connection, concurrency: 1 }
   );
   ratePollerWorker.on('completed', () => console.log('[Worker] rate-poller completed'));
@@ -117,7 +191,9 @@ export function createAllWorkers(
   // --- Chain Deposit Poller Worker ---
   const chainDepositPollerWorker = new Worker(
     'chain-deposit-poller',
-    async () => { await depositProcessor.pollAllChains(); },
+    async () => {
+      await depositProcessor.pollAllChains();
+    },
     { connection, concurrency: 1 }
   );
   chainDepositPollerWorker.on('completed', () =>
@@ -127,10 +203,30 @@ export function createAllWorkers(
     console.error('[Worker] chain-deposit-poller failed:', err.message)
   );
 
+  // --- Automated Deposit Sweep Worker (Sole sweep owner per ADR-0001) ---
+  const depositSweepWorker = new Worker(
+    'deposit-sweep',
+    async () => {
+      const summary = await depositProcessor.processSweepRetries();
+      if (summary.claimed > 0) {
+        console.log(
+          `[Worker] deposit-sweep summary: claimed=${summary.claimed}, confirmed=${summary.confirmed}, failed=${summary.failed}, skipped=${summary.skipped}`
+        );
+      }
+    },
+    { connection, concurrency: 1 }
+  );
+  depositSweepWorker.on('completed', () => console.log('[Worker] deposit-sweep completed'));
+  depositSweepWorker.on('failed', (_job, err: Error) =>
+    console.error('[Worker] deposit-sweep failed:', err.message)
+  );
+
   // --- Crypto Withdrawal Processor Worker ---
   const cryptoWithdrawalWorker = new Worker(
     'crypto-withdrawal',
-    async () => { await processCryptoWithdrawals(); },
+    async () => {
+      await processCryptoWithdrawals();
+    },
     { connection, concurrency: 5 }
   );
   cryptoWithdrawalWorker.on('completed', () =>
@@ -164,7 +260,9 @@ export function createAllWorkers(
       if (metrics) {
         console.log(
           `[Reconciliation] 📊 Liability: $${metrics.totalLiabilityUSDC.toFixed(2)} | ` +
-          `Available: $${metrics.totalAvailableUSDC.toFixed(2)}`
+          `Available: $${metrics.totalAvailableUSDC.toFixed(2)} | ` +
+          `Treasury: $${metrics.totalOnChainTreasuryUSDC.toFixed(2)} | ` +
+          `Unbacked: $${metrics.unbackedExposureUSDC.toFixed(2)}`
         );
       }
     },
@@ -176,9 +274,11 @@ export function createAllWorkers(
   );
 
   // --- Webhook Processor Worker ---
-  const webhookWorker = new Worker(
+  const webhookWorker = new Worker<WebhookJobPayload>(
     'webhook',
-    async (job) => { await webhookProcessor.processJob(job.data); },
+    async (job: Job<WebhookJobPayload>) => {
+      await webhookProcessor.processJob(job.data);
+    },
     { connection, concurrency: 10 }
   );
   webhookWorker.on('completed', (job) =>
@@ -191,7 +291,9 @@ export function createAllWorkers(
   // --- Heartbeat Worker ---
   const heartbeatWorker = new Worker(
     'worker-heartbeat',
-    async () => { await heartbeatFn(); },
+    async () => {
+      await heartbeatFn();
+    },
     { connection, concurrency: 1 }
   );
   heartbeatWorker.on('completed', () => console.log('[Worker] heartbeat completed'));
@@ -203,10 +305,11 @@ export function createAllWorkers(
     performTransferWorker,
     ratePollerWorker,
     chainDepositPollerWorker,
+    depositSweepWorker,
     cryptoWithdrawalWorker,
     staleWithdrawalRecoveryWorker,
     reconciliationWorker,
     webhookWorker,
-    heartbeatWorker,
+    heartbeatWorker
   ];
 }

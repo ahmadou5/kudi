@@ -5,8 +5,19 @@ import { prisma } from '@kudi/database';
 import { LedgerService, UserRecord } from '../../services/ledgerService';
 import { RateService } from '../../services/rateService';
 import { successResponse, errorResponse } from '../../utils/response';
-import { signAccessToken, signRefreshToken } from '../../utils/jwt';
-import { verifyPin, hashPassword, verifyPassword } from '../../utils/hash';
+import {
+  signAccessToken,
+  signRefreshToken,
+  revokeTokenJti,
+  isTokenRevoked,
+  type JwtTokenType
+} from '../../utils/jwt';
+import {
+  verifyPinAsync,
+  hashPasswordAsync,
+  verifyPasswordAsync
+} from '../../utils/hash';
+import { checkPinLockout, clearPinFailures, recordPinFailure } from '../../utils/pinLockout';
 import { getAuthenticatedUser } from '../../utils/authGuards';
 
 import { sendOTPEmail } from '../../services/emailService';
@@ -14,6 +25,7 @@ import { sendPushNotification } from '../../lib/notifications';
 import { attributeReferral } from '../referral/referral.controller';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PIN_REGEX = /^\d{4,6}$/;
 const MAX_OTP_ATTEMPTS = 5;
 
 function timingSafeStringEqual(a: string, b: string): boolean {
@@ -21,6 +33,25 @@ function timingSafeStringEqual(a: string, b: string): boolean {
   const bufB = Buffer.from(b, 'utf-8');
   if (bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function checkAccountRestriction(status?: string): { blocked: boolean; code: string; message: string; httpStatus: number } {
+  const normalized = String(status || 'ACTIVE').toUpperCase();
+  if (normalized === 'SUSPENDED') {
+    return { blocked: true, code: 'ACCOUNT_SUSPENDED', message: 'This account has been suspended', httpStatus: 403 };
+  }
+  if (normalized === 'FROZEN') {
+    return {
+      blocked: true,
+      code: 'ACCOUNT_FROZEN',
+      message: 'This account has been temporarily frozen. Contact support for assistance.',
+      httpStatus: 403
+    };
+  }
+  if (normalized === 'DELETED') {
+    return { blocked: true, code: 'ACCOUNT_DELETED', message: 'This account has been deleted', httpStatus: 403 };
+  }
+  return { blocked: false, code: '', message: '', httpStatus: 200 };
 }
 
 interface PrivyJwk {
@@ -56,15 +87,11 @@ async function getPrivyJwks(appId: string, forceRefresh = false): Promise<PrivyJ
 async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; appId: string } | null> {
   const appId = process.env.PRIVY_APP_ID?.trim().replace(/^['"]|['"]$/g, '');
   if (!appId || !token) {
-    console.warn(`[Auth] Privy token rejected: ${!appId ? 'missing_privy_app_id' : 'missing_token'}`);
     return null;
   }
 
   const parts = token.split('.');
-  if (parts.length !== 3) {
-    console.warn(`[Auth] Privy token rejected: malformed_jwt (parts=${parts.length})`);
-    return null;
-  }
+  if (parts.length !== 3) return null;
   const [headerB64, payloadB64, sigB64] = parts;
 
   let header: { alg?: string; kid?: string };
@@ -73,33 +100,16 @@ async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; app
     header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
     payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
   } catch {
-    console.warn('[Auth] Privy token rejected: json_decode_failed');
     return null;
   }
 
-  if (header.alg !== 'ES256') {
-    console.warn(`[Auth] Privy token rejected: unsupported_alg (${header.alg})`);
-    return null;
-  }
-  if (payload.iss !== 'privy.io') {
-    console.warn(`[Auth] Privy token rejected: invalid_iss (${payload.iss})`);
-    return null;
-  }
+  if (header.alg !== 'ES256' || payload.iss !== 'privy.io') return null;
   const audValid = Array.isArray(payload.aud) ? payload.aud.includes(appId) : payload.aud === appId;
-  if (!audValid || !payload.sub) {
-    console.warn(`[Auth] Privy token rejected: aud_or_sub_mismatch (tokenAud=${JSON.stringify(payload.aud)}, serverAppId=${appId}, hasSub=${Boolean(payload.sub)})`);
-    return null;
-  }
+  if (!audValid || !payload.sub) return null;
 
   const nowSec = Math.floor(Date.now() / 1000);
-  if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) {
-    console.warn(`[Auth] Privy token rejected: expired (exp=${payload.exp}, now=${nowSec}, diffSec=${typeof payload.exp === 'number' ? payload.exp - nowSec : 'nan'})`);
-    return null;
-  }
-  if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 30) {
-    console.warn(`[Auth] Privy token rejected: not_yet_valid (nbf=${payload.nbf}, now=${nowSec})`);
-    return null;
-  }
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec - 30) return null;
+  if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 30) return null;
 
   let refreshedJwks = false;
   let keys = await getPrivyJwks(appId, false);
@@ -109,10 +119,7 @@ async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; app
     refreshedJwks = true;
     jwk = header.kid ? keys.find((k) => k.kid === header.kid) : keys[0];
   }
-  if (!jwk) {
-    console.warn(`[Auth] Privy token rejected: kid_not_found (kid=${header.kid}, availableKids=${keys.map((k) => k.kid).join(',')})`);
-    return null;
-  }
+  if (!jwk) return null;
 
   const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, 'utf8');
   const signature = Buffer.from(sigB64, 'base64url');
@@ -129,10 +136,7 @@ async function verifyPrivyAccessToken(token: string): Promise<{ sub: string; app
       verified = verifyWithJwk(freshJwk);
     }
   }
-  if (!verified) {
-    console.warn(`[Auth] Privy token rejected: signature_invalid (kid=${header.kid})`);
-    return null;
-  }
+  if (!verified) return null;
 
   return { sub: payload.sub, appId };
 }
@@ -184,11 +188,6 @@ export class AuthController {
     private rateService: RateService
   ) {}
 
-  /**
-   * Lazily backfills a Stellar deposit wallet (Option A: Privy server wallet + CAP-33
-   * reserve sponsorship) for existing users who only have Solana/EVM wallets.
-   * Deduplicated in-flight per userId so concurrent profile/login calls never create duplicates.
-   */
   private async ensureStellarWallet(
     userId: string,
     wallets: Array<{ chain: string; address: string; privyWalletId?: string; metadata?: Record<string, any> }>
@@ -236,7 +235,7 @@ export class AuthController {
 
     const generatedOtp = crypto.randomInt(100000, 1000000).toString();
     if (process.env.NODE_ENV !== 'production') {
-      console.log(`[OTP Engine] 🔑 OTP Code for ${cleanEmail}: ${generatedOtp}`);
+      console.log(`[OTP Engine] OTP Code for ${cleanEmail}: ${generatedOtp}`);
     }
 
     try {
@@ -247,12 +246,21 @@ export class AuthController {
       return reply.status(503).send(errorResponse('OTP_SERVICE_UNAVAILABLE', 'OTP verification service is temporarily unavailable', 503));
     }
 
-    // Dispatch email asynchronously
-    void sendOTPEmail({ toEmail: cleanEmail, otpCode: generatedOtp }).catch((err) => {
-      console.warn('[OTP Dispatch Warning]', err?.message);
-    });
+    // Await email delivery so callers are notified immediately on email transport failure
+    const sent = await sendOTPEmail({ toEmail: cleanEmail, otpCode: generatedOtp });
+    if (!sent && process.env.NODE_ENV === 'production') {
+      await request.server.redis.del(`otp:${cleanEmail}`).catch(() => {});
+      return reply.status(502).send(
+        errorResponse('EMAIL_DELIVERY_FAILED', 'Could not send verification email. Please try again shortly.', 502)
+      );
+    }
 
-    return successResponse({ email: cleanEmail, sent: true }, 'OTP verification code sent to your email');
+    return successResponse(
+      { email: cleanEmail, sent },
+      sent
+        ? 'OTP verification code sent to your email'
+        : 'OTP generated (no email transport configured in development)'
+    );
   };
 
   public verifyPrivyOTP = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -287,7 +295,6 @@ export class AuthController {
         return reply.status(400).send(errorResponse('INVALID_OTP', 'The verification code entered is incorrect'));
       }
 
-      // Single-use OTP: delete immediately upon verification
       await request.server.redis.del(otpKey, attemptsKey);
     } catch (err: any) {
       console.error('[Redis Verification Error]', err?.message);
@@ -297,7 +304,7 @@ export class AuthController {
     const privyUserId = `privy_usr_email_${cleanEmail.replace(/[^a-zA-Z0-9]/g, '_')}`;
 
     let user = await this.ledgerService.findOrFetchUserByIdentifier(privyUserId, cleanEmail);
-    let userId = user ? user.id : `usr_${Date.now()}`;
+    const userId = user ? user.id : `usr_${crypto.randomUUID()}`;
 
     if (!user) {
       user = this.ledgerService.registerUser(userId, undefined, cleanEmail, privyUserId);
@@ -305,8 +312,9 @@ export class AuthController {
       if (referralCode) void attributeReferral(referralCode, user.id);
     }
 
-    if (user.status === 'SUSPENDED') {
-      return reply.status(403).send(errorResponse('ACCOUNT_SUSPENDED', 'This account has been suspended', 403));
+    const restriction = checkAccountRestriction(user.status);
+    if (restriction.blocked) {
+      return reply.status(restriction.httpStatus).send(errorResponse(restriction.code, restriction.message, restriction.httpStatus));
     }
 
     let userWallets = user.wallets && user.wallets.length > 0 ? user.wallets : null;
@@ -356,7 +364,6 @@ export class AuthController {
     const rawToken = (privyToken || bearerToken || '').trim();
 
     if (!rawToken) {
-      console.warn(`[Auth] Privy auth rejected: missing_raw_token (hasBodyToken=${Boolean(privyToken)}, hasBearer=${Boolean(bearerToken)})`);
       return reply.status(401).send(errorResponse('INVALID_PRIVY_TOKEN', 'A valid Privy access token is required', 401));
     }
 
@@ -397,9 +404,8 @@ export class AuthController {
       }
     }
 
-    // Use async DB-backed lookup using ONLY cryptographically verified Privy identity
     let user = await this.ledgerService.findOrFetchUserByIdentifier(verifiedPrivyUserId, verifiedEmail, verifiedPhone);
-    let userId = user ? user.id : `usr_${Date.now()}`;
+    const userId = user ? user.id : `usr_${crypto.randomUUID()}`;
 
     if (!user) {
       user = this.ledgerService.registerUser(userId, verifiedPhone, verifiedEmail, verifiedPrivyUserId);
@@ -407,11 +413,11 @@ export class AuthController {
       if (referralCode) void attributeReferral(referralCode, user.id);
     }
 
-    if (user.status === 'SUSPENDED') {
-      return reply.status(403).send(errorResponse('ACCOUNT_SUSPENDED', 'This account has been suspended', 403));
+    const restriction = checkAccountRestriction(user.status);
+    if (restriction.blocked) {
+      return reply.status(restriction.httpStatus).send(errorResponse(restriction.code, restriction.message, restriction.httpStatus));
     }
 
-    // Ensure wallets are generated once per user and reused on re-login
     let userWallets = user.wallets && user.wallets.length > 0 ? user.wallets : null;
 
     if (!userWallets) {
@@ -448,22 +454,33 @@ export class AuthController {
       return reply.status(400).send(errorResponse('MISSING_TOKEN', 'Refresh token required'));
     }
 
-    let decoded: { userId: string; email?: string; phoneNumber?: string };
+    let decoded: { userId: string; email?: string; phoneNumber?: string; type?: JwtTokenType; jti?: string };
     try {
-      decoded = request.server.jwt.verify<{ userId: string; email?: string; phoneNumber?: string }>(refreshToken);
+      decoded = request.server.jwt.verify(refreshToken);
     } catch {
-      return reply.status(401).send(errorResponse('INVALID_REFRESH_TOKEN', 'Invalid or expired refresh token'));
+      return reply.status(401).send(errorResponse('INVALID_REFRESH_TOKEN', 'Invalid or expired refresh token', 401));
+    }
+
+    // Reject access tokens sent to /auth/refresh
+    if (decoded.type !== 'refresh') {
+      return reply.status(401).send(errorResponse('INVALID_TOKEN_TYPE', 'A refresh token is required for token refresh', 401));
+    }
+
+    if (decoded.jti && (await isTokenRevoked(request.server, decoded.jti))) {
+      return reply.status(401).send(errorResponse('TOKEN_REVOKED', 'Refresh token has been revoked. Please sign in again.', 401));
     }
 
     const dbUser = await prisma.user.findUnique({
       where: { id: decoded.userId },
       select: { id: true, email: true, phoneNumber: true, role: true, status: true }
     });
-    if (!dbUser) {
+    if (!dbUser || dbUser.status === 'DELETED') {
       return reply.status(401).send(errorResponse('USER_NOT_FOUND', 'Account no longer exists. Please sign in again.', 401));
     }
-    if (dbUser.status === 'SUSPENDED') {
-      return reply.status(403).send(errorResponse('ACCOUNT_SUSPENDED', 'This account has been suspended', 403));
+
+    const restriction = checkAccountRestriction(dbUser.status);
+    if (restriction.blocked) {
+      return reply.status(restriction.httpStatus).send(errorResponse(restriction.code, restriction.message, restriction.httpStatus));
     }
 
     const newAccessToken = signAccessToken(request.server, {
@@ -473,6 +490,34 @@ export class AuthController {
       role: dbUser.role || 'USER'
     });
     return successResponse({ accessToken: newAccessToken }, 'Token refreshed successfully');
+  };
+
+  public logout = async (request: FastifyRequest, reply: FastifyReply) => {
+    const authUser = getAuthenticatedUser(request);
+    if (!authUser?.userId) {
+      return reply.status(401).send(errorResponse('UNAUTHORIZED', 'Authentication is required', 401));
+    }
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (authUser.jti) {
+      const remaining = authUser.exp ? Math.max(60, authUser.exp - nowSec) : 24 * 60 * 60;
+      await revokeTokenJti(request.server, authUser.jti, remaining);
+    }
+
+    const body = (request.body || {}) as { refreshToken?: string };
+    if (body.refreshToken) {
+      try {
+        const decodedRefresh = request.server.jwt.verify<{ jti?: string; exp?: number; userId?: string }>(body.refreshToken);
+        if (decodedRefresh?.jti && decodedRefresh.userId === authUser.userId) {
+          const remaining = decodedRefresh.exp ? Math.max(60, decodedRefresh.exp - nowSec) : 30 * 24 * 60 * 60;
+          await revokeTokenJti(request.server, decodedRefresh.jti, remaining);
+        }
+      } catch {
+        // Ignore invalid/already-expired refresh token during logout
+      }
+    }
+
+    return successResponse({ loggedOut: true }, 'Logged out successfully');
   };
 
   public registerUser = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -491,7 +536,7 @@ export class AuthController {
     let userWallets = user?.wallets && user.wallets.length > 0 ? user.wallets : null;
 
     if (!user) {
-      const userId = `usr_${Date.now()}`;
+      const userId = `usr_${crypto.randomUUID()}`;
       user = this.ledgerService.registerUser(userId, cleanPhone, cleanEmail);
       await this.ledgerService.syncUserToDb(user, true);
       if (referralCode) void attributeReferral(referralCode, user.id);
@@ -517,46 +562,102 @@ export class AuthController {
 
   public setPin = async (request: FastifyRequest, reply: FastifyReply) => {
     const authUser = getAuthenticatedUser(request);
-    const { pin } = request.body as { pin: string };
+    const { pin, currentPin } = (request.body || {}) as { pin?: string; currentPin?: string };
     const userId = authUser?.userId;
-    if (!pin || pin.length < 4) {
-      return reply.status(400).send(errorResponse('INVALID_PIN', 'PIN must be at least 4 digits'));
-    }
     if (!userId) {
       return reply.status(401).send(errorResponse('UNAUTHORIZED', 'Authentication is required', 401));
     }
-    this.ledgerService.setUserPin(userId, pin);
+
+    const cleanPin = typeof pin === 'string' ? pin.trim() : '';
+    if (!PIN_REGEX.test(cleanPin)) {
+      return reply.status(400).send(errorResponse('INVALID_PIN', 'PIN must be strictly 4 to 6 numeric digits', 400));
+    }
+
+    const user = await this.ledgerService.getUserAsync(userId);
+    if (!user) {
+      return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found', 404));
+    }
+
+    // Require currentPin verification if the user already has a PIN set
+    if (user.pinHash) {
+      const lockout = await checkPinLockout(request.server, userId);
+      if (lockout.locked) {
+        return reply.status(429).send(
+          errorResponse(
+            'PIN_LOCKED',
+            `Too many failed PIN attempts. Try again in ${Math.ceil((lockout.retryAfterSec || 900) / 60)} minute(s).`,
+            429
+          )
+        );
+      }
+
+      const validCurrent = await verifyPinAsync(String(currentPin || '').trim(), user.pinHash);
+      if (!validCurrent) {
+        const fail = await recordPinFailure(request.server, userId);
+        if (fail.locked) {
+          return reply.status(429).send(
+            errorResponse('PIN_LOCKED', 'Too many failed PIN attempts. Your PIN has been locked for 15 minutes.', 429)
+          );
+        }
+        return reply.status(401).send(
+          errorResponse('CURRENT_PIN_REQUIRED', 'Your current transaction PIN is required to set a new PIN', 401)
+        );
+      }
+      await clearPinFailures(request.server, userId);
+    }
+
+    await this.ledgerService.setUserPinAsync(userId, cleanPin);
     return successResponse(null, 'Transaction PIN set successfully');
   };
 
   public verifyPin = async (request: FastifyRequest, reply: FastifyReply) => {
     const authUser = getAuthenticatedUser(request);
-    const { pin } = request.body as { pin: string };
+    const { pin } = (request.body || {}) as { pin?: string };
     const userId = authUser?.userId;
     if (!userId) {
       return reply.status(401).send(errorResponse('UNAUTHORIZED', 'Authentication is required', 401));
     }
-    const user = this.ledgerService.getUser(userId);
+
+    const lockout = await checkPinLockout(request.server, userId);
+    if (lockout.locked) {
+      return reply.status(429).send(
+        errorResponse(
+          'PIN_LOCKED',
+          `Too many failed PIN attempts. Try again in ${Math.ceil((lockout.retryAfterSec || 900) / 60)} minute(s).`,
+          429
+        )
+      );
+    }
+
+    const user = await this.ledgerService.getUserAsync(userId);
     if (!user) {
-      return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found'));
+      return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found', 404));
     }
-    const isValid = verifyPin(pin, user.pinHash);
+
+    const isValid = await verifyPinAsync(String(pin || '').trim(), user.pinHash);
     if (!isValid) {
-      return reply.status(401).send(errorResponse('INVALID_PIN', 'Incorrect PIN'));
+      const fail = await recordPinFailure(request.server, userId);
+      if (fail.locked) {
+        return reply.status(429).send(
+          errorResponse('PIN_LOCKED', 'Too many failed PIN attempts. Your PIN has been locked for 15 minutes.', 429)
+        );
+      }
+      return reply.status(401).send(errorResponse('INVALID_PIN', 'Incorrect PIN', 401));
     }
+
+    await clearPinFailures(request.server, userId);
     return successResponse({ verified: true }, 'PIN verified successfully');
   };
 
   public getUserProfile = async (request: FastifyRequest, reply: FastifyReply) => {
     const { userId } = request.params as { userId: string };
-    const user = this.ledgerService.getUser(userId);
+    const user = await this.ledgerService.getUserAsync(userId);
     if (!user) {
-      return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found'));
+      return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found', 404));
     }
     const balance = await this.ledgerService.getBalanceAsync(userId);
     const virtualAccounts = await this.ledgerService.getUserVirtualAccountsAsync(userId);
 
-    // Always reuse stored wallets — never regenerate for an existing user
     let wallets = user.wallets && user.wallets.length > 0 ? user.wallets : null;
     if (!wallets) {
       const custodyProvider = this.custodyManager.getActiveProvider();
@@ -595,6 +696,11 @@ export class AuthController {
       profileCompleted?: boolean;
     };
 
+    const existing = await this.ledgerService.getUserAsync(userId);
+    if (!existing) {
+      return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found', 404));
+    }
+
     const updatedUser = this.ledgerService.updateUserProfile(userId, { fullName, firstName, lastName, username, dob, avatarUrl, profileCompleted });
     return successResponse({ user: toPublicUser(updatedUser) }, 'User profile updated successfully');
   };
@@ -605,12 +711,67 @@ export class AuthController {
       return reply.status(400).send(errorResponse('INVALID_USER_ID', 'User ID is required', 400));
     }
 
-    const balanceUSDC = await this.ledgerService.getBalanceAsync(userId);
-    if (balanceUSDC > 0.01) {
+    const user = await this.ledgerService.getUserAsync(userId);
+    if (!user) {
+      return reply.status(404).send(errorResponse('USER_NOT_FOUND', 'User not found', 404));
+    }
+
+    // Require PIN verification if the user has a PIN configured
+    if (user.pinHash) {
+      const lockout = await checkPinLockout(request.server, userId);
+      if (lockout.locked) {
+        return reply.status(429).send(
+          errorResponse('PIN_LOCKED', 'Too many failed PIN attempts. Try again later.', 429)
+        );
+      }
+
+      const bodyPin = (request.body as { pin?: string } | undefined)?.pin;
+      const headerPin = request.headers['x-transaction-pin'] as string | undefined;
+      const providedPin = String(bodyPin || headerPin || '').trim();
+      const valid = await verifyPinAsync(providedPin, user.pinHash);
+      if (!valid) {
+        await recordPinFailure(request.server, userId);
+        return reply.status(401).send(
+          errorResponse('INVALID_PIN', 'Valid transaction PIN is required to delete your account', 401)
+        );
+      }
+      await clearPinFailures(request.server, userId);
+    }
+
+    // Check ALL currency balances AND reservedUSDC across all BalanceAccount rows
+    const balanceRows = await prisma.balanceAccount.findMany({
+      where: { userId },
+      select: { asset: true, availableUSDC: true, reservedUSDC: true },
+    });
+    for (const row of balanceRows) {
+      const available = Number(row.availableUSDC || 0);
+      const reserved = Number(row.reservedUSDC || 0);
+      if (available > 0.01 || reserved > 0.001) {
+        return reply.status(400).send(
+          errorResponse(
+            'NON_ZERO_BALANCE',
+            `You still have ${available.toFixed(2)} ${row.asset} (reserved: ${reserved.toFixed(2)}) in your wallet. Please withdraw all funds before deleting your account.`,
+            400
+          )
+        );
+      }
+    }
+
+    // Check pending withdrawals and pending spend transactions
+    const [pendingWithdrawals, pendingSpends] = await Promise.all([
+      prisma.withdrawal.count({
+        where: { userId, status: { in: ['PENDING', 'PROCESSING', 'BROADCAST'] } },
+      }),
+      prisma.spendTransaction.count({
+        where: { userId, status: { in: ['PENDING', 'PROCESSING', 'pending', 'processing'] } },
+      }),
+    ]);
+
+    if (pendingWithdrawals > 0 || pendingSpends > 0) {
       return reply.status(400).send(
         errorResponse(
-          'NON_ZERO_BALANCE',
-          `You still have $${balanceUSDC.toFixed(2)} USDC in your wallet. Please withdraw your funds before deleting your account.`,
+          'PENDING_TRANSACTIONS',
+          'You have pending withdrawals or bank payouts in progress. Wait for them to settle before deleting your account.',
           400
         )
       );
@@ -618,6 +779,10 @@ export class AuthController {
 
     try {
       await this.ledgerService.deleteUser(userId);
+      const authUser = getAuthenticatedUser(request);
+      if (authUser?.jti) {
+        await revokeTokenJti(request.server, authUser.jti, 24 * 60 * 60);
+      }
       return successResponse({ deletedUserId: userId }, 'Account deleted successfully');
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to delete account';
@@ -641,15 +806,18 @@ export class AuthController {
 
   public testPushNotification = async (request: FastifyRequest, reply: FastifyReply) => {
     const { userId, title, body } = (request.body || {}) as { userId?: string; title?: string; body?: string };
-    const targetUserId = userId || 'usr_1788867509637';
-    const pushToken = this.ledgerService.getUserPushToken(targetUserId);
+    const targetUserId = typeof userId === 'string' ? userId.trim() : '';
+    if (!targetUserId) {
+      return reply.status(400).send(errorResponse('MISSING_USER_ID', 'userId is required to send a test push notification', 400));
+    }
+    const pushToken = await this.ledgerService.getUserPushTokenAsync(targetUserId);
     if (!pushToken) {
-      return reply.status(400).send(errorResponse('NO_PUSH_TOKEN', 'No push token registered for user'));
+      return reply.status(400).send(errorResponse('NO_PUSH_TOKEN', 'No push token registered for user', 400));
     }
     const result = await sendPushNotification(pushToken, 'DEPOSIT_RECEIVED', {
       amountUSDC: 10,
-      title: title || 'Test Push Notification 🚀',
-      body: body || 'Push notifications are fully working on Kudi!'
+      title: title || 'Test Push Notification',
+      body: body || 'Push notifications are active on Kudi!'
     });
     return successResponse(result, 'Test notification dispatched');
   };
@@ -676,13 +844,11 @@ export class AuthController {
     return successResponse({ updated: count }, 'All notifications marked read');
   };
 
-
   public setupAdmin = async (request: FastifyRequest, reply: FastifyReply) => {
     const body = (request.body || {}) as { email?: string; password?: string; setupToken?: string; fullName?: string };
     const cleanEmail = body.email?.trim().toLowerCase();
     const password = body.password || '';
     const providedToken = body.setupToken || (request.headers['x-setup-token'] as string | undefined) || '';
-    // Require a dedicated SETUP_ADMIN_TOKEN — never fall back to ADMIN_API_KEY
     const setupToken = process.env.SETUP_ADMIN_TOKEN?.trim() || '';
 
     if (!setupToken) {
@@ -695,7 +861,22 @@ export class AuthController {
       return reply.status(400).send(errorResponse('INVALID_ADMIN_SETUP', 'Valid email and password with at least 12 characters are required', 400));
     }
 
-    const passwordHash = hashPassword(password);
+    // One-time bootstrap guard: block re-running setup-admin once an active admin exists
+    // unless explicitly opted in via ALLOW_ADMIN_RESET=true
+    const existingAdminCount = await prisma.user.count({
+      where: { role: 'ADMIN', status: { not: 'DELETED' } },
+    });
+    if (existingAdminCount > 0 && process.env.ALLOW_ADMIN_RESET !== 'true') {
+      return reply.status(409).send(
+        errorResponse(
+          'ADMIN_ALREADY_CONFIGURED',
+          'An administrator account has already been configured. Set ALLOW_ADMIN_RESET=true only for intentional recovery.',
+          409
+        )
+      );
+    }
+
+    const passwordHash = await hashPasswordAsync(password);
     const existing = await prisma.user.findFirst({ where: { email: cleanEmail } });
     const user = existing
       ? await prisma.user.update({
@@ -711,7 +892,7 @@ export class AuthController {
         })
       : await prisma.user.create({
           data: {
-            id: 'usr_admin_' + Date.now(),
+            id: `usr_admin_${crypto.randomUUID()}`,
             email: cleanEmail,
             fullName: body.fullName || cleanEmail.split('@')[0],
             passwordHash,
@@ -722,7 +903,18 @@ export class AuthController {
           }
         });
 
-    this.ledgerService.syncFromDatabase().catch(() => {});
+    await prisma.adminAuditLog.create({
+      data: {
+        actorId: user.id,
+        actorEmail: user.email,
+        action: existing ? 'ADMIN_SETUP_UPDATED' : 'ADMIN_SETUP_CREATED',
+        targetType: 'USER',
+        targetId: user.id,
+        details: JSON.stringify({ email: user.email, ip: request.ip }),
+      },
+    }).catch(() => {});
+
+    void this.ledgerService.refreshUserCache(user.id);
 
     const payload = { userId: user.id, email: user.email || undefined, phoneNumber: user.phoneNumber || undefined, role: user.role || 'ADMIN' };
     return successResponse({
@@ -754,48 +946,15 @@ export class AuthController {
     const cleanEmail = rawIdentifier.includes('@') ? rawIdentifier.toLowerCase() : undefined;
     const cleanPhone = !rawIdentifier.includes('@') ? rawIdentifier : undefined;
 
-    // First check in-memory cache
-    let user = this.ledgerService.findUserByPrivyOrEmail(undefined, cleanEmail, cleanPhone);
+    let user = await this.ledgerService.findOrFetchUserByIdentifier(undefined, cleanEmail, cleanPhone);
 
-    // If not in cache, check Neon DB
-    if (!user) {
-      try {
-        const dbUser = await prisma.user.findFirst({
-          where: {
-            OR: [
-              ...(cleanEmail ? [{ email: cleanEmail }] : []),
-              ...(cleanPhone ? [{ phoneNumber: cleanPhone }] : [])
-            ]
-          }
-        });
-        if (dbUser) {
-          user = {
-            id: dbUser.id,
-            email: dbUser.email || undefined,
-            phoneNumber: dbUser.phoneNumber || undefined,
-            fullName: dbUser.fullName || undefined,
-            role: dbUser.role || 'USER',
-            passwordHash: dbUser.passwordHash || undefined,
-            status: dbUser.status || 'ACTIVE',
-            kycStatus: dbUser.kycStatus as any,
-            kycTier: dbUser.kycTier as any,
-            wallets: []
-          };
-          this.ledgerService.syncFromDatabase().catch(() => {});
-        }
-      } catch (err: any) {
-        console.warn('[AuthController] DB user lookup warning:', err?.message || err);
-      }
-    }
-
-    // Strictly require an existing user with a valid stored password hash.
-    // Never auto-provision or auto-promote admins on login, and never accept hardcoded passwords.
-    if (!user || !user.passwordHash || !verifyPassword(password, user.passwordHash)) {
+    if (!user || !user.passwordHash || !(await verifyPasswordAsync(password, user.passwordHash))) {
       return reply.status(401).send(errorResponse('INVALID_CREDENTIALS', 'Invalid email or password', 401));
     }
 
-    if (user.status === 'SUSPENDED') {
-      return reply.status(403).send(errorResponse('ACCOUNT_SUSPENDED', 'This account has been suspended', 403));
+    const restriction = checkAccountRestriction(user.status);
+    if (restriction.blocked) {
+      return reply.status(restriction.httpStatus).send(errorResponse(restriction.code, restriction.message, restriction.httpStatus));
     }
 
     const payload = { userId: user.id, email: user.email, phoneNumber: user.phoneNumber, role: user.role || 'USER' };
@@ -819,5 +978,3 @@ export class AuthController {
     }, 'Login successful');
   };
 }
-
-
