@@ -13,6 +13,7 @@ import {
   Settings2,
   Scale,
   Terminal,
+  ArrowLeftRight,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -94,6 +95,14 @@ export const NAV_ITEMS: NavItem[] = [
     description: 'Crypto deposits vs fiat payouts, mismatch delta & CSV audit',
     group: 'TREASURY',
     Icon: Scale,
+    exact: false,
+  },
+  {
+    href: '/multi-currency',
+    label: 'Multi-Currency',
+    description: 'USD, EUR, GBP & NGN conversions, balances & global payouts',
+    group: 'TREASURY',
+    Icon: ArrowLeftRight,
     exact: false,
   },
   {

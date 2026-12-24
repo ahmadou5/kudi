@@ -96,6 +96,23 @@ export default function LandingPage() {
   }> = React.useMemo(
     () => [
       {
+        tag: 'MULTI-CURRENCY',
+        title: 'Instant USD, EUR, GBP & NGN Convert',
+        description:
+          'Swap between USDC, NGN, USD, EUR, and GBP right inside Kudi with real-time FX rates and dedicated multi-currency balances.',
+        metric: 'USD · EUR · GBP · NGN',
+        pattern: 'fx',
+        Icon: Globe,
+      },
+      {
+        tag: 'GLOBAL PAYOUTS',
+        title: 'Local & Global Bank Rails',
+        description: `Send NGN to ${liveBanksCount}+ Nigerian banks via ${payoutRailLabel}, or pay out globally via USD ACH/Wire, EUR SEPA, and GBP Faster Payments.`,
+        metric: `${stats.railReliabilityPct.toFixed(1)}% uptime`,
+        pattern: 'rails',
+        Icon: Zap,
+      },
+      {
         tag: 'MULTI-CHAIN',
         title: 'Gasless Multi-Chain Deposits',
         description: `Deposit USDC or AUSD across ${chainNamesList}. Gas sponsorship and sweeping run automatically.`,
@@ -104,36 +121,23 @@ export default function LandingPage() {
         Icon: Layers,
       },
       {
-        tag: 'PAYOUT RAILS',
-        title: 'Multi-Rail Failover',
-        description: `Routes across ${payoutRailLabel} with automatic failover and reversal safety.`,
-        metric: `${stats.railReliabilityPct.toFixed(1)}% uptime`,
-        pattern: 'rails',
-        Icon: Zap,
-      },
-      {
-        tag: 'FX ORACLE',
-        title: 'Live P2P FX Oracle',
-        description:
-          'Blended Binance & Bybit depth locked upfront on every receipt.',
-        metric: '60s refresh',
-        pattern: 'fx',
-        Icon: Globe,
-      },
-      {
         tag: 'COMPLIANCE',
         title: 'Fast BVN / NIN KYC',
-        description: `Verify in under 60s via Dojah or Sumsub to unlock ${tier2LimitCompact} daily Tier 2 limits.`,
+        description: `Verify in under 60s via Dojah or Sumsub to unlock ${tier2LimitCompact} daily Tier 2 limits and global virtual accounts.`,
         metric: `Up to ${tier2LimitCompact}/day`,
         pattern: 'compliance',
         Icon: Shield,
       },
     ],
-    [chainNamesList, chainDotMetric, payoutRailLabel, stats.railReliabilityPct, tier2LimitCompact]
+    [chainNamesList, chainDotMetric, liveBanksCount, payoutRailLabel, stats.railReliabilityPct, tier2LimitCompact]
   );
 
   const faqs = React.useMemo(
     () => [
+      {
+        q: 'Which currencies can I hold, convert, and send?',
+        a: `You can hold and instantly convert between USDC, NGN, USD, EUR, and GBP inside Kudi, send Naira to ${liveBanksCount}+ Nigerian banks via NIP, and send USD (ACH/Wire), EUR (SEPA), and GBP (Faster Payments).`,
+      },
       {
         q: 'How fast do Naira payouts arrive?',
         a: `Most payouts settle via NIP in under ${stats.medianSettlementSeconds} seconds with automatic rail failover across ${payoutRailLabel}.`,
@@ -216,7 +220,7 @@ export default function LandingPage() {
                   transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : 0.05, ease: MOTION_EASE }}
                   className="text-3xl sm:text-5xl lg:text-[52px] font-bold tracking-[-0.025em] leading-[1.08] text-foreground"
                 >
-                  Hold stablecoins. Spend Naira to any Nigerian bank.
+                  Hold stablecoins. Convert &amp; spend NGN, USD, EUR &amp; GBP.
                 </motion.h1>
 
                 <motion.p
@@ -225,8 +229,8 @@ export default function LandingPage() {
                   transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : 0.1, ease: MOTION_EASE }}
                   className="max-w-lg text-sm sm:text-base text-muted-foreground leading-relaxed"
                 >
-                  Hold USDC or AUSD on {chainNamesList}. Pay any of {liveBanksCount}+ Nigerian
-                  banks in seconds at live P2P rates.
+                  Hold USDC or AUSD on {chainNamesList}. Instantly convert to NGN, USD, EUR, or GBP
+                  and pay {liveBanksCount}+ Nigerian banks or global accounts via ACH, SEPA &amp; Faster Payments.
                 </motion.p>
 
                 <motion.div
@@ -262,6 +266,14 @@ export default function LandingPage() {
                       >
                         <TokenLogoAvatar token={token} size="xs" />
                         <span>{token.symbol}</span>
+                      </span>
+                    ))}
+                    {(['NGN', 'USD', 'EUR', 'GBP'] as const).map((fiat) => (
+                      <span
+                        key={fiat}
+                        className="inline-flex items-center rounded-full border border-success/30 bg-success/10 px-2.5 py-1 text-[11px] font-bold text-success"
+                      >
+                        {fiat}
                       </span>
                     ))}
                   </div>
