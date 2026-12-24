@@ -11,6 +11,7 @@ import {
 } from './motion-primitives';
 import { motion } from 'framer-motion';
 import { CardLogoPattern } from './card-logo-pattern';
+import { CurrencyLogo } from './currency-logo';
 import { ChainLogoAvatar, SUPPORTED_CHAINS, type ChainInfo } from './ecosystem-logos';
 import { APK_CONFIG } from './apk-download';
 import {
@@ -312,7 +313,12 @@ export function SpendCalculator({
                       onChange={setTargetFiat}
                       options={TARGET_FIAT_OPTIONS.map((opt) => ({
                         value: opt.code,
-                        label: opt.code,
+                        label: (
+                          <span className="inline-flex items-center gap-1.5">
+                            <CurrencyLogo currency={opt.code} size={14} />
+                            <span>{opt.code}</span>
+                          </span>
+                        ),
                       }))}
                     />
                   </div>
@@ -321,8 +327,9 @@ export function SpendCalculator({
                       <span className="text-2xl sm:text-4xl font-bold text-success tabular-nums">
                         <RollingNumber value={`${selectedFiatMeta.symbol}${formattedNetOutput}`} />
                       </span>
-                      <span className="text-[11px] text-muted-foreground uppercase tracking-wider">
-                        {selectedFiatMeta.rail}
+                      <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground uppercase tracking-wider">
+                        <CurrencyLogo currency={selectedFiatMeta.code} size={15} />
+                        <span>{selectedFiatMeta.rail}</span>
                       </span>
                     </div>
                     {numericAmount > 0 && targetFiat === 'NGN' && (

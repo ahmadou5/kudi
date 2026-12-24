@@ -35,6 +35,16 @@ export interface Pm2ProcessSnapshot {
   restarts: number;
   cpuPercent: number;
   memoryBytes: number;
+  isKudi: boolean;
+}
+
+export interface HostProcessSnapshot {
+  pid: number;
+  user: string;
+  cpuPercent: number;
+  memPercent: number;
+  memoryBytes: number;
+  command: string;
 }
 
 export interface DeploymentRecord {
@@ -50,20 +60,24 @@ export interface DeploymentRecord {
   nodeVersion: string | null;
 }
 
-async function getKudiPm2Processes(): Promise<{ available: boolean; processes: Pm2ProcessSnapshot[] }> {
+async function getPm2Processes(): Promise<{
+  available: boolean;
+  kudiProcesses: Pm2ProcessSnapshot[];
+  allProcesses: Pm2ProcessSnapshot[];
+}> {
   try {
     const { stdout } = await execFileAsync('pm2', ['jlist'], {
       timeout: 3500,
-      maxBuffer: 2 * 1024 * 1024,
+      maxBuffer: 4 * 1024 * 1024,
     });
     const parsed = JSON.parse(stdout);
     if (!Array.isArray(parsed)) {
-      return { available: false, processes: [] };
+      return { available: false, kudiProcesses: [], allProcesses: [] };
     }
 
     const now = Date.now();
-    const processes: Pm2ProcessSnapshot[] = parsed
-      .filter((proc: any) => typeof proc?.name === 'string' && ALLOWED_PM2_PROCESSES.has(proc.name))
+    const allProcesses: Pm2ProcessSnapshot[] = parsed
+      .filter((proc: any) => typeof proc?.name === 'string')
       .map((proc: any) => {
         const pmUptime = typeof proc?.pm2_env?.pm_uptime === 'number' ? proc.pm2_env.pm_uptime : null;
         const status = String(proc?.pm2_env?.status || 'unknown');
@@ -77,13 +91,66 @@ async function getKudiPm2Processes(): Promise<{ available: boolean; processes: P
           restarts: typeof proc?.pm2_env?.restart_time === 'number' ? proc.pm2_env.restart_time : 0,
           cpuPercent: typeof proc?.monit?.cpu === 'number' ? proc.monit.cpu : 0,
           memoryBytes: typeof proc?.monit?.memory === 'number' ? proc.monit.memory : 0,
+          isKudi: ALLOWED_PM2_PROCESSES.has(proc.name),
         };
-      });
+      })
+      .sort((a, b) => b.memoryBytes - a.memoryBytes);
 
-    return { available: true, processes };
+    const kudiProcesses = allProcesses.filter((p) => p.isKudi);
+
+    return { available: true, kudiProcesses, allProcesses };
   } catch {
-    return { available: false, processes: [] };
+    return { available: false, kudiProcesses: [], allProcesses: [] };
   }
+}
+
+async function getTopHostProcesses(): Promise<HostProcessSnapshot[]> {
+  try {
+    const { stdout } = await execFileAsync(
+      'ps',
+      ['-eo', 'pid,user,%cpu,%mem,rss,comm', '--sort=-rss'],
+      { timeout: 2500, maxBuffer: 1024 * 1024 }
+    );
+    const lines = stdout.trim().split('\n').slice(1, 16);
+    const results: HostProcessSnapshot[] = [];
+    for (const line of lines) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length < 6) continue;
+      const pid = Number(parts[0]);
+      const user = parts[1];
+      const cpuPercent = Number(parts[2]);
+      const memPercent = Number(parts[3]);
+      const rssKb = Number(parts[4]);
+      const command = parts.slice(5).join(' ');
+      if (!Number.isFinite(pid) || !Number.isFinite(rssKb)) continue;
+      results.push({
+        pid,
+        user,
+        cpuPercent: Number.isFinite(cpuPercent) ? cpuPercent : 0,
+        memPercent: Number.isFinite(memPercent) ? memPercent : 0,
+        memoryBytes: rssKb * 1024,
+        command,
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+async function resolveMonorepoRoot(): Promise<string> {
+  let dir = process.cwd();
+  for (let i = 0; i < 5; i += 1) {
+    const hasWorkspace = await fs
+      .stat(path.join(dir, 'pnpm-workspace.yaml'))
+      .then(() => true)
+      .catch(() => false);
+    if (hasWorkspace) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return process.cwd();
 }
 
 async function getRootDiskUsage(): Promise<{
@@ -132,7 +199,7 @@ async function getDeploymentMetadata(): Promise<{
     workerBundleBytes: number | null;
   };
 }> {
-  const rootDir = process.cwd();
+  const rootDir = await resolveMonorepoRoot();
   const metaPath = path.join(rootDir, '.deploy-meta.json');
   const historyPath = path.join(rootDir, '.deploy-history.json');
 
@@ -366,9 +433,10 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
       heartbeats = [];
     }
 
-    // 4. PM2 (Kudi processes only) + disk + deployment metadata
-    const [pm2Info, disk, deployment] = await Promise.all([
-      getKudiPm2Processes(),
+    // 4. PM2 (Kudi + all VPS projects) + top host processes + disk + deployment metadata
+    const [pm2Info, topHostProcesses, disk, deployment] = await Promise.all([
+      getPm2Processes(),
+      getTopHostProcesses(),
       getRootDiskUsage(),
       getDeploymentMetadata(),
     ]);
@@ -419,7 +487,15 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
       },
       deployment,
       dbPulse,
-      pm2: pm2Info,
+      pm2: {
+        available: pm2Info.available,
+        processes: pm2Info.kudiProcesses,
+      },
+      vpsProjects: {
+        available: pm2Info.available,
+        processes: pm2Info.allProcesses,
+        topHostProcesses,
+      },
       heartbeats,
     });
   };
