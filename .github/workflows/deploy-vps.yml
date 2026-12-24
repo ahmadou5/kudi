@@ -76,9 +76,21 @@ jobs:
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
+          DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_BRANCH: ${{ github.ref_name }}
+          DEPLOY_ACTOR: ${{ github.actor }}
+          DEPLOY_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DEPLOY_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=25 "${VPS_USER}@${VPS_HOST}" 'bash -s' <<'EOF'
+          ssh -i ~/.ssh/id_deploy -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=25 "${VPS_USER}@${VPS_HOST}" \
+            DEPLOY_SHA="$DEPLOY_SHA" \
+            DEPLOY_BRANCH="$DEPLOY_BRANCH" \
+            DEPLOY_ACTOR="$DEPLOY_ACTOR" \
+            DEPLOY_RUN_URL="$DEPLOY_RUN_URL" \
+            DEPLOY_MESSAGE="$DEPLOY_MESSAGE" \
+            'bash -s' <<'EOF'
           set -euo pipefail
+          DEPLOY_START_TS="$(date +%s)"
           export PATH="$HOME/.local/bin:$PATH"
           cd ~/kudi
 
@@ -99,6 +111,29 @@ jobs:
           pnpm exec turbo run build --concurrency=1 \
             --filter=@kudi/api... \
             --filter=@kudi/worker...
+
+          DEPLOY_DURATION=$(( $(date +%s) - DEPLOY_START_TS ))
+          node -e '
+            const fs = require("fs");
+            const entry = {
+              commitSha: process.env.DEPLOY_SHA || "",
+              shortSha: (process.env.DEPLOY_SHA || "").slice(0, 7),
+              branch: process.env.DEPLOY_BRANCH || "main",
+              author: process.env.DEPLOY_ACTOR || "github-actions",
+              message: String(process.env.DEPLOY_MESSAGE || "").split("\n")[0].slice(0, 140),
+              source: "github-actions",
+              runUrl: process.env.DEPLOY_RUN_URL || null,
+              deployedAt: new Date().toISOString(),
+              durationSeconds: Number(process.env.DEPLOY_DURATION || 0),
+              nodeVersion: process.version
+            };
+            fs.writeFileSync(".deploy-meta.json", JSON.stringify(entry, null, 2));
+            let history = [];
+            try { history = JSON.parse(fs.readFileSync(".deploy-history.json", "utf8")); } catch {}
+            if (!Array.isArray(history)) history = [];
+            history.unshift(entry);
+            fs.writeFileSync(".deploy-history.json", JSON.stringify(history.slice(0, 20), null, 2));
+          ' DEPLOY_DURATION="$DEPLOY_DURATION"
 
           echo "==> Restarting PM2 processes"
           if pm2 describe kudi-api >/dev/null 2>&1 || pm2 describe kudi-worker >/dev/null 2>&1; then

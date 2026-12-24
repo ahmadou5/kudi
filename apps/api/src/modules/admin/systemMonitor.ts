@@ -31,9 +31,23 @@ export interface Pm2ProcessSnapshot {
   status: string;
   pid: number | null;
   uptimeMs: number | null;
+  startedAt: string | null;
   restarts: number;
   cpuPercent: number;
   memoryBytes: number;
+}
+
+export interface DeploymentRecord {
+  commitSha: string;
+  shortSha: string;
+  branch: string;
+  author: string;
+  message: string;
+  source: string;
+  runUrl: string | null;
+  deployedAt: string;
+  durationSeconds: number | null;
+  nodeVersion: string | null;
 }
 
 async function getKudiPm2Processes(): Promise<{ available: boolean; processes: Pm2ProcessSnapshot[] }> {
@@ -59,6 +73,7 @@ async function getKudiPm2Processes(): Promise<{ available: boolean; processes: P
           status,
           pid: typeof proc?.pid === 'number' && proc.pid > 0 ? proc.pid : null,
           uptimeMs: pmUptime && status === 'online' ? Math.max(0, now - pmUptime) : null,
+          startedAt: pmUptime ? new Date(pmUptime).toISOString() : null,
           restarts: typeof proc?.pm2_env?.restart_time === 'number' ? proc.pm2_env.restart_time : 0,
           cpuPercent: typeof proc?.monit?.cpu === 'number' ? proc.monit.cpu : 0,
           memoryBytes: typeof proc?.monit?.memory === 'number' ? proc.monit.memory : 0,
@@ -98,10 +113,111 @@ async function getRootDiskUsage(): Promise<{
   }
 }
 
+async function getStatInfo(filePath: string): Promise<{ mtime: string; sizeBytes: number } | null> {
+  try {
+    const st = await fs.stat(filePath);
+    return { mtime: st.mtime.toISOString(), sizeBytes: st.size };
+  } catch {
+    return null;
+  }
+}
+
+async function getDeploymentMetadata(): Promise<{
+  current: DeploymentRecord | null;
+  history: DeploymentRecord[];
+  artifacts: {
+    apiBuiltAt: string | null;
+    apiBundleBytes: number | null;
+    workerBuiltAt: string | null;
+    workerBundleBytes: number | null;
+  };
+}> {
+  const rootDir = process.cwd();
+  const metaPath = path.join(rootDir, '.deploy-meta.json');
+  const historyPath = path.join(rootDir, '.deploy-history.json');
+
+  const [apiStat, workerStat] = await Promise.all([
+    getStatInfo(path.join(rootDir, 'apps/api/dist/server.js')),
+    getStatInfo(path.join(rootDir, 'apps/worker/dist/index.js')),
+  ]);
+
+  let current: DeploymentRecord | null = null;
+  let history: DeploymentRecord[] = [];
+
+  try {
+    const raw = await fs.readFile(metaPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      current = parsed as DeploymentRecord;
+    }
+  } catch {
+    // Fallback to git info if available
+    try {
+      const [{ stdout: shaOut }, { stdout: branchOut }, { stdout: msgOut }, { stdout: authorOut }] =
+        await Promise.all([
+          execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: rootDir, timeout: 1500 }),
+          execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: rootDir, timeout: 1500 }),
+          execFileAsync('git', ['log', '-1', '--pretty=%s'], { cwd: rootDir, timeout: 1500 }),
+          execFileAsync('git', ['log', '-1', '--pretty=%an'], { cwd: rootDir, timeout: 1500 }),
+        ]);
+      const sha = shaOut.trim();
+      current = {
+        commitSha: sha,
+        shortSha: sha.slice(0, 7),
+        branch: branchOut.trim(),
+        author: authorOut.trim(),
+        message: msgOut.trim().slice(0, 140),
+        source: 'git-local',
+        runUrl: null,
+        deployedAt: apiStat?.mtime || new Date(Date.now() - process.uptime() * 1000).toISOString(),
+        durationSeconds: null,
+        nodeVersion: process.version,
+      };
+    } catch {
+      if (apiStat) {
+        current = {
+          commitSha: '',
+          shortSha: 'build',
+          branch: 'main',
+          author: os.userInfo().username || 'devuser',
+          message: 'Artifact deployed to VPS',
+          source: 'artifact',
+          runUrl: null,
+          deployedAt: apiStat.mtime,
+          durationSeconds: null,
+          nodeVersion: process.version,
+        };
+      }
+    }
+  }
+
+  try {
+    const rawHist = await fs.readFile(historyPath, 'utf8');
+    const parsedHist = JSON.parse(rawHist);
+    if (Array.isArray(parsedHist)) {
+      history = parsedHist.slice(0, 20);
+    }
+  } catch {
+    if (current) history = [current];
+  }
+
+  return {
+    current,
+    history,
+    artifacts: {
+      apiBuiltAt: apiStat?.mtime ?? null,
+      apiBundleBytes: apiStat?.sizeBytes ?? null,
+      workerBuiltAt: workerStat?.mtime ?? null,
+      workerBundleBytes: workerStat?.sizeBytes ?? null,
+    },
+  };
+}
+
 async function readTailLines(
   filePath: string,
   maxLines: number,
-  search?: string
+  search?: string,
+  level?: string
 ): Promise<{ exists: boolean; fileSizeBytes: number; updatedAt: string | null; lines: string[] }> {
   let handle: fs.FileHandle | null = null;
   try {
@@ -120,14 +236,24 @@ async function readTailLines(
       .replace(/\r\n/g, '\n')
       .split('\n');
 
-    // Drop the first potentially truncated line if we started mid-file
     if (startOffset > 0 && rawLines.length > 1) {
       rawLines = rawLines.slice(1);
     }
 
-    // Remove trailing empty line from final newline
     if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
       rawLines.pop();
+    }
+
+    if (level === 'error') {
+      rawLines = rawLines.filter((line) => {
+        const l = line.toLowerCase();
+        return l.includes('error') || l.includes('failed') || l.includes('exception') || l.includes('fatal');
+      });
+    } else if (level === 'warn') {
+      rawLines = rawLines.filter((line) => {
+        const l = line.toLowerCase();
+        return l.includes('warn') || l.includes('timeout') || l.includes('retry');
+      });
     }
 
     const query = search?.trim().toLowerCase();
@@ -180,7 +306,7 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
       }
     }
 
-    // 3. Worker heartbeats from Postgres
+    // 3. Worker heartbeats + DB pulse counts
     let heartbeats: Array<{
       id: string;
       role: string;
@@ -190,11 +316,31 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
       ageSeconds: number;
       healthy: boolean;
     }> = [];
+
+    let dbPulse: {
+      usersCount: number;
+      deposits24h: number;
+      payouts24h: number;
+      conversions24h: number;
+      openAlerts: number;
+    } | null = null;
+
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
     try {
-      const rows = await prisma.workerHeartbeat.findMany({
-        orderBy: { lastSeen: 'desc' },
-        take: 10,
-      });
+      const [rows, usersCount, deposits24h, payouts24h, conversions24h, openAlerts] =
+        await Promise.all([
+          prisma.workerHeartbeat.findMany({
+            orderBy: { lastSeen: 'desc' },
+            take: 12,
+          }),
+          prisma.user.count(),
+          prisma.deposit.count({ where: { createdAt: { gte: since24h } } }),
+          prisma.spendTransaction.count({ where: { createdAt: { gte: since24h } } }),
+          prisma.ledgerEntry.count({ where: { type: 'FX_CONVERT', createdAt: { gte: since24h } } }),
+          prisma.operatorAlert.count({ where: { status: 'OPEN' } }),
+        ]);
+
       const now = Date.now();
       heartbeats = rows.map((row) => {
         const ageSeconds = Math.max(0, Math.round((now - row.lastSeen.getTime()) / 1000));
@@ -208,18 +354,31 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
           healthy: ageSeconds < 180,
         };
       });
+
+      dbPulse = {
+        usersCount,
+        deposits24h,
+        payouts24h,
+        conversions24h,
+        openAlerts,
+      };
     } catch {
       heartbeats = [];
     }
 
-    // 4. PM2 (Kudi processes only) + disk + host metrics
-    const [pm2Info, disk] = await Promise.all([getKudiPm2Processes(), getRootDiskUsage()]);
+    // 4. PM2 (Kudi processes only) + disk + deployment metadata
+    const [pm2Info, disk, deployment] = await Promise.all([
+      getKudiPm2Processes(),
+      getRootDiskUsage(),
+      getDeploymentMetadata(),
+    ]);
 
     const totalMem = os.totalmem();
     const freeMem = os.freemem();
     const usedMem = Math.max(0, totalMem - freeMem);
     const procMem = process.memoryUsage();
     const loadAvg = os.loadavg();
+    const apiStartedAt = new Date(Date.now() - process.uptime() * 1000).toISOString();
 
     return reply.send({
       success: true,
@@ -230,6 +389,11 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
         nodeVersion: process.version,
         nodeEnv: process.env.NODE_ENV || 'development',
         hostname: os.hostname(),
+        port: process.env.PORT || '4000',
+        apiBaseUrl: process.env.API_BASE_URL || null,
+        activePaymentProvider: process.env.ACTIVE_PAYMENT_PROVIDER || 'BACHS',
+        redisEnabled: process.env.ENABLE_REDIS === 'true',
+        startedAt: apiStartedAt,
         uptimeSeconds: Math.round(process.uptime()),
         memoryRssBytes: procMem.rss,
         memoryHeapUsedBytes: procMem.heapUsed,
@@ -253,6 +417,8 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
         memoryUsedPercent: Math.round((usedMem / totalMem) * 1000) / 10,
         disk,
       },
+      deployment,
+      dbPulse,
       pm2: pm2Info,
       heartbeats,
     });
@@ -264,10 +430,12 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
       stream?: string;
       lines?: string;
       search?: string;
+      level?: string;
     };
 
     const service: LogService = query.service === 'kudi-worker' ? 'kudi-worker' : 'kudi-api';
     const stream: LogStream = query.stream === 'error' ? 'error' : 'out';
+    const level = query.level === 'error' || query.level === 'warn' ? query.level : 'all';
     const parsedLines = Number(query.lines);
     const linesCount = Number.isFinite(parsedLines)
       ? Math.min(500, Math.max(10, Math.floor(parsedLines)))
@@ -277,12 +445,13 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
     const fileName = LOG_FILE_ALLOWLIST[service][stream];
     const filePath = path.join(pm2LogDir, fileName);
 
-    const result = await readTailLines(filePath, linesCount, query.search);
+    const result = await readTailLines(filePath, linesCount, query.search, level);
 
     return reply.send({
       success: true,
       service,
       stream,
+      level,
       fileName,
       exists: result.exists,
       fileSizeBytes: result.fileSizeBytes,
@@ -294,4 +463,3 @@ export function createSystemMonitorHandlers(server: FastifyInstance) {
 
   return { getSystemStatus, getSystemLogs };
 }
-
