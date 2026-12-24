@@ -7,16 +7,18 @@ import {
   TouchableOpacity,
   Image,
 } from 'react-native';
-import { ChevronRight, QrCode, Copy, Zap, ArrowDownCircle, ShieldCheck, AlertTriangle, Clock, ArrowLeft, RotateCw } from 'lucide-react-native';
+import { ChevronRight, Copy, Zap, ArrowDownCircle, ShieldCheck, AlertTriangle, Clock, ArrowLeft, RotateCw, Landmark } from 'lucide-react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import QRCodeStyled from 'react-native-qrcode-styled';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
 import { AppModal, useAppModal } from '../../src/components/ui/AppModal';
 import { ChainLogo } from '../../src/components/ui/ChainLogo';
-import Svg, { Circle, Path } from 'react-native-svg';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import * as Clipboard from 'expo-clipboard';
 import { useVirtualAccounts } from '../../src/hooks/useVirtualAccounts';
+import { useKudiWallet } from '../../src/hooks/useKudiWallet';
 import { useAuthStore } from '../../src/store/auth.store';
 import {
   useChainsStore,
@@ -26,7 +28,6 @@ import {
   resolveWalletAddressForChain,
   PublicChainConfig,
 } from '../../src/store/chains.store';
-import { API_BASE_URL } from '../../src/lib/sdk';
 import { EnterSection } from '../../src/lib/animations';
 import { haptics } from '../../src/lib/haptics';
 
@@ -78,6 +79,7 @@ export default function DepositTab() {
   const wallets = useAuthStore(s => s.wallets);
   const chains = useChainsStore(s => s.chains);
   const { data: apiVirtualAccounts } = useVirtualAccounts();
+  const { refetchBalance, refetchTransactions } = useKudiWallet();
   const modal = useAppModal();
 
   const depositChains = useMemo(() => {
@@ -133,7 +135,7 @@ export default function DepositTab() {
   const [selectedChain, setSelectedChain] = useState<string>(() => depositChains[0]?.id || 'solana');
 
   // Off-chain state
-  const [selectedOffchainAcc, setSelectedOffchainAcc] = useState<'ngn' | 'usd'>('ngn');
+  const [selectedOffchainAcc, setSelectedOffchainAcc] = useState<string>('');
 
   // Keep selected token/chain valid if chains update in real time
   useEffect(() => {
@@ -157,32 +159,49 @@ export default function DepositTab() {
   }, [tokens, depositChains, selectedToken, selectedChain]);
 
   // ── Virtual accounts ──
-  const virtualAccounts = (apiVirtualAccounts || []).map((va: any, idx: number) => ({
-    id: va.id || String(idx),
+  const virtualAccounts = (apiVirtualAccounts || []).map((va, idx: number) => ({
+    id: (va as any).id || `${va.currency || 'NGN'}_${idx}`,
     bankName: va.bankName || 'Partner Bank',
     accountNumber: va.accountNumber,
     accountName: va.accountName || 'Verified Account',
-    currency: va.currency || 'NGN',
-    type: va.currency === 'USD' ? 'ACH & Wire Transfer' : va.currency === 'EUR' ? 'SEPA Instant Transfer' : 'Local Bank Transfer',
-    accentColor: va.currency === 'USD' ? '#60A5FA' : va.currency === 'EUR' ? '#818CF8' : palette.success
+    currency: (va.currency || 'NGN').toUpperCase(),
+    routingNumber: va.routingNumber || va.metadata?.routingNumber,
+    iban: va.iban || va.metadata?.iban,
+    bicSwift: va.bicSwift || va.bic || va.metadata?.bicSwift || va.metadata?.bic,
+    sortCode: va.sortCode || va.metadata?.sortCode,
+    type:
+      va.currency === 'USD'
+        ? 'ACH & Wire Transfer'
+        : va.currency === 'EUR'
+          ? 'SEPA Instant Transfer'
+          : va.currency === 'GBP'
+            ? 'Faster Payments (FPS)'
+            : 'Local Bank Transfer',
+    accentColor:
+      va.currency === 'USD'
+        ? '#60A5FA'
+        : va.currency === 'EUR'
+          ? '#818CF8'
+          : va.currency === 'GBP'
+            ? '#F472B6'
+            : palette.success
   }));
 
   // ── Handlers ──
   const [isScanning, setIsScanning] = useState(false);
 
-  const handleTriggerRescan = async () => {
+  const handleRefreshDeposits = async () => {
     haptics.tap();
     setIsScanning(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/deposits/rescan`, { method: 'POST' });
-      const data = await res.json();
-      if (data.newDeposits > 0) {
-        modal.alert('Deposit Found! 🎉', `Found and credited ${data.newDeposits} new deposit(s). Your balance has been updated!`, 'success');
-      } else {
-        modal.alert('Scan Complete 📡', `Scanned ${data.scannedUsers || 1} wallet(s). Blocks synced. If your transaction was recently sent, it will reflect within a few seconds.`, 'info');
-      }
+      await Promise.all([refetchBalance(), refetchTransactions()]);
+      modal.alert(
+        'Balances Refreshed',
+        'We checked for your latest deposits and synced your wallet balance and activity.',
+        'info'
+      );
     } catch {
-      modal.alert('Scan Completed', 'On-chain deposit scan executed.', 'info');
+      modal.alert('Refresh Error', 'Could not refresh balances right now. Please try again.', 'error');
     } finally {
       setIsScanning(false);
     }
@@ -474,13 +493,26 @@ export default function DepositTab() {
           <View style={[styles.addressCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
             {renderBgPattern(chainColor)}
 
-            {/* QR placeholder */}
-            <View style={[styles.qrFrame, { borderColor: hexToRgba(palette.text, isDark ? 0.12 : 0.1) }]}>
-              <QrCode size={120} color={palette.text} />
-              <View style={[styles.qrBadge, { backgroundColor: tokenDef.color }]}>
-                {renderTokenIcon(tokenDef, 18)}
+            {/* Real QR Code (only rendered when depositAddress is loaded) */}
+            {depositAddress ? (
+              <View style={[styles.qrFrame, { borderColor: hexToRgba(palette.text, isDark ? 0.12 : 0.1), backgroundColor: palette.bg }]}>
+                <QRCodeStyled
+                  data={depositAddress}
+                  size={146}
+                  color={palette.text}
+                  pieceBorderRadius={4}
+                  isPiecesGlued={false}
+                  outerEyesOptions={{ borderRadius: 12 }}
+                  innerEyesOptions={{ borderRadius: 8 }}
+                  renderBackground={() => (
+                    <Rect width="100%" height="100%" fill={palette.bg} rx={8} />
+                  )}
+                />
+                <View style={[styles.qrBadge, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+                  {renderTokenIcon(tokenDef, 20)}
+                </View>
               </View>
-            </View>
+            ) : null}
 
             <Text style={[Typography.title2, { color: palette.text, marginTop: 10, marginBottom: 4 }]}>
               {tokenDef.id} · {chainDef.shortName}
@@ -509,13 +541,13 @@ export default function DepositTab() {
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.copyBtn, { backgroundColor: palette.card, borderWidth: 1, borderColor: palette.border, marginTop: 8 }]}
-                  onPress={handleTriggerRescan}
+                  onPress={handleRefreshDeposits}
                   activeOpacity={0.8}
                   disabled={isScanning}
                 >
                   <RotateCw size={16} color={palette.text} />
                   <Text style={[Typography.bodyBold, { color: palette.text }]}>
-                    {isScanning ? `Scanning ${chainDef.shortName}...` : 'Check Deposit Status'}
+                    {isScanning ? 'Refreshing Balance…' : 'Refresh Deposit Status'}
                   </Text>
                 </TouchableOpacity>
               </>
@@ -565,96 +597,148 @@ export default function DepositTab() {
 
   // ─── Off-Chain ────────────────────────────────────────────────────────────
 
-  const renderOffchain = () => (
-    <View style={styles.stack}>
-      {/* Tab switcher */}
-      <EnterSection index={0}>
-        <View style={styles.chainTabRow}>
-          {virtualAccounts.map(acc => {
-            const active = selectedOffchainAcc === acc.id;
-            return (
-              <TouchableOpacity
-                key={acc.id}
-                onPress={() => {
-                  haptics.tap();
-                  setSelectedOffchainAcc(acc.id);
-                }}
-                activeOpacity={0.8}
-                style={[
-                  styles.chainTab,
-                  {
-                    backgroundColor: active ? palette.text : palette.card,
-                    borderColor: active ? acc.accentColor : palette.border
-                  }
-                ]}
-              >
-                <Text style={[Typography.bodyBold, { color: active ? acc.accentColor : palette.textSecondary }]}>
-                  {acc.id === 'ngn' ? '₦' : '$'}
-                </Text>
-                <Text style={[Typography.footnote, { color: active ? '#FFF' : palette.textSecondary }]}>
-                  {acc.currency} Account
-                </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-      </EnterSection>
-
-      {/* Account card */}
-      <EnterSection index={1}>
-        <View style={[styles.virtualCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          {renderBgPattern(currentVA.accentColor)}
-
-          <View style={styles.vaHeaderRow}>
-            <Text style={[Typography.caption, { color: currentVA.accentColor }]}>{currentVA.type}</Text>
-            <View style={[styles.currencyPill, { backgroundColor: currentVA.accentColor + '22' }]}>
-              <Text style={[Typography.caption, { color: currentVA.accentColor }]}>{currentVA.currency}</Text>
+  const renderOffchain = () => {
+    if (!currentVA) {
+      return (
+        <EnterSection index={0}>
+          <View style={[styles.virtualCard, { backgroundColor: palette.card, borderColor: palette.border, alignItems: 'center', paddingVertical: 28, gap: 12 }]}>
+            <View style={{ width: 52, height: 52, borderRadius: 16, backgroundColor: hexToRgba(palette.primary, 0.14), alignItems: 'center', justifyContent: 'center' }}>
+              <Landmark size={24} color={palette.primary} />
             </View>
-          </View>
-
-          <Text style={[Typography.title2, { color: palette.text, marginTop: 10 }]}>{currentVA.bankName}</Text>
-
-          <View style={[styles.accNumRow, { backgroundColor: palette.bg, borderColor: palette.border }]}>
-            <View>
-              <Text style={[Typography.caption, { color: palette.textSecondary }]}>ACCOUNT NUMBER</Text>
-              <Text style={[Typography.currencyDisplay, { color: palette.text, fontSize: 24, letterSpacing: 1 }]}>
-                {currentVA.accountNumber}
-              </Text>
-            </View>
+            <Text style={[Typography.title2, { color: palette.text, textAlign: 'center' }]}>
+              No Virtual Account Yet
+            </Text>
+            <Text style={[Typography.footnote, { color: palette.textSecondary, textAlign: 'center', lineHeight: 19, maxWidth: 280 }]}>
+              Complete identity verification to activate your dedicated Naira or global bank virtual account.
+            </Text>
             <TouchableOpacity
-              onPress={() => handleCopy(currentVA.accountNumber, `${currentVA.bankName} Account Number`)}
-              style={[styles.miniCopy, { backgroundColor: palette.text }]}
-              activeOpacity={0.8}
+              onPress={() => {
+                haptics.tap();
+                router.push('/kyc');
+              }}
+              activeOpacity={0.85}
+              style={[styles.copyBtn, { backgroundColor: palette.text, marginTop: 6 }]}
             >
-              <Copy size={15} color={palette.bg} />
+              <Text style={[Typography.bodyBold, { color: palette.bg }]}>Verify Identity</Text>
             </TouchableOpacity>
           </View>
+        </EnterSection>
+      );
+    }
 
-          <View style={styles.accMetaRow}>
-            <View>
-              <Text style={[Typography.caption, { color: palette.textSecondary }]}>BENEFICIARY</Text>
-              <Text style={[Typography.bodyBold, { color: palette.text }]}>{currentVA.accountName}</Text>
-            </View>
-            {!!(currentVA as any).routingNumber && (
-              <View>
-                <Text style={[Typography.caption, { color: palette.textSecondary }]}>ROUTING</Text>
-                <Text style={[Typography.bodyBold, { color: palette.text }]}>{(currentVA as any).routingNumber}</Text>
-              </View>
-            )}
+    const currencySymbol = (code: string) =>
+      code === 'NGN' ? '₦' : code === 'EUR' ? '€' : code === 'GBP' ? '£' : '$';
+
+    return (
+      <View style={styles.stack}>
+        {/* Tab switcher */}
+        <EnterSection index={0}>
+          <View style={styles.chainTabRow}>
+            {virtualAccounts.map(acc => {
+              const active = currentVA.id === acc.id;
+              return (
+                <TouchableOpacity
+                  key={acc.id}
+                  onPress={() => {
+                    haptics.tap();
+                    setSelectedOffchainAcc(acc.id);
+                  }}
+                  activeOpacity={0.8}
+                  style={[
+                    styles.chainTab,
+                    {
+                      backgroundColor: active ? palette.text : palette.card,
+                      borderColor: active ? acc.accentColor : palette.border
+                    }
+                  ]}
+                >
+                  <Text style={[Typography.bodyBold, { color: active ? acc.accentColor : palette.textSecondary }]}>
+                    {currencySymbol(acc.currency)}
+                  </Text>
+                  <Text style={[Typography.footnote, { color: active ? palette.bg : palette.textSecondary }]}>
+                    {acc.currency} Account
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
-        </View>
-      </EnterSection>
+        </EnterSection>
 
-      <EnterSection index={2}>
-        <View style={[styles.noticeCard, { backgroundColor: hexToRgba(palette.success, 0.1), borderColor: hexToRgba(palette.success, 0.3) }]}>
-          <Clock size={18} color={palette.success} />
-          <Text style={[Typography.footnote, { color: palette.text, flex: 1, lineHeight: 18 }]}>
-            Bank transfers are credited to your Kudi balance automatically within 30 seconds of receipt.
-          </Text>
-        </View>
-      </EnterSection>
-    </View>
-  );
+        {/* Account card */}
+        <EnterSection index={1}>
+          <View style={[styles.virtualCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+            {renderBgPattern(currentVA.accentColor)}
+
+            <View style={styles.vaHeaderRow}>
+              <Text style={[Typography.caption, { color: currentVA.accentColor }]}>{currentVA.type}</Text>
+              <View style={[styles.currencyPill, { backgroundColor: currentVA.accentColor + '22' }]}>
+                <Text style={[Typography.caption, { color: currentVA.accentColor }]}>{currentVA.currency}</Text>
+              </View>
+            </View>
+
+            <Text style={[Typography.title2, { color: palette.text, marginTop: 10 }]}>{currentVA.bankName}</Text>
+
+            <View style={[styles.accNumRow, { backgroundColor: palette.bg, borderColor: palette.border }]}>
+              <View style={{ flex: 1, paddingRight: 10 }}>
+                <Text style={[Typography.caption, { color: palette.textSecondary }]}>
+                  {currentVA.currency === 'EUR' ? 'IBAN' : 'ACCOUNT NUMBER'}
+                </Text>
+                <Text style={[Typography.currencyDisplay, { color: palette.text, fontSize: 22, letterSpacing: 1 }]} selectable>
+                  {currentVA.currency === 'EUR' ? (currentVA.iban || currentVA.accountNumber) : currentVA.accountNumber}
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() =>
+                  handleCopy(
+                    currentVA.currency === 'EUR' ? (currentVA.iban || currentVA.accountNumber) : currentVA.accountNumber,
+                    `${currentVA.bankName} Account Number`
+                  )
+                }
+                style={[styles.miniCopy, { backgroundColor: palette.text }]}
+                activeOpacity={0.8}
+              >
+                <Copy size={15} color={palette.bg} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.accMetaRow}>
+              <View>
+                <Text style={[Typography.caption, { color: palette.textSecondary }]}>BENEFICIARY</Text>
+                <Text style={[Typography.bodyBold, { color: palette.text }]}>{currentVA.accountName}</Text>
+              </View>
+              {!!currentVA.routingNumber && (
+                <View>
+                  <Text style={[Typography.caption, { color: palette.textSecondary }]}>ROUTING</Text>
+                  <Text style={[Typography.bodyBold, { color: palette.text }]}>{currentVA.routingNumber}</Text>
+                </View>
+              )}
+              {!!currentVA.sortCode && (
+                <View>
+                  <Text style={[Typography.caption, { color: palette.textSecondary }]}>SORT CODE</Text>
+                  <Text style={[Typography.bodyBold, { color: palette.text }]}>{currentVA.sortCode}</Text>
+                </View>
+              )}
+              {!!currentVA.bicSwift && (
+                <View>
+                  <Text style={[Typography.caption, { color: palette.textSecondary }]}>BIC / SWIFT</Text>
+                  <Text style={[Typography.bodyBold, { color: palette.text }]}>{currentVA.bicSwift}</Text>
+                </View>
+              )}
+            </View>
+          </View>
+        </EnterSection>
+
+        <EnterSection index={2}>
+          <View style={[styles.noticeCard, { backgroundColor: hexToRgba(palette.success, 0.1), borderColor: hexToRgba(palette.success, 0.3) }]}>
+            <Clock size={18} color={palette.success} />
+            <Text style={[Typography.footnote, { color: palette.text, flex: 1, lineHeight: 18 }]}>
+              Bank transfers are credited to your Kudi balance automatically once settled by the banking partner.
+            </Text>
+          </View>
+        </EnterSection>
+      </View>
+    );
+  };
 
   // ─── Selection screen ─────────────────────────────────────────────────────
 

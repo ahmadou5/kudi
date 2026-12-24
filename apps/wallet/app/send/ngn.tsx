@@ -42,7 +42,7 @@ import { nairaInWords } from '../../src/utils/amountWords';
 import { BankPickerModal, BankLogo } from '../../src/components/wallet/BankPickerModal';
 import { CustomNumericKeypad } from '../../src/components/ui/CustomNumericKeypad';
 import { CurrencyLogo } from '../../src/components/ui/CurrencyLogo';
-import { useAppModal } from '../../src/components/ui/AppModal';
+import { AppModal, useAppModal } from '../../src/components/ui/AppModal';
 import { TransactionResultModal } from '../../src/components/TransactionResultModal';
 import { SendHeader } from '../../src/components/send/SendHeader';
 import { SummaryCard } from '../../src/components/send/SummaryCard';
@@ -92,7 +92,7 @@ export default function SendNgnScreen() {
   const isDark = palette.scheme === 'dark';
   const modal = useAppModal();
   const { bioReady, authorize } = useSendAuth();
-  const { balanceUSDC, rateNGN, resolveAccount, spendToBank } = useKudiWallet();
+  const { balanceUSDC, balances, rateNGN, resolveAccount, spendToBank } = useKudiWallet();
   const { banks, loading: banksLoading } = useBanks();
 
   const recentBank = useRecipientsStore((s) => s.recentBank);
@@ -145,13 +145,14 @@ export default function SendNgnScreen() {
 
   const fees = useChainsStore((s) => s.fees);
   const numericBalance = parseFloat(String(balanceUSDC)) || 0;
-  const balanceNGN = numericBalance * rateNGN;
+  const directNgnBalance = Number(balances?.NGN ?? 0);
+  const balanceNGN = directNgnBalance + numericBalance * rateNGN;
   const numericAmount = parseFloat(amount) || 0;
   const activeFeeNGN = calculateFiatFeeNGN(numericAmount, fees);
   const totalNGN = numericAmount + (numericAmount > 0 ? activeFeeNGN : 0);
   const baseFeeNGN = calculateFiatFeeNGN(balanceNGN, fees);
   const maxAmountNGN = Math.floor(Math.max(0, balanceNGN - baseFeeNGN) * 100) / 100;
-  const estimatedUSDC = rateNGN > 0 ? numericAmount / rateNGN : 0;
+  const estimatedUSDC = rateNGN > 0 ? totalNGN / rateNGN : 0;
 
   const amountError = useMemo(() => {
     if (numericAmount > 0 && numericAmount < MIN_NGN) {
@@ -1149,6 +1150,9 @@ export default function SendNgnScreen() {
                 { label: 'Account name', value: accountName || '' },
                 { label: 'Account number', value: cleanAccount },
                 { label: 'Exchange rate', value: `${fmtNgn(rateNGN)} / USDC` },
+                ...(rateNGN > 0
+                  ? [{ label: 'FX equivalent', value: `≈ $${estimatedUSDC.toFixed(2)} USDC` }]
+                  : []),
                 { label: 'Amount to send', value: fmtNgn(numericAmount) },
                 { label: 'Fee', value: fmtNgn(activeFeeNGN) },
                 { label: 'Total debit', value: fmtNgn(totalNGN), total: true },
@@ -1209,6 +1213,8 @@ export default function SendNgnScreen() {
           router.replace('/(tabs)/history');
         }}
       />
+
+      <AppModal config={modal.config} onClose={modal.hide} />
     </View>
   );
 }

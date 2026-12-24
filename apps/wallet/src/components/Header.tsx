@@ -124,7 +124,7 @@ export const Header: React.FC<HeaderProps> = ({ onOpenScanner, onOpenProfile }) 
         >
           <Bell size={18} color={palette.text} />
           {unreadCount > 0 && (
-            <View style={[styles.badge, { backgroundColor: palette.primary + 94, borderColor: palette.card }]}>
+            <View style={[styles.badge, { backgroundColor: hexToRgba(palette.primary, 0.58), borderColor: palette.card }]}>
               <Text style={[styles.badgeText, { color: readableInk(palette.primary) }]}>
                 {unreadCount > 99 ? '99+' : unreadCount}
               </Text>

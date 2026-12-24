@@ -12,9 +12,12 @@ import { KudiLogoPatternBackground } from './kudi-logo-pattern';
 import { CardLogoPattern, type CardPatternVariant } from './card-logo-pattern';
 import {
   ChainLogoStack,
+  SUPPORTED_CHAINS,
   SUPPORTED_TOKENS,
   TokenLogoAvatar,
+  type ChainInfo,
 } from './ecosystem-logos';
+import { formatPayoutRailLabel } from '@/hooks/use-public-stats';
 
 interface WalkthroughStep {
   number: string;
@@ -29,67 +32,92 @@ interface WalkthroughStep {
   Icon: React.ElementType;
 }
 
-const STEPS: WalkthroughStep[] = [
-  {
-    number: '01',
-    shortLabel: 'Deposit',
-    tag: 'MULTI-CHAIN DEPOSIT',
-    title: 'Deposit USDC or AUSD',
-    description:
-      'Fund from Solana, Monad, or Stellar. Gas is handled automatically.',
-    metric: 'Solana · Monad · Stellar',
-    screenKey: 'deposit-sheet',
-    screenCaption: 'Instant Deposit Sheet',
-    pattern: 'chains',
-    Icon: ArrowDownLeft,
-  },
-  {
-    number: '02',
-    shortLabel: 'Rates',
-    tag: 'LIVE FX ORACLE',
-    title: 'Lock live P2P rates',
-    description:
-      'Blended Binance & Bybit depth. See your exact Naira payout upfront.',
-    metric: '60s live refresh',
-    screenKey: 'rates',
-    screenCaption: 'Live Exchange Rates',
-    pattern: 'fx',
-    Icon: TrendingUp,
-  },
-  {
-    number: '03',
-    shortLabel: 'Banks',
-    tag: 'NIGERIAN BANKS',
-    title: 'Pick any of 284 banks',
-    description:
-      'GTBank, OPay, Moniepoint, Zenith, Kuda & more with instant NUBAN lookup.',
-    metric: '284 NIP banks',
-    screenKey: 'bank-picker',
-    screenCaption: '284-Bank Picker',
-    pattern: 'banks',
-    Icon: Building2,
-  },
-  {
-    number: '04',
-    shortLabel: 'Payout',
-    tag: 'INSTANT SETTLEMENT',
-    title: 'Naira lands in seconds',
-    description:
-      'Auto failover from Bachs VA to Squad GTCO with instant receipts.',
-    metric: '< 10s median',
-    screenKey: 'home',
-    screenCaption: 'Confirmed Payout Feed',
-    pattern: 'rails',
-    Icon: CheckCircle2,
-  },
-];
+function formatChainList(chains: ChainInfo[]): string {
+  const names = chains.map((c) => c.name);
+  if (names.length === 0) return 'Solana, Monad, or Stellar';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} or ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`;
+}
 
-export function ScrollWalkthrough({ theme }: { theme: 'dark' | 'light' }) {
+export function ScrollWalkthrough({
+  theme,
+  activeChains = SUPPORTED_CHAINS,
+  supportedBanksCount = 284,
+  activePaymentProvider = 'bachs',
+  medianSettlementSeconds = 10,
+}: {
+  theme: 'dark' | 'light';
+  activeChains?: ChainInfo[];
+  supportedBanksCount?: number;
+  activePaymentProvider?: string;
+  medianSettlementSeconds?: number;
+}) {
   const reduced = useReducedMotion();
   const [activeIndex, setActiveIndex] = React.useState(0);
   const [direction, setDirection] = React.useState(1);
   const cardRefs = React.useRef<Array<HTMLButtonElement | null>>([]);
   const isManualClickRef = React.useRef(false);
+
+  const chains = activeChains.length > 0 ? activeChains : SUPPORTED_CHAINS;
+  const banksCount = supportedBanksCount > 0 ? supportedBanksCount : 284;
+  const settlementSeconds = medianSettlementSeconds > 0 ? medianSettlementSeconds : 10;
+
+  const steps: WalkthroughStep[] = React.useMemo(
+    () => [
+      {
+        number: '01',
+        shortLabel: 'Deposit',
+        tag: 'MULTI-CHAIN DEPOSIT',
+        title: 'Deposit USDC or AUSD',
+        description: `Fund from ${formatChainList(chains)}. Gas is sponsored automatically.`,
+        metric: chains.map((c) => c.name).join(' · '),
+        screenKey: 'deposit-sheet',
+        screenCaption: 'Instant Deposit Sheet',
+        pattern: 'chains',
+        Icon: ArrowDownLeft,
+      },
+      {
+        number: '02',
+        shortLabel: 'Rates',
+        tag: 'LIVE FX ORACLE',
+        title: 'Lock live P2P rates',
+        description:
+          'Blended Binance & Bybit depth. See your exact Naira payout and fees upfront.',
+        metric: '60s live refresh',
+        screenKey: 'rates',
+        screenCaption: 'Live Exchange Rates',
+        pattern: 'fx',
+        Icon: TrendingUp,
+      },
+      {
+        number: '03',
+        shortLabel: 'Banks',
+        tag: 'NIGERIAN BANKS',
+        title: `Pick any of ${banksCount}+ banks`,
+        description:
+          'GTBank, OPay, Moniepoint, Zenith, Kuda & more with instant NUBAN lookup.',
+        metric: `${banksCount}+ NIP banks`,
+        screenKey: 'bank-picker',
+        screenCaption: `${banksCount}+ Bank Picker`,
+        pattern: 'banks',
+        Icon: Building2,
+      },
+      {
+        number: '04',
+        shortLabel: 'Payout',
+        tag: 'INSTANT SETTLEMENT',
+        title: 'Naira lands in seconds',
+        description: `Routed via ${formatPayoutRailLabel(activePaymentProvider)} with instant receipts.`,
+        metric: `< ${settlementSeconds}s median`,
+        screenKey: 'home',
+        screenCaption: 'Confirmed Payout Feed',
+        pattern: 'rails',
+        Icon: CheckCircle2,
+      },
+    ],
+    [chains, banksCount, activePaymentProvider, settlementSeconds]
+  );
 
   const selectStep = React.useCallback((nextIdx: number, fromClick = false) => {
     setActiveIndex((prev) => {
@@ -131,7 +159,7 @@ export function ScrollWalkthrough({ theme }: { theme: 'dark' | 'light' }) {
     return () => observer.disconnect();
   }, [selectStep]);
 
-  const activeStep = STEPS[activeIndex];
+  const activeStep = steps[activeIndex];
   const screenSrc = `/screens/${theme}-${activeStep.screenKey}.png`;
 
   return (
@@ -159,7 +187,7 @@ export function ScrollWalkthrough({ theme }: { theme: 'dark' | 'light' }) {
             aria-label="Walkthrough steps"
             className="grid grid-cols-4 gap-1.5 rounded-xl border border-border bg-surface p-1.5"
           >
-            {STEPS.map((step, idx) => {
+            {steps.map((step, idx) => {
               const isActive = idx === activeIndex;
               return (
                 <button
@@ -249,7 +277,7 @@ export function ScrollWalkthrough({ theme }: { theme: 'dark' | 'light' }) {
         <div className="hidden lg:grid gap-10 lg:grid-cols-12 lg:items-stretch">
           {/* Left: 4 Crisp Cards synced 1:1 to viewport center */}
           <div className="lg:col-span-6 space-y-5">
-            {STEPS.map((step, idx) => {
+            {steps.map((step, idx) => {
               const isActive = idx === activeIndex;
               const StepIcon = step.Icon;
               return (
@@ -314,7 +342,7 @@ export function ScrollWalkthrough({ theme }: { theme: 'dark' | 'light' }) {
                       <span className="inline-flex items-center gap-2 font-bold text-foreground tabular-nums">
                         {step.number === '01' && (
                           <>
-                            <ChainLogoStack size="xs" />
+                            <ChainLogoStack size="xs" chains={chains} />
                             <TokenLogoAvatar token={SUPPORTED_TOKENS[0]} size="xs" />
                           </>
                         )}
@@ -339,7 +367,7 @@ export function ScrollWalkthrough({ theme }: { theme: 'dark' | 'light' }) {
               <div className="relative z-10 lg:sticky lg:top-24 flex flex-col items-center">
                 {/* Step progress pills */}
                 <div className="mb-6 flex items-center gap-2">
-                  {STEPS.map((s, idx) => (
+                  {steps.map((s, idx) => (
                     <button
                       key={s.number}
                       type="button"

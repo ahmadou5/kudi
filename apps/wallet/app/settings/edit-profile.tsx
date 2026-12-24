@@ -143,7 +143,7 @@ export default function EditProfileScreen() {
             router.back();
           }}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,
@@ -326,7 +326,7 @@ export default function EditProfileScreen() {
               onPress={handleSave}
               disabled={isSaving}
               accessibilityRole="button"
-              accessibility-label="Save profile"
+              accessibilityLabel="Save profile"
               style={({ pressed }) => [
                 styles.primaryBtn,
                 { backgroundColor: palette.text },

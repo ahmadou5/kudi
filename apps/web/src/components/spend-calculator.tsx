@@ -4,28 +4,110 @@ import * as React from 'react';
 import { ArrowDown, ArrowRight } from 'lucide-react';
 import { LiveDot, ScrollReveal } from './motion-primitives';
 import { CardLogoPattern } from './card-logo-pattern';
+import { ChainLogoAvatar, SUPPORTED_CHAINS, type ChainInfo } from './ecosystem-logos';
+import { APK_CONFIG } from './apk-download';
+import {
+  DEFAULT_FIAT_WITHDRAWAL_FEE,
+  calculateFiatWithdrawalFeeNGN,
+  formatPayoutRailLabel,
+  type FiatWithdrawalFeeConfig,
+} from '@/hooks/use-public-stats';
 
 const QUICK_AMOUNTS = [25, 100, 500, 1000] as const;
+
+interface SpendOption {
+  key: string;
+  symbol: string;
+  chain: ChainInfo;
+}
+
+function buildSpendOptions(chains: ChainInfo[]): SpendOption[] {
+  const source = chains.length > 0 ? chains : SUPPORTED_CHAINS;
+  const options: SpendOption[] = [];
+  const seen = new Set<string>();
+
+  for (const chain of source) {
+    const tokenList =
+      Array.isArray(chain.tokens) && chain.tokens.length > 0
+        ? chain.tokens
+        : [chain.token.split(/\s+/)[0] || 'USDC'];
+
+    for (const rawSymbol of tokenList) {
+      const symbol = rawSymbol.trim().toUpperCase();
+      if (!symbol) continue;
+      const key = `${chain.id}:${symbol}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push({ key, symbol, chain });
+    }
+  }
+
+  return options.length > 0
+    ? options
+    : [{ key: 'solana:USDC', symbol: 'USDC', chain: SUPPORTED_CHAINS[0] }];
+}
+
+function formatSettlementFeeLabel(
+  fee: FiatWithdrawalFeeConfig,
+  spreadPercentage: number
+): string {
+  const parts: string[] = [];
+  if (fee.flatNGN > 0) {
+    parts.push(`₦${fee.flatNGN.toLocaleString('en-NG')} flat`);
+  }
+  if (fee.percent > 0) {
+    parts.push(`${fee.percent}%`);
+  }
+  const feePart = parts.length > 0 ? parts.join(' + ') : '₦0 flat';
+  return `${feePart} · ${spreadPercentage}% spread`;
+}
 
 export function SpendCalculator({
   rateNGN = 1585.5,
   spreadPercentage = 0.9,
+  fiatWithdrawalFee = DEFAULT_FIAT_WITHDRAWAL_FEE,
+  activePaymentProvider = 'bachs',
+  activeChains = SUPPORTED_CHAINS,
   onDownloadClick,
 }: {
   rateNGN?: number;
   spreadPercentage?: number;
+  fiatWithdrawalFee?: FiatWithdrawalFeeConfig;
+  activePaymentProvider?: string;
+  activeChains?: ChainInfo[];
   onDownloadClick: () => void;
 }) {
-  const [token, setToken] = React.useState<'USDC' | 'AUSD'>('USDC');
+  const spendOptions = React.useMemo(() => buildSpendOptions(activeChains), [activeChains]);
+  const [selectedKey, setSelectedKey] = React.useState<string>(spendOptions[0].key);
   const [rawAmount, setRawAmount] = React.useState<string>('100');
 
-  const numericAmount = Math.max(0, parseFloat(rawAmount) || 0);
-  const ngnTotal = numericAmount * rateNGN;
+  React.useEffect(() => {
+    if (!spendOptions.some((opt) => opt.key === selectedKey)) {
+      setSelectedKey(spendOptions[0].key);
+    }
+  }, [spendOptions, selectedKey]);
 
-  const formattedNGN = new Intl.NumberFormat('en-NG', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(ngnTotal);
+  const selectedOption =
+    spendOptions.find((opt) => opt.key === selectedKey) ?? spendOptions[0];
+
+  const numericAmount = Math.max(0, parseFloat(rawAmount) || 0);
+  const grossNGN = numericAmount * rateNGN;
+  const { feeNGN, netAmountNGN } = calculateFiatWithdrawalFeeNGN(grossNGN, fiatWithdrawalFee);
+
+  const ngnFormatter = React.useMemo(
+    () =>
+      new Intl.NumberFormat('en-NG', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }),
+    []
+  );
+
+  const formattedNetNGN = ngnFormatter.format(netAmountNGN);
+  const formattedGrossNGN = ngnFormatter.format(grossNGN);
+  const formattedFeeNGN = ngnFormatter.format(feeNGN);
+  const railLabel = formatPayoutRailLabel(activePaymentProvider);
+  const feeLabel = formatSettlementFeeLabel(fiatWithdrawalFee, spreadPercentage);
 
   return (
     <section id="calculator" className="border-t border-border py-20 lg:py-28">
@@ -40,8 +122,8 @@ export function SpendCalculator({
               Exact Naira payout before you send.
             </h2>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Live Binance &amp; Bybit P2P rates refreshed every 60s. What you preview is what
-              lands.
+              Live Binance &amp; Bybit P2P rates refreshed every 60s, with settlement fees shown
+              upfront. What you preview is what lands.
             </p>
 
             <div className="border-t border-border pt-5 grid grid-cols-2 gap-4 text-xs">
@@ -49,17 +131,13 @@ export function SpendCalculator({
                 <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
                   Payout Rails
                 </span>
-                <span className="mt-1 block font-bold text-foreground">
-                  Bachs VA → Squad
-                </span>
+                <span className="mt-1 block font-bold text-foreground">{railLabel}</span>
               </div>
               <div>
                 <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
                   Settlement Fee
                 </span>
-                <span className="mt-1 block font-bold text-success">
-                  ₦0 flat · {spreadPercentage}% spread
-                </span>
+                <span className="mt-1 block font-bold text-success">{feeLabel}</span>
               </div>
             </div>
           </ScrollReveal>
@@ -77,41 +155,55 @@ export function SpendCalculator({
                 </div>
                 <span className="inline-flex items-center gap-2 rounded-full border border-success/30 bg-success/10 px-3 py-1 text-[11px] font-bold text-success tabular-nums">
                   <LiveDot />
-                  1 {token} = ₦{rateNGN.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  1 {selectedOption.symbol} = ₦
+                  {rateNGN.toLocaleString('en-US', {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
                 </span>
               </div>
 
               {/* Card Body */}
               <div className="relative z-10 p-5 sm:p-6 space-y-5">
                 {/* Input Block */}
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label
                       htmlFor="kudi-spend-input"
                       className="text-[10px] uppercase tracking-wider text-muted-foreground font-bold"
                     >
-                      You spend ({token} float)
+                      You spend ({selectedOption.symbol} on {selectedOption.chain.name})
                     </label>
-                    <div
-                      role="group"
-                      aria-label="Select stablecoin"
-                      className="inline-flex rounded-lg border border-border bg-background p-0.5"
-                    >
-                      {(['USDC', 'AUSD'] as const).map((t) => (
+                  </div>
+
+                  {/* Dynamic Active Chain & Token Selector */}
+                  <div
+                    role="group"
+                    aria-label="Select network and stablecoin"
+                    className="flex flex-wrap gap-1.5"
+                  >
+                    {spendOptions.map((opt) => {
+                      const active = opt.key === selectedOption.key;
+                      return (
                         <button
-                          key={t}
+                          key={opt.key}
                           type="button"
-                          onClick={() => setToken(t)}
-                          className={`px-2.5 py-1 text-[10px] font-bold rounded-md transition-colors cursor-pointer ${
-                            token === t
-                              ? 'bg-surface text-foreground border border-border'
-                              : 'text-muted-foreground hover:text-foreground'
+                          onClick={() => setSelectedKey(opt.key)}
+                          aria-pressed={active}
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors cursor-pointer ${
+                            active
+                              ? 'border-success bg-success/10 text-foreground'
+                              : 'border-border bg-background text-muted-foreground hover:text-foreground'
                           }`}
                         >
-                          {t}
+                          <ChainLogoAvatar chain={opt.chain} size="xs" />
+                          <span>{opt.symbol}</span>
+                          <span className="text-[10px] font-normal text-muted-foreground">
+                            {opt.chain.name}
+                          </span>
                         </button>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
 
                   <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-background px-4 py-3 focus-within:border-success transition-colors">
@@ -129,13 +221,16 @@ export function SpendCalculator({
                         aria-label="Amount in stablecoin"
                       />
                     </div>
-                    <span className="text-xs font-bold text-muted-foreground shrink-0">
-                      {token} · {token === 'USDC' ? 'Solana' : 'Monad'}
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-muted-foreground shrink-0">
+                      <ChainLogoAvatar chain={selectedOption.chain} size="xs" />
+                      <span>
+                        {selectedOption.symbol} · {selectedOption.chain.name}
+                      </span>
                     </span>
                   </div>
 
                   {/* Quick Amount Chips */}
-                  <div className="mt-2.5 flex flex-wrap gap-2">
+                  <div className="flex flex-wrap gap-2">
                     {QUICK_AMOUNTS.map((amt) => {
                       const active = numericAmount === amt;
                       return (
@@ -166,17 +261,30 @@ export function SpendCalculator({
                 </div>
 
                 {/* Output Block */}
-                <div>
-                  <span className="block text-[10px] uppercase tracking-wider text-muted-foreground font-bold mb-2">
-                    Recipient receives in any Nigerian bank
+                <div className="space-y-2">
+                  <span className="block text-[10px] uppercase tracking-wider text-muted-foreground font-bold">
+                    Recipient receives in any Nigerian bank (net of settlement fee)
                   </span>
-                  <div className="rounded-xl border border-border bg-background px-4 py-4 flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="text-2xl sm:text-4xl font-bold text-success tabular-nums">
-                      ₦{formattedNGN}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground uppercase tracking-wider">
-                      NGN · Instant NIP
-                    </span>
+                  <div className="rounded-xl border border-border bg-background px-4 py-4 space-y-2">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-2xl sm:text-4xl font-bold text-success tabular-nums">
+                        ₦{formattedNetNGN}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground uppercase tracking-wider">
+                        NGN · Instant NIP
+                      </span>
+                    </div>
+                    {numericAmount > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground tabular-nums">
+                        <span>Gross value: ₦{formattedGrossNGN}</span>
+                        <span>
+                          Settlement fee:{' '}
+                          <strong className="text-foreground">
+                            {feeNGN > 0 ? `−₦${formattedFeeNGN}` : '₦0.00'}
+                          </strong>
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -186,7 +294,11 @@ export function SpendCalculator({
                   onClick={onDownloadClick}
                   className="w-full inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-6 text-xs font-bold hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60 cursor-pointer"
                 >
-                  <span>Spend {numericAmount > 0 ? `$${numericAmount.toLocaleString()} ` : ''}{token} in Kudi Android App</span>
+                  <span>
+                    {APK_CONFIG.isApkAvailable
+                      ? `Spend ${numericAmount > 0 ? `$${numericAmount.toLocaleString()} ` : ''}${selectedOption.symbol} (${selectedOption.chain.name}) in Kudi App`
+                      : `Request Early Access — Spend ${numericAmount > 0 ? `$${numericAmount.toLocaleString()} ` : ''}${selectedOption.symbol}`}
+                  </span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </button>
               </div>
@@ -197,4 +309,3 @@ export function SpendCalculator({
     </section>
   );
 }
-

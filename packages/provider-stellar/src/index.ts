@@ -4,7 +4,7 @@
  * Supports:
  * 1. Fee-Bump Transactions (CAP-15):
  *    - Build real Stellar Transaction XDR (PaymentOp for USDC/USDT/etc.)
- *    - User wallet signs via Privy wallets RPC (raw_sign / stellar_sign)
+ *    - User wallet signs via Privy Tier-2 `/raw_sign` (Ed25519)
  *    - Gas sponsor wallet wraps & signs FeeBumpTransaction (pays 100% of XLM gas)
  *    - Submit directly to Stellar Horizon `/transactions`
  *
@@ -40,6 +40,8 @@ export interface StellarTransferConfig {
   network: 'testnet' | 'public';
   /** Horizon REST URL. Defaults to Stellar public/testnet Horizon. */
   horizonUrl?: string;
+  /** Fallback Horizon REST URL for failover on timeout/5xx/429. */
+  horizonUrlFallback?: string;
   /** Overrides PRIVY_APP_ID. Used for Privy wallets RPC auth. */
   privyAppId?: string;
   /** Overrides PRIVY_APP_SECRET. Used for Privy wallets RPC auth (Basic appId:appSecret). */
@@ -69,25 +71,33 @@ const DEFAULT_PUBLIC_HORIZON = 'https://horizon.stellar.org';
 
 const DEFAULT_BASE_FEE_STROOPS = 1000; // 0.0001 XLM (10x min base fee for fast inclusion)
 const DEFAULT_FEE_BUMP_STROOPS = BigInt(10_000); // 0.001 XLM max fee cap
+const HORIZON_TIMEOUT_MS = 15_000;
 
 export class StellarProvider {
   private gasWalletId: string;
   private gasWalletPubkey: string;
   private network: 'testnet' | 'public';
   private horizonUrl: string;
+  private horizonUrlFallback?: string;
   private privyAppId: string;
   private privyAppSecret: string;
   private usdcIssuer: string;
 
   constructor(config: StellarTransferConfig) {
-    this.gasWalletId = config.gasWalletId;
-    this.gasWalletPubkey = config.gasWalletPubkey;
+    this.gasWalletId = (config.gasWalletId || '').trim();
+    this.gasWalletPubkey = (config.gasWalletPubkey || '').trim();
     this.network = config.network;
     this.horizonUrl = (
       config.horizonUrl ??
       process.env.STELLAR_HORIZON_URL ??
       (this.network === 'public' ? DEFAULT_PUBLIC_HORIZON : DEFAULT_TESTNET_HORIZON)
     ).replace(/\/+$/, '');
+    const fallbackRaw = (
+      config.horizonUrlFallback ??
+      process.env.STELLAR_HORIZON_URL_FALLBACK ??
+      ''
+    ).replace(/\/+$/, '');
+    this.horizonUrlFallback = fallbackRaw || undefined;
     this.privyAppId = (config.privyAppId ?? process.env.PRIVY_APP_ID ?? '').trim().replace(/^['"]|['"]$/g, '');
     this.privyAppSecret = (config.privyAppSecret ?? process.env.PRIVY_APP_SECRET ?? '').trim().replace(/^['"]|['"]$/g, '');
     this.usdcIssuer =
@@ -102,8 +112,15 @@ export class StellarProvider {
       gasWalletPubkey: this.gasWalletPubkey,
       network: this.network,
       horizonUrl: this.horizonUrl,
+      horizonUrlFallback: this.horizonUrlFallback,
       usdcIssuer: this.usdcIssuer
     };
+  }
+
+  private getHorizonUrls(): string[] {
+    return [this.horizonUrl, this.horizonUrlFallback].filter(
+      (u): u is string => Boolean(u && u.trim())
+    );
   }
 
   /**
@@ -130,21 +147,6 @@ export class StellarProvider {
     };
   }
 
-  private async privyWalletsRpc<T>(walletId: string, method: string, params: Record<string, unknown>): Promise<T> {
-    const url = `https://api.privy.io/v1/wallets/${walletId}/rpc`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: this.privyAuthHeaders(),
-      body: JSON.stringify({ method, params })
-    });
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`Privy wallets RPC ${method} failed: ${res.status} ${text}`);
-    }
-    const json = (await res.json()) as { data?: T };
-    return (json.data as T) ?? (json as unknown as T);
-  }
-
   /**
    * Sign a 32-byte Stellar transaction hash via Privy Tier-2 `/raw_sign` (Ed25519).
    * Matches Pila's `privy.StellarRawSign`:
@@ -153,16 +155,22 @@ export class StellarProvider {
    * Returns a 64-byte signature Buffer.
    */
   private async privyRawSignHash(walletId: string, txHash: Buffer): Promise<Buffer> {
+    if (!this.hasPrivyCreds() || !walletId) {
+      throw new Error(
+        '[StellarProvider] PRIVY_APP_ID, PRIVY_APP_SECRET, and walletId are required for Privy raw_sign.'
+      );
+    }
     const hashHex = `0x${txHash.toString('hex')}`;
     const url = `https://api.privy.io/v1/wallets/${walletId}/raw_sign`;
     const res = await fetch(url, {
       method: 'POST',
       headers: this.privyAuthHeaders(),
-      body: JSON.stringify({ params: { hash: hashHex } })
+      body: JSON.stringify({ params: { hash: hashHex } }),
+      signal: AbortSignal.timeout(HORIZON_TIMEOUT_MS)
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
-      throw new Error(`Privy wallets raw_sign failed: ${res.status} ${text}`);
+      throw new Error(`Privy wallets raw_sign failed: ${res.status} ${text.slice(0, 300)}`);
     }
     const json = (await res.json()) as { data?: { signature?: string }; signature?: string };
     const rawSig = json.data?.signature ?? json.signature;
@@ -177,58 +185,138 @@ export class StellarProvider {
     return sigBuf;
   }
 
-  /** Fetch a Stellar account's current sequence number and balances from Horizon. */
+  /** Fetch a Stellar account's current sequence number and balances from Horizon with failover. */
   public async getAccount(address: string): Promise<{
     exists: boolean;
     sequence: bigint;
     balances: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }>;
   }> {
-    const res = await fetch(`${this.horizonUrl}/accounts/${address}`);
-    if (res.status === 404) {
-      return { exists: false, sequence: BigInt(0), balances: [] };
+    const urls = this.getHorizonUrls();
+    let lastErr: Error | null = null;
+
+    for (const base of urls) {
+      try {
+        const res = await fetch(`${base}/accounts/${encodeURIComponent(address)}`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(HORIZON_TIMEOUT_MS)
+        });
+        if (res.status === 404) {
+          return { exists: false, sequence: BigInt(0), balances: [] };
+        }
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          lastErr = new Error(`Horizon getAccount failed (${res.status}): ${text.slice(0, 200)}`);
+          // Retry fallback on rate-limit or 5xx; fail fast on client 4xx (other than 429)
+          if (res.status === 429 || res.status >= 500) continue;
+          throw lastErr;
+        }
+        const data = (await res.json()) as {
+          sequence?: string;
+          balances?: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }>;
+        };
+        return {
+          exists: true,
+          sequence: BigInt(data.sequence || '0'),
+          balances: Array.isArray(data.balances) ? data.balances : []
+        };
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        if (base === urls[urls.length - 1]) throw lastErr;
+      }
     }
-    if (!res.ok) {
-      const text = await res.text().catch(() => '');
-      throw new Error(`Horizon getAccount failed (${res.status}): ${text.slice(0, 200)}`);
-    }
-    const data = (await res.json()) as {
-      sequence?: string;
-      balances?: Array<{ asset_type: string; asset_code?: string; asset_issuer?: string; balance: string }>;
-    };
-    return {
-      exists: true,
-      sequence: BigInt(data.sequence || '0'),
-      balances: Array.isArray(data.balances) ? data.balances : []
-    };
+
+    throw lastErr ?? new Error('Horizon getAccount failed: no Horizon endpoints configured');
   }
 
-  /** Submit a base64-encoded signed TransactionEnvelope XDR to Horizon `/transactions`. */
+  /** Fetch a Stellar transaction status from Horizon `/transactions/{hash}` with failover. */
+  public async getTransaction(txHash: string): Promise<{
+    found: boolean;
+    successful: boolean;
+    ledger?: number;
+    sourceAccount?: string;
+  }> {
+    const urls = this.getHorizonUrls();
+    let lastErr: Error | null = null;
+
+    for (const base of urls) {
+      try {
+        const res = await fetch(`${base}/transactions/${encodeURIComponent(txHash)}`, {
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(HORIZON_TIMEOUT_MS)
+        });
+        if (res.status === 404) {
+          return { found: false, successful: false };
+        }
+        if (!res.ok) {
+          const text = await res.text().catch(() => '');
+          lastErr = new Error(`Horizon getTransaction failed (${res.status}): ${text.slice(0, 200)}`);
+          if (res.status === 429 || res.status >= 500) continue;
+          throw lastErr;
+        }
+        const data = (await res.json()) as {
+          successful?: boolean;
+          ledger?: number;
+          source_account?: string;
+        };
+        return {
+          found: true,
+          successful: data.successful === true,
+          ledger: typeof data.ledger === 'number' ? data.ledger : undefined,
+          sourceAccount: data.source_account
+        };
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        if (base === urls[urls.length - 1]) throw lastErr;
+      }
+    }
+
+    throw lastErr ?? new Error('Horizon getTransaction failed: no Horizon endpoints configured');
+  }
+
+  /** Submit a base64-encoded signed TransactionEnvelope XDR to Horizon `/transactions` with failover. */
   public async submitToHorizon(envelopeXdrBase64: string): Promise<{ hash: string; ledger?: number }> {
+    const urls = this.getHorizonUrls();
     const body = new URLSearchParams({ tx: envelopeXdrBase64 });
-    const res = await fetch(`${this.horizonUrl}/transactions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString()
-    });
-    const json = (await res.json().catch(() => ({}))) as {
-      hash?: string;
-      ledger?: number;
-      title?: string;
-      detail?: string;
-      extras?: { result_codes?: unknown };
-    };
-    if (!res.ok || !json.hash) {
-      const codes = json.extras?.result_codes ? JSON.stringify(json.extras.result_codes) : '';
-      throw new Error(
-        `Horizon submitTransaction failed (${res.status}): ${json.detail || json.title || 'unknown'} ${codes}`.trim()
-      );
-    }
-    return { hash: json.hash, ledger: json.ledger };
-  }
+    let lastErr: Error | null = null;
 
-  /** Deterministic digest of arbitrary input (hex, no randomness) for offline dev fallback. */
-  private digestHex(input: string, length = 48): string {
-    return Buffer.from(input, 'utf8').toString('hex').slice(0, length).padEnd(length, '0');
+    for (const base of urls) {
+      try {
+        const res = await fetch(`${base}/transactions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: body.toString(),
+          signal: AbortSignal.timeout(HORIZON_TIMEOUT_MS)
+        });
+        const json = (await res.json().catch(() => ({}))) as {
+          hash?: string;
+          ledger?: number;
+          title?: string;
+          detail?: string;
+          extras?: { result_codes?: unknown };
+        };
+        if (res.ok && json.hash) {
+          return { hash: json.hash, ledger: json.ledger };
+        }
+        const codes = json.extras?.result_codes ? JSON.stringify(json.extras.result_codes) : '';
+        lastErr = new Error(
+          `Horizon submitTransaction failed (${res.status}): ${json.detail || json.title || 'unknown'} ${codes}`.trim()
+        );
+        // Only fail over on transient 429 / 5xx / 504 (tx timeout); do NOT retry deterministic 4xx ledger rejections
+        if (res.status === 429 || res.status >= 500) {
+          continue;
+        }
+        throw lastErr;
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        // Deterministic 4xx thrown above must not retry on fallback
+        if (lastErr.message.includes('Horizon submitTransaction failed (4') && !lastErr.message.includes('(429)')) {
+          throw lastErr;
+        }
+        if (base === urls[urls.length - 1]) throw lastErr;
+      }
+    }
+
+    throw lastErr ?? new Error('Horizon submitTransaction failed: no Horizon endpoints configured');
   }
 
   /**
@@ -239,9 +327,6 @@ export class StellarProvider {
    *   2. Creates `userPubkey` with startingBalance = "0" (if not yet activated)
    *   3. Adds `ChangeTrust` for every requested stablecoin asset not yet trusted
    *   4. Ends sponsoring future reserves (signed by `userWalletId`)
-   *
-   * Result: User holds 0 XLM, sponsor locks 1.5 XLM reserve (reclaimable),
-   * and user can immediately receive & send USDC/USDT on Stellar.
    */
   public async sponsorAccountAndTrustline(params: {
     userWalletId: string;
@@ -255,6 +340,9 @@ export class StellarProvider {
 
     if (!isValidStellarPublicKey(params.userPubkey)) {
       throw new Error(`Invalid user Stellar public key: ${params.userPubkey}`);
+    }
+    if (!params.userWalletId) {
+      throw new Error('userWalletId is required for CAP-33 sponsorship');
     }
     if (!isValidStellarPublicKey(this.gasWalletPubkey) || !this.gasWalletId) {
       throw new Error(
@@ -332,8 +420,9 @@ export class StellarProvider {
   }
 
   /**
-   * Build a real Stellar Payment Transaction (base64 XDR) when sourceAccount + sequenceNumber
-   * are provided, or a metadata-rich payment descriptor for callers that pass them at sign time.
+   * Build a real Stellar Payment Transaction (base64 XDR).
+   * Fails closed if `sourceAccount`, `sequenceNumber`, `toAddress`, or `assetIssuer`
+   * are missing/invalid — never generates synthetic placeholder XDR.
    */
   public buildBaseTransaction(
     toAddress: string,
@@ -349,12 +438,30 @@ export class StellarProvider {
   ): {
     baseOperations: any[];
     baseTxXdr: string;
-    txBodyBase64?: string;
+    txBodyBase64: string;
     networkPassphrase: string;
     asset: { code: string; issuer: string; type: string };
   } {
     const code = (options?.assetCode || 'USDC').toUpperCase();
-    const issuer = assetIssuer ?? this.usdcIssuer;
+    const issuer = (assetIssuer ?? this.usdcIssuer).trim();
+
+    if (!isValidStellarPublicKey(toAddress)) {
+      throw new Error(`[StellarProvider] Invalid destination Stellar public key: ${toAddress}`);
+    }
+    if (!isValidStellarPublicKey(issuer)) {
+      throw new Error(`[StellarProvider] Invalid Stellar asset issuer public key: ${issuer}`);
+    }
+    if (!options?.sourceAccount || !isValidStellarPublicKey(options.sourceAccount)) {
+      throw new Error(
+        '[StellarProvider] buildBaseTransaction requires a valid G... sourceAccount public key.'
+      );
+    }
+    if (options.sequenceNumber === undefined) {
+      throw new Error(
+        '[StellarProvider] buildBaseTransaction requires a live sequenceNumber from Horizon.'
+      );
+    }
+
     const asset = {
       code,
       issuer,
@@ -370,45 +477,28 @@ export class StellarProvider {
     ];
 
     const networkPassphrase = this.networkPassphrase();
+    const paymentOp = encodePaymentOp(toAddress, { code, issuer }, amount);
+    const txBody = encodeTransactionV1({
+      sourceAccount: options.sourceAccount,
+      sequenceNumber: options.sequenceNumber,
+      feeStroops: options.feeStroops ?? DEFAULT_BASE_FEE_STROOPS,
+      operations: [paymentOp],
+      timeoutSeconds: options.timeoutSeconds ?? 60
+    });
+    const unsignedEnvelope = encodeTransactionEnvelopeV1(txBody, []);
 
-    // Build real Stellar XDR whenever valid G... source & destination keys are provided
-    if (
-      options?.sourceAccount &&
-      isValidStellarPublicKey(options.sourceAccount) &&
-      isValidStellarPublicKey(toAddress) &&
-      isValidStellarPublicKey(issuer) &&
-      options.sequenceNumber !== undefined
-    ) {
-      const paymentOp = encodePaymentOp(toAddress, { code, issuer }, amount);
-      const txBody = encodeTransactionV1({
-        sourceAccount: options.sourceAccount,
-        sequenceNumber: options.sequenceNumber,
-        feeStroops: options.feeStroops ?? DEFAULT_BASE_FEE_STROOPS,
-        operations: [paymentOp],
-        timeoutSeconds: options.timeoutSeconds ?? 60
-      });
-      const unsignedEnvelope = encodeTransactionEnvelopeV1(txBody, []);
-      return {
-        baseOperations,
-        baseTxXdr: unsignedEnvelope.toString('base64'),
-        txBodyBase64: txBody.toString('base64'),
-        networkPassphrase,
-        asset
-      };
-    }
-
-    // Fallback descriptor when called without sourceAccount/sequence (e.g., unit tests)
-    const envelopeDigest = this.digestHex(`${toAddress}:${amount}:${code}:${issuer}:${networkPassphrase}`, 48);
-    const baseTxXdr = `AAAAAHL-base-${envelopeDigest}`;
-    return { baseOperations, baseTxXdr, networkPassphrase, asset };
+    return {
+      baseOperations,
+      baseTxXdr: unsignedEnvelope.toString('base64'),
+      txBodyBase64: txBody.toString('base64'),
+      networkPassphrase,
+      asset
+    };
   }
 
   /**
-   * Build + sign a base Stellar payment transaction via Privy wallets RPC.
-   * When `sourceAccount` is a valid Stellar pubkey and Privy credentials are set,
-   * fetches the live sequence number from Horizon, encodes real XDR, signs the
-   * SHA-256 transaction hash via Privy `raw_sign`, and returns a valid signed
-   * TransactionEnvelope XDR (base64).
+   * Build + sign a base Stellar payment transaction via Privy Tier-2 `/raw_sign` (Ed25519).
+   * Fails closed if Privy credentials, `walletId`, or a valid `sourceAccount` are missing.
    */
   public async signBaseTransaction(baseTxOptions: {
     network?: 'testnet' | 'public';
@@ -418,142 +508,123 @@ export class StellarProvider {
     baseTxXdr?: string;
     txBodyBase64?: string;
   }): Promise<{ xdr: string }> {
-    const walletId = baseTxOptions.walletId ?? process.env.PRIVY_USER_WALLET_ID ?? '';
+    const walletId = (baseTxOptions.walletId ?? process.env.PRIVY_USER_WALLET_ID ?? '').trim();
+    const sourceAccount = (baseTxOptions.sourceAccount ?? '').trim();
     const network = baseTxOptions.network ?? this.network;
     const passphrase =
       network === 'testnet'
         ? 'Test SDF Network ; September 2015'
         : 'Public Global Stellar Network ; September 2015';
 
-    if (this.hasPrivyCreds() && walletId && baseTxOptions.sourceAccount && isValidStellarPublicKey(baseTxOptions.sourceAccount)) {
-      let txBody: Buffer;
-      if (baseTxOptions.txBodyBase64) {
-        txBody = Buffer.from(baseTxOptions.txBodyBase64, 'base64');
-      } else {
-        const op = baseTxOptions.baseOperations?.[0];
-        if (!op || op.type !== 'payment') {
-          throw new Error('StellarProvider.signBaseTransaction requires a payment operation');
-        }
-        const acct = await this.getAccount(baseTxOptions.sourceAccount);
-        if (!acct.exists) {
-          throw new Error(`Source Stellar account ${baseTxOptions.sourceAccount.slice(0, 8)}... is not activated`);
-        }
-        const paymentOp = encodePaymentOp(
-          op.destination,
-          { code: op.asset?.code || 'USDC', issuer: op.asset?.issuer || this.usdcIssuer },
-          String(op.amount)
-        );
-        txBody = encodeTransactionV1({
-          sourceAccount: baseTxOptions.sourceAccount,
-          sequenceNumber: acct.sequence + BigInt(1),
-          feeStroops: DEFAULT_BASE_FEE_STROOPS,
-          operations: [paymentOp],
-          timeoutSeconds: 60
-        });
-      }
-
-      const txHash = computeTransactionHash(txBody, passphrase, ENVELOPE_TYPE_TX);
-      const signatureBytes = await this.privyRawSignHash(walletId, txHash);
-      const signedEnvelope = encodeTransactionEnvelopeV1(txBody, [
-        { signerPublicKey: baseTxOptions.sourceAccount, signatureBytes }
-      ]);
-      return { xdr: signedEnvelope.toString('base64') };
-    }
-
-    if (this.hasPrivyCreds() && walletId) {
-      const data = await this.privyWalletsRpc<{ signed_xdr?: string; xdr?: string; signedXdr?: string }>(
-        walletId,
-        'stellar_sign',
-        { xdr: baseTxOptions.baseTxXdr ?? JSON.stringify(baseTxOptions.baseOperations), network }
+    if (!this.hasPrivyCreds()) {
+      throw new Error(
+        '[StellarProvider] signBaseTransaction failed: PRIVY_APP_ID and PRIVY_APP_SECRET are required.'
       );
-      const signed = data.signed_xdr ?? data.xdr ?? data.signedXdr;
-      if (!signed) throw new Error('Privy stellar_sign response missing signed XDR');
-      return { xdr: signed };
+    }
+    if (!walletId) {
+      throw new Error(
+        '[StellarProvider] signBaseTransaction failed: user walletId is required.'
+      );
+    }
+    if (!isValidStellarPublicKey(sourceAccount)) {
+      throw new Error(
+        `[StellarProvider] signBaseTransaction failed: valid G... sourceAccount is required (got "${sourceAccount}").`
+      );
     }
 
-    console.warn(
-      '[StellarProvider] Privy credentials or user wallet id missing; returning deterministic dev XDR.'
-    );
-    const input = baseTxOptions.baseTxXdr ?? JSON.stringify(baseTxOptions.baseOperations);
-    const digest = this.digestHex(`${network}:${input}`, 48);
-    const passphraseTag = network === 'testnet' ? 'testnet' : 'public';
-    return { xdr: `AAAAAP-signed-${passphraseTag}-${digest}` };
+    let txBody: Buffer;
+    if (baseTxOptions.txBodyBase64) {
+      txBody = Buffer.from(baseTxOptions.txBodyBase64, 'base64');
+    } else {
+      const op = baseTxOptions.baseOperations?.[0];
+      if (!op || op.type !== 'payment') {
+        throw new Error('[StellarProvider] signBaseTransaction requires a payment operation.');
+      }
+      const acct = await this.getAccount(sourceAccount);
+      if (!acct.exists) {
+        throw new Error(`Source Stellar account ${sourceAccount.slice(0, 8)}... is not activated`);
+      }
+      const paymentOp = encodePaymentOp(
+        op.destination,
+        { code: op.asset?.code || 'USDC', issuer: op.asset?.issuer || this.usdcIssuer },
+        String(op.amount)
+      );
+      txBody = encodeTransactionV1({
+        sourceAccount,
+        sequenceNumber: acct.sequence + BigInt(1),
+        feeStroops: DEFAULT_BASE_FEE_STROOPS,
+        operations: [paymentOp],
+        timeoutSeconds: 60
+      });
+    }
+
+    const txHash = computeTransactionHash(txBody, passphrase, ENVELOPE_TYPE_TX);
+    const signatureBytes = await this.privyRawSignHash(walletId, txHash);
+    const signedEnvelope = encodeTransactionEnvelopeV1(txBody, [
+      { signerPublicKey: sourceAccount, signatureBytes }
+    ]);
+    return { xdr: signedEnvelope.toString('base64') };
   }
 
   /**
    * Wrap a signed inner TransactionEnvelope XDR in a CAP-15 FeeBumpTransaction
-   * and sign it with `PRIVY_STELLAR_GAS_WALLET` so the sponsor pays 100% of XLM gas.
+   * and sign it with `PRIVY_STELLAR_GAS_WALLET` via Privy `/raw_sign`.
+   * Fails closed if credentials, gas wallet, or inner XDR envelope are invalid.
    */
   public async signFeeBumpTransaction(signedInnerEnvelopeXdrBase64: string): Promise<{ xdr: string }> {
-    if (this.hasPrivyCreds() && this.gasWalletId && isValidStellarPublicKey(this.gasWalletPubkey)) {
-      const innerBuf = Buffer.from(signedInnerEnvelopeXdrBase64, 'base64');
-      // Verify inner envelope starts with ENVELOPE_TYPE_TX (2) before wrapping
-      if (innerBuf.length >= 4 && innerBuf.readInt32BE(0) === ENVELOPE_TYPE_TX) {
-        const feeBumpTx = encodeFeeBumpTransaction(
-          this.gasWalletPubkey,
-          DEFAULT_FEE_BUMP_STROOPS,
-          innerBuf
-        );
-        const feeBumpHash = computeTransactionHash(
-          feeBumpTx,
-          this.networkPassphrase(),
-          ENVELOPE_TYPE_TX_FEE_BUMP
-        );
-        const sponsorSig = await this.privyRawSignHash(this.gasWalletId, feeBumpHash);
-        const feeBumpEnvelope = encodeFeeBumpEnvelope(feeBumpTx, [
-          { signerPublicKey: this.gasWalletPubkey, signatureBytes: sponsorSig }
-        ]);
-        return { xdr: feeBumpEnvelope.toString('base64') };
-      }
-
-      // Legacy fallback via Privy stellar_signFeeBump RPC
-      const data = await this.privyWalletsRpc<{ signed_xdr?: string; xdr?: string; signedXdr?: string }>(
-        this.gasWalletId,
-        'stellar_signFeeBump',
-        { xdr: signedInnerEnvelopeXdrBase64, feeSource: this.gasWalletPubkey, network: this.network }
+    if (!this.hasPrivyCreds()) {
+      throw new Error(
+        '[StellarProvider] signFeeBumpTransaction failed: PRIVY_APP_ID and PRIVY_APP_SECRET are required.'
       );
-      const signed = data.signed_xdr ?? data.xdr ?? data.signedXdr;
-      if (!signed) throw new Error('Privy stellar_signFeeBump response missing signed XDR');
-      return { xdr: signed };
+    }
+    if (!this.gasWalletId || !isValidStellarPublicKey(this.gasWalletPubkey)) {
+      throw new Error(
+        '[StellarProvider] signFeeBumpTransaction failed: PRIVY_STELLAR_GAS_WALLET_ID and valid G... PRIVY_STELLAR_GAS_WALLET_PUBKEY are required.'
+      );
     }
 
-    console.warn(
-      '[StellarProvider] Privy credentials or valid Stellar gas wallet missing; returning deterministic dev fee-bump XDR.'
+    const innerBuf = Buffer.from(signedInnerEnvelopeXdrBase64 || '', 'base64');
+    if (innerBuf.length < 4 || innerBuf.readInt32BE(0) !== ENVELOPE_TYPE_TX) {
+      throw new Error(
+        '[StellarProvider] signFeeBumpTransaction failed: expected valid ENVELOPE_TYPE_TX (2) base64 XDR envelope.'
+      );
+    }
+
+    const feeBumpTx = encodeFeeBumpTransaction(
+      this.gasWalletPubkey,
+      DEFAULT_FEE_BUMP_STROOPS,
+      innerBuf
     );
-    const digest = this.digestHex(`${signedInnerEnvelopeXdrBase64}:${this.gasWalletPubkey}`, 48);
-    return { xdr: `AAAAAQ-feeBump-${digest}` };
+    const feeBumpHash = computeTransactionHash(
+      feeBumpTx,
+      this.networkPassphrase(),
+      ENVELOPE_TYPE_TX_FEE_BUMP
+    );
+    const sponsorSig = await this.privyRawSignHash(this.gasWalletId, feeBumpHash);
+    const feeBumpEnvelope = encodeFeeBumpEnvelope(feeBumpTx, [
+      { signerPublicKey: this.gasWalletPubkey, signatureBytes: sponsorSig }
+    ]);
+    return { xdr: feeBumpEnvelope.toString('base64') };
   }
 
   /**
-   * Submit a signed FeeBumpTransactionEnvelope XDR to Stellar Horizon `/transactions`.
+   * Submit a signed FeeBumpTransactionEnvelope (or TransactionEnvelope) XDR
+   * directly to Stellar Horizon `/transactions`. Fails closed on invalid XDR.
    */
   public async submitFeeBumpTransaction(feeBumpXdrBase64: string): Promise<{ hash: string }> {
-    const buf = Buffer.from(feeBumpXdrBase64, 'base64');
+    const buf = Buffer.from(feeBumpXdrBase64 || '', 'base64');
     const isRealEnvelope =
       buf.length >= 4 &&
       (buf.readInt32BE(0) === ENVELOPE_TYPE_TX_FEE_BUMP || buf.readInt32BE(0) === ENVELOPE_TYPE_TX);
 
-    if (isRealEnvelope) {
-      const submitted = await this.submitToHorizon(feeBumpXdrBase64);
-      return { hash: submitted.hash };
-    }
-
-    if (this.hasPrivyCreds() && this.gasWalletId) {
-      const data = await this.privyWalletsRpc<{ hash?: string; tx_hash?: string; txHash?: string }>(
-        this.gasWalletId,
-        'stellar_submitTransaction',
-        { xdr: feeBumpXdrBase64, network: this.network }
+    if (!isRealEnvelope) {
+      throw new Error(
+        '[StellarProvider] submitFeeBumpTransaction failed: invalid Stellar TransactionEnvelope XDR.'
       );
-      const hash = data.hash ?? data.tx_hash ?? data.txHash;
-      if (!hash) throw new Error('Privy stellar_submitTransaction response missing hash');
-      return { hash };
     }
 
-    console.warn(
-      '[StellarProvider] Non-XDR dev envelope; returning deterministic dev hash.'
-    );
-    const hash = this.digestHex(`submit:${feeBumpXdrBase64}`, 64);
-    return { hash };
+    const submitted = await this.submitToHorizon(feeBumpXdrBase64);
+    return { hash: submitted.hash };
   }
 
   /**
@@ -567,6 +638,20 @@ export class StellarProvider {
     assetCode?: string;
     assetIssuer?: string;
   }): Promise<StellarTransferResult> {
+    if (!params.userWalletId) {
+      throw new Error('[StellarProvider] executeSponsoredPayment requires userWalletId.');
+    }
+    if (!isValidStellarPublicKey(params.userPubkey)) {
+      throw new Error(`[StellarProvider] Invalid source Stellar public key: ${params.userPubkey}`);
+    }
+    if (!isValidStellarPublicKey(params.toAddress)) {
+      throw new Error(`[StellarProvider] Invalid destination Stellar public key: ${params.toAddress}`);
+    }
+    const numericAmount = Number(params.amount);
+    if (!Number.isFinite(numericAmount) || numericAmount <= 0) {
+      throw new Error(`[StellarProvider] Invalid Stellar payment amount: ${params.amount}`);
+    }
+
     const code = (params.assetCode || 'USDC').toUpperCase();
     const issuer = params.assetIssuer || this.usdcIssuer;
     const acct = await this.getAccount(params.userPubkey);

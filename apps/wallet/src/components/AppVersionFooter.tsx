@@ -1,38 +1,36 @@
-import React, { useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Constants from 'expo-constants';
 import { useAppPalette } from '../lib/theme';
 import { haptics } from '../lib/haptics';
 import { Typography } from '../constants/typography';
 import { Spacing } from '../constants/spacing';
-import { useAppModal } from './ui/AppModal';
+import { AppModal, useAppModal } from './ui/AppModal';
 import { KudiLogo } from './ui/KudiLogo';
 
 export function AppVersionFooter() {
   const palette = useAppPalette();
   const modal = useAppModal();
-  const [syncStatus, setSyncStatus] = useState<string | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
 
   const nativeVersion = Constants.expoConfig?.version || '1.0.0';
   const nativeBuild = Constants.expoConfig?.ios?.buildNumber || Constants.expoConfig?.android?.versionCode || '1';
+  const sdkVersion = Constants.expoConfig?.sdkVersion;
 
-  const handleCheckForUpdates = async () => {
-    setIsSyncing(true);
-    setSyncStatus('Checking for updates…');
-
-    // Simulate OTA update check for development/preview builds
-    setTimeout(() => {
-      setIsSyncing(false);
-      setSyncStatus(null);
-      modal.show({
-        title: 'Up to Date',
-        description: `You are running the latest version of Kudi Wallet (v${nativeVersion}).`,
-        type: 'success',
-        primaryText: 'OK',
-        onPrimaryPress: () => modal.hide(),
-      });
-    }, 1200);
+  const handleShowVersionInfo = () => {
+    haptics.tap();
+    modal.show({
+      title: 'Kudi Wallet',
+      description: [
+        `Version: ${nativeVersion} (Build ${nativeBuild})`,
+        sdkVersion ? `Expo SDK: ${sdkVersion}` : null,
+        'Updates are delivered through the App Store and Google Play.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      type: 'info',
+      primaryText: 'Done',
+      onPrimaryPress: () => modal.hide(),
+    });
   };
 
   return (
@@ -46,24 +44,17 @@ export function AppVersionFooter() {
       </Text>
 
       <Pressable
-        onPress={() => {
-          haptics.tap();
-          void handleCheckForUpdates();
-        }}
-        disabled={isSyncing}
+        onPress={handleShowVersionInfo}
+        accessibilityRole="button"
+        accessibilityLabel="App version info"
         style={({ pressed }) => [styles.updateButton, pressed && { opacity: 0.65 }]}
       >
-        {isSyncing ? (
-          <View style={styles.syncingRow}>
-            <ActivityIndicator size="small" color={palette.primary} />
-            <Text style={[styles.updateText, { color: palette.primary }]}>{syncStatus ?? 'Syncing…'}</Text>
-          </View>
-        ) : (
-          <Text style={[styles.updateText, styles.underline, { color: palette.primary }]}>
-            Check for updates
-          </Text>
-        )}
+        <Text style={[styles.updateText, styles.underline, { color: palette.primary }]}>
+          Version info
+        </Text>
       </Pressable>
+
+      <AppModal config={modal.config} onClose={modal.hide} />
     </View>
   );
 }
@@ -87,11 +78,6 @@ const styles = StyleSheet.create({
     marginTop: 6,
     paddingVertical: 4,
     paddingHorizontal: 8,
-  },
-  syncingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
   },
   updateText: {
     fontSize: 12,

@@ -35,6 +35,7 @@ export const SecurityPromptCards = () => {
   const insets = useSafeAreaInsets();
   const light = isLight(palette.bg);
   const user = useAuthStore((s: AuthState) => s.user);
+  const localHasPin = useAuthStore((s: AuthState) => s.hasPin);
   const appLockEnabled = usePreferencesStore((s: PreferencesState) => s.appLockEnabled);
   const biometricsEnabled = usePreferencesStore((s: PreferencesState) => s.biometricsEnabled);
   const setAppLockEnabled = usePreferencesStore((s: PreferencesState) => s.setAppLockEnabled);
@@ -65,11 +66,12 @@ export const SecurityPromptCards = () => {
   }
 
   const serverHasPin = user.hasPin === true;
-  const needsPinPrompt = user.hasPin === false && !dismissed.has('pin');
+  const needsPinPrompt = !localHasPin && !serverHasPin && user.hasPin === false && !dismissed.has('pin');
   const canUseBiometrics = bioResolved && bioAvailable && !biometricsEnabled;
+  // Require a local PIN cached on this device before offering biometrics/app-lock
   const showLockPrompt =
     bioResolved &&
-    serverHasPin &&
+    localHasPin &&
     (canUseBiometrics || !appLockEnabled) &&
     !dismissed.has('lock');
 
@@ -89,6 +91,12 @@ export const SecurityPromptCards = () => {
   const handlePrimary = async () => {
     if (isPin) {
       dismiss('pin');
+      router.push('/settings/set-pin');
+      return;
+    }
+
+    if (!localHasPin) {
+      dismiss('lock');
       router.push('/settings/set-pin');
       return;
     }

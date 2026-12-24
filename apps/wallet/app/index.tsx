@@ -2,10 +2,9 @@ import React, { useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { router } from 'expo-router';
 import { useAuthStore, AuthState } from '../src/store/auth.store';
+import { usePreferencesStore, PreferencesState } from '../src/store/preferences.store';
 import { useAppPalette } from '../src/lib/theme';
 import { KudiLogo } from '../src/components/ui/KudiLogo';
-
-import { registerPushToken } from '../src/lib/notifications';
 import { restoreLastRoute } from '../src/lib/lastRoute';
 
 export default function IndexScreen() {
@@ -14,16 +13,17 @@ export default function IndexScreen() {
   const isUnlocked = useAuthStore((s: AuthState) => s.isUnlocked);
   const isLoading = useAuthStore((s: AuthState) => s.isLoading);
   const hasPin = useAuthStore((s: AuthState) => s.hasPin);
+  const unlock = useAuthStore((s: AuthState) => s.unlock);
+  const appLockEnabled = usePreferencesStore((s: PreferencesState) => s.appLockEnabled);
+  const prefsLoading = usePreferencesStore((s: PreferencesState) => s.isLoading);
 
   useEffect(() => {
-    if (isLoading) return;
+    if (isLoading || prefsLoading) return;
 
     if (isAuthenticated) {
-      // Auto-register push token in background if permission is granted
-      registerPushToken().catch(() => {});
-
-      // Only gate behind the PIN screen when this device actually has a PIN set
-      if (isUnlocked || !hasPin) {
+      // Only gate behind the PIN screen when App Lock is enabled AND this device has a PIN set
+      if (isUnlocked || !hasPin || !appLockEnabled) {
+        if (!isUnlocked) unlock();
         void restoreLastRoute(router);
       } else {
         router.replace('/auth-lock');
@@ -31,7 +31,7 @@ export default function IndexScreen() {
     } else {
       router.replace('/(auth)/welcome');
     }
-  }, [isLoading, isAuthenticated, isUnlocked, hasPin]);
+  }, [isLoading, prefsLoading, isAuthenticated, isUnlocked, hasPin, appLockEnabled, unlock]);
 
   return (
     <View style={[styles.container, { backgroundColor: palette.bg }]}>

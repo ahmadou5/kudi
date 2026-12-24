@@ -6,14 +6,21 @@ import { motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
   Check,
+  Clock,
   Copy,
   Download,
+  ExternalLink,
   Globe,
   Laptop,
   ShieldCheck,
   Smartphone,
 } from 'lucide-react';
-import { APK_CONFIG } from '@/components/apk-download';
+import {
+  APK_CONFIG,
+  ApkQrCode,
+  ApkSha256Badge,
+  getScannableApkUrl,
+} from '@/components/apk-download';
 import { KudiLogoPatternBackground } from '@/components/kudi-logo-pattern';
 import {
   LiveDot,
@@ -24,6 +31,7 @@ import {
 } from '@/components/motion-primitives';
 import { SiteFooter, SiteHeader } from '@/components/site-chrome';
 import { useTheme } from '@/components/theme-provider';
+import { usePublicStats } from '@/hooks/use-public-stats';
 
 const DESKTOP_BROWSERS = [
   { name: 'Chrome', status: 'Coming Soon' },
@@ -33,32 +41,48 @@ const DESKTOP_BROWSERS = [
   { name: 'Opera', status: 'Coming Soon' },
 ];
 
-const INSTALL_STEPS = [
-  {
-    step: '01',
-    title: 'Download kudi-android.apk',
-    detail:
-      'Tap the direct download button above to save the signed release build to your Android device.',
-  },
-  {
-    step: '02',
-    title: 'Allow browser installation',
-    detail:
-      'Open the downloaded APK from your notifications and enable "Install unknown apps" for your browser if prompted.',
-  },
-  {
-    step: '03',
-    title: 'Sign in and fund your wallet',
-    detail:
-      'Launch Kudi, verify with email OTP, deposit USDC or AUSD on Solana, Monad, or Stellar, and send Naira to any of 284 Nigerian banks.',
-  },
-];
+function formatChainNames(names: string[]): string {
+  if (names.length === 0) return 'Solana, Monad, or Stellar';
+  if (names.length === 1) return names[0];
+  if (names.length === 2) return `${names[0]} or ${names[1]}`;
+  return `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`;
+}
 
 export function DownloadView() {
   const { theme } = useTheme();
+  const stats = usePublicStats();
   const reduced = useReducedMotion();
   const [downloaded, setDownloaded] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
+
+  const banksCount = stats.supportedBanksCount;
+  const chainSummary = formatChainNames(stats.activeChains.map((c) => c.name));
+
+  const installSteps = React.useMemo(
+    () => [
+      {
+        step: '01',
+        title: APK_CONFIG.isApkAvailable
+          ? 'Download kudi-android.apk'
+          : 'Get the signed release build',
+        detail: APK_CONFIG.isApkAvailable
+          ? 'Tap the direct download button above to save the signed release build to your Android device.'
+          : 'Request early access or follow our GitHub Releases page to get the signed APK as soon as the release is published.',
+      },
+      {
+        step: '02',
+        title: 'Allow browser installation',
+        detail:
+          'Open the downloaded APK from your notifications and enable "Install unknown apps" for your browser if prompted.',
+      },
+      {
+        step: '03',
+        title: 'Sign in and fund your wallet',
+        detail: `Launch Kudi, verify with email OTP, deposit USDC or AUSD on ${chainSummary}, and send Naira to any of ${banksCount}+ Nigerian banks.`,
+      },
+    ],
+    [banksCount, chainSummary]
+  );
 
   const handleDownload = () => {
     setDownloaded(true);
@@ -66,14 +90,15 @@ export function DownloadView() {
   };
 
   const handleCopy = async () => {
+    const scannable = getScannableApkUrl(APK_CONFIG.url);
+    if (!scannable) return;
     try {
-      const fullUrl = APK_CONFIG.url.startsWith('http')
-        ? APK_CONFIG.url
-        : `${window.location.origin}${APK_CONFIG.url}`;
-      await navigator.clipboard.writeText(fullUrl);
+      await navigator.clipboard.writeText(scannable);
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
-    } catch {}
+    } catch {
+      // Clipboard unavailable
+    }
   };
 
   return (
@@ -95,7 +120,11 @@ export function DownloadView() {
                 >
                   <span className="inline-flex items-center gap-2 rounded-full border border-border bg-surface/90 px-3.5 py-1.5 text-[11px] font-bold text-foreground">
                     <LiveDot />
-                    <span>Direct Signed Release · {APK_CONFIG.version}</span>
+                    <span>
+                      {APK_CONFIG.isApkAvailable
+                        ? `Direct Signed Release · ${APK_CONFIG.version}`
+                        : `Release Build Coming Soon · ${APK_CONFIG.minAndroid}`}
+                    </span>
                   </span>
                 </motion.div>
 
@@ -114,71 +143,108 @@ export function DownloadView() {
                   transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : 0.1, ease: MOTION_EASE }}
                   className="max-w-xl text-sm sm:text-base text-muted-foreground leading-relaxed"
                 >
-                  Your self-custodial stablecoin wallet, built for instant Naira payouts. Install
-                  the verified Android APK today — iOS TestFlight and desktop extensions are next.
+                  {APK_CONFIG.isApkAvailable
+                    ? 'Your multi-chain stablecoin wallet, built for instant Naira payouts. Install the verified Android APK today — iOS TestFlight and desktop extensions are next.'
+                    : 'Your multi-chain stablecoin wallet, built for instant Naira payouts. Our signed Android release build is currently in final verification — request early access to get notified first.'}
                 </motion.p>
 
-                {/* Primary Android Download Action */}
+                {/* Primary Android Action */}
                 <motion.div
                   initial={reduced ? { opacity: 1 } : { opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: reduced ? 0 : 0.36, delay: reduced ? 0 : 0.14, ease: MOTION_EASE }}
                   className="flex flex-wrap items-center gap-3 pt-1"
                 >
-                  <a
-                    href={APK_CONFIG.url}
-                    download="kudi-android.apk"
-                    onClick={handleDownload}
-                    className="inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-6 text-xs sm:text-sm font-bold hover:opacity-90 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
-                  >
-                    {downloaded ? (
-                      <>
-                        <Check className="h-4 w-4 text-success" aria-hidden="true" />
-                        <span>Download Started</span>
-                      </>
-                    ) : (
-                      <>
-                        <Download className="h-4 w-4" aria-hidden="true" />
-                        <span>Download Android APK ({APK_CONFIG.size})</span>
-                      </>
-                    )}
-                  </a>
+                  {APK_CONFIG.isApkAvailable && APK_CONFIG.url ? (
+                    <>
+                      <a
+                        href={APK_CONFIG.url}
+                        download="kudi-android.apk"
+                        onClick={handleDownload}
+                        className="inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-6 text-xs sm:text-sm font-bold hover:opacity-90 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
+                      >
+                        {downloaded ? (
+                          <>
+                            <Check className="h-4 w-4 text-success" aria-hidden="true" />
+                            <span>Download Started</span>
+                          </>
+                        ) : (
+                          <>
+                            <Download className="h-4 w-4" aria-hidden="true" />
+                            <span>Download Android APK ({APK_CONFIG.size})</span>
+                          </>
+                        )}
+                      </a>
 
-                  <button
-                    type="button"
-                    onClick={handleCopy}
-                    className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-border bg-surface px-5 text-xs font-bold text-foreground hover:bg-muted active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60 cursor-pointer"
-                  >
-                    {copied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                        <span>APK Link Copied</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Copy APK Link</span>
-                      </>
-                    )}
-                  </button>
+                      <button
+                        type="button"
+                        onClick={handleCopy}
+                        className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-border bg-surface px-5 text-xs font-bold text-foreground hover:bg-muted active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60 cursor-pointer"
+                      >
+                        {copied ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                            <span>APK Link Copied</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Copy APK Link</span>
+                          </>
+                        )}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {APK_CONFIG.githubReleasesUrl ? (
+                        <a
+                          href={APK_CONFIG.githubReleasesUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-6 text-xs sm:text-sm font-bold hover:opacity-90 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
+                        >
+                          <span>View GitHub Releases</span>
+                          <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                        </a>
+                      ) : (
+                        <Link
+                          href="/support#contact-support"
+                          className="inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-6 text-xs sm:text-sm font-bold hover:opacity-90 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
+                        >
+                          <span>Request Early Access</span>
+                          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                        </Link>
+                      )}
+
+                      {APK_CONFIG.githubReleasesUrl && (
+                        <Link
+                          href="/support#contact-support"
+                          className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-border bg-surface px-5 text-xs font-bold text-foreground hover:bg-muted active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
+                        >
+                          <span>Request Early Access</span>
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </Link>
+                      )}
+                    </>
+                  )}
                 </motion.div>
 
                 {/* Release Metadata Grid */}
                 <div className="grid grid-cols-3 divide-x divide-border rounded-xl border border-border bg-surface/95 text-center max-w-md">
                   <div className="px-3 py-3">
                     <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
-                      Version
+                      {APK_CONFIG.isApkAvailable ? 'Version' : 'Status'}
                     </span>
                     <span className="mt-1 block text-xs font-bold tabular-nums">
-                      {APK_CONFIG.version}
+                      {APK_CONFIG.isApkAvailable ? APK_CONFIG.version : 'Coming Soon'}
                     </span>
                   </div>
                   <div className="px-3 py-3">
                     <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
-                      Size
+                      {APK_CONFIG.isApkAvailable ? 'Size' : 'Target Build'}
                     </span>
                     <span className="mt-1 block text-xs font-bold tabular-nums">
-                      {APK_CONFIG.size}
+                      {APK_CONFIG.isApkAvailable ? APK_CONFIG.size : APK_CONFIG.version}
                     </span>
                   </div>
                   <div className="px-3 py-3">
@@ -206,7 +272,7 @@ export function DownloadView() {
                   <ParallaxLayer offset={82} rotateRange={[5, 8]}>
                     <PhoneFrame
                       src={`/screens/${theme}-bank-picker.png`}
-                      alt="Kudi 284-bank Nigerian NUBAN picker screen"
+                      alt={`Kudi ${banksCount}+ Nigerian NUBAN bank picker screen`}
                     />
                   </ParallaxLayer>
                 </div>
@@ -217,7 +283,11 @@ export function DownloadView() {
                     <PhoneFrame
                       src={`/screens/${theme}-home.png`}
                       alt="Kudi mobile app home screen showing USDC balance and instant NGN payouts"
-                      caption="Kudi Android · Latest Release"
+                      caption={
+                        APK_CONFIG.isApkAvailable
+                          ? `Kudi Android · ${APK_CONFIG.version}`
+                          : 'Kudi Android · Release Preview'
+                      }
                     />
                   </ParallaxLayer>
                 </div>
@@ -243,39 +313,90 @@ export function DownloadView() {
 
             <div className="grid gap-5 md:grid-cols-2">
               <ScrollReveal>
-                <div className="h-full rounded-xl border border-success/50 bg-background p-6 flex flex-col justify-between gap-6">
+                <div
+                  className={`h-full rounded-xl border ${
+                    APK_CONFIG.isApkAvailable ? 'border-success/50' : 'border-border'
+                  } bg-background p-6 flex flex-col justify-between gap-6`}
+                >
                   <div className="space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-2 text-xs font-bold text-success">
-                        <LiveDot />
-                        Available Now
-                      </span>
+                      {APK_CONFIG.isApkAvailable ? (
+                        <span className="inline-flex items-center gap-2 text-xs font-bold text-success">
+                          <LiveDot />
+                          Available Now
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-success">
+                          <Clock className="h-3 w-3" aria-hidden="true" />
+                          Release Build Coming Soon
+                        </span>
+                      )}
                       <Smartphone className="h-5 w-5 text-success" aria-hidden="true" />
                     </div>
                     <h3 className="text-lg font-bold text-foreground">Android Direct APK</h3>
                     <p className="text-xs sm:text-[13px] text-muted-foreground leading-relaxed">
-                      Signed production build for {APK_CONFIG.minAndroid}. Full support for Solana
-                      USDC, Monad AUSD/USDC, Stellar USDC, live P2P rates, and 284 Nigerian NIP banks.
+                      Signed production build for {APK_CONFIG.minAndroid}. Full support for{' '}
+                      {chainSummary}, live P2P rates, and {banksCount}+ Nigerian NIP banks.
                     </p>
-                    <p className="text-[11px] text-muted-foreground break-all pt-1">
-                      SHA-256: <span className="text-foreground">{APK_CONFIG.sha256}</span>
-                    </p>
+
+                    {APK_CONFIG.isApkAvailable && APK_CONFIG.url && (
+                      <div className="pt-2 space-y-3">
+                        <div className="flex items-center gap-4">
+                          <ApkQrCode url={APK_CONFIG.url} className="h-20 w-20" />
+                          <p className="text-[11px] text-muted-foreground leading-relaxed">
+                            Scan with your Android camera to download the verified APK directly to
+                            your phone.
+                          </p>
+                        </div>
+                        <ApkSha256Badge sha256={APK_CONFIG.sha256} />
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-border">
-                    <a
-                      href={APK_CONFIG.url}
-                      download="kudi-android.apk"
-                      onClick={handleDownload}
-                      className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 active:scale-[0.97] transition-all"
-                    >
-                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Download APK</span>
-                    </a>
-                    <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                      <ShieldCheck className="h-3.5 w-3.5 text-success" aria-hidden="true" />
-                      Verified release
-                    </span>
+                    {APK_CONFIG.isApkAvailable && APK_CONFIG.url ? (
+                      <>
+                        <a
+                          href={APK_CONFIG.url}
+                          download="kudi-android.apk"
+                          onClick={handleDownload}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 active:scale-[0.97] transition-all"
+                        >
+                          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Download APK</span>
+                        </a>
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <ShieldCheck className="h-3.5 w-3.5 text-success" aria-hidden="true" />
+                          Verified release
+                        </span>
+                      </>
+                    ) : APK_CONFIG.githubReleasesUrl ? (
+                      <>
+                        <a
+                          href={APK_CONFIG.githubReleasesUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 active:scale-[0.97] transition-all"
+                        >
+                          <span>GitHub Releases</span>
+                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
+                        <Link
+                          href="/support#contact-support"
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-bold text-foreground hover:bg-muted transition-colors"
+                        >
+                          <span>Request Early Access</span>
+                        </Link>
+                      </>
+                    ) : (
+                      <Link
+                        href="/support#contact-support"
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 active:scale-[0.97] transition-all"
+                      >
+                        <span>Request Early Access</span>
+                        <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
+                    )}
                   </div>
                 </div>
               </ScrollReveal>
@@ -291,8 +412,9 @@ export function DownloadView() {
                     </div>
                     <h3 className="text-lg font-bold text-foreground">iOS · TestFlight Beta</h3>
                     <p className="text-xs sm:text-[13px] text-muted-foreground leading-relaxed">
-                      Native iOS build with Face ID signing and instant NIP payouts is currently in
-                      internal testing. Reach out to support to request early TestFlight access.
+                      Native iOS build with Face ID authentication and instant NIP payouts is
+                      currently in internal testing. Reach out to support to request early
+                      TestFlight access.
                     </p>
                   </div>
 
@@ -325,7 +447,7 @@ export function DownloadView() {
             </ScrollReveal>
 
             <div className="grid gap-5 md:grid-cols-3">
-              {INSTALL_STEPS.map((item, idx) => (
+              {installSteps.map((item, idx) => (
                 <ScrollReveal key={item.step} delay={idx * 0.06}>
                   <div className="h-full rounded-xl border border-border bg-surface/95 p-6 space-y-3">
                     <span className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-success/40 bg-success/10 text-xs font-bold text-success tabular-nums">
@@ -389,8 +511,7 @@ export function DownloadView() {
         </section>
       </main>
 
-      <SiteFooter />
+      <SiteFooter supportedBanksCount={banksCount} />
     </div>
   );
 }
-

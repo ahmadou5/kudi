@@ -6,6 +6,8 @@ import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
 import { Spacing } from '../../src/constants/spacing';
 import { useAuthStore } from '../../src/store/auth.store';
+import { useUserProfile } from '../../src/hooks/useUserProfile';
+import { useKudiWallet } from '../../src/hooks/useKudiWallet';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { EnterSection } from '../../src/lib/animations';
 import { haptics } from '../../src/lib/haptics';
@@ -13,14 +15,29 @@ import { haptics } from '../../src/lib/haptics';
 export default function SpendingLimitsScreen() {
   const palette = useAppPalette();
   const user = useAuthStore((s) => s.user);
+  const { data: profileData } = useUserProfile();
+  const { dailyLimitNGN } = useKudiWallet();
 
-  const rawTier = user?.kycTier;
+  const rawTier = profileData?.user?.kycTier || user?.kycTier;
+  const rawStatus = profileData?.user?.kycStatus || user?.kycStatus;
   const tier =
     rawTier === '2' || rawTier === 'TIER_2'
       ? 2
-      : rawTier === '1' || rawTier === 'TIER_1' || user?.kycStatus === 'VERIFIED'
+      : rawTier === '1' || rawTier === 'TIER_1' || rawStatus === 'VERIFIED'
         ? 1
         : 0;
+
+  const formatNairaLimit = (amount: number) => `₦${Math.round(amount).toLocaleString('en-NG')}`;
+  const liveDaily =
+    typeof dailyLimitNGN === 'number' && dailyLimitNGN > 0
+      ? dailyLimitNGN
+      : typeof profileData?.dailyLimitNGN === 'number' && profileData.dailyLimitNGN > 0
+        ? profileData.dailyLimitNGN
+        : null;
+  const liveSingle =
+    typeof profileData?.singleLimitNGN === 'number' && profileData.singleLimitNGN > 0
+      ? profileData.singleLimitNGN
+      : null;
 
   const tiers = [
     {
@@ -33,16 +50,16 @@ export default function SpendingLimitsScreen() {
     {
       level: 1,
       name: 'Tier 1 (Basic)',
-      dailyLimit: '₦50,000',
-      singleLimit: '₦200,000',
+      dailyLimit: tier === 1 && liveDaily ? formatNairaLimit(liveDaily) : '₦100,000',
+      singleLimit: tier === 1 && liveSingle ? formatNairaLimit(liveSingle) : '₦100,000',
       requirements: 'BVN / NIN Verification'
     },
     {
       level: 2,
       name: 'Tier 2 (Pro)',
-      dailyLimit: '₦5,000,000',
-      singleLimit: '₦2,000,000',
-      requirements: 'ID Document & Address Proof'
+      dailyLimit: tier === 2 && liveDaily ? formatNairaLimit(liveDaily) : '₦5,000,000',
+      singleLimit: tier === 2 && liveSingle ? formatNairaLimit(liveSingle) : '₦2,000,000',
+      requirements: 'ID Document & Selfie Verification'
     }
   ];
 
@@ -59,7 +76,7 @@ export default function SpendingLimitsScreen() {
             router.back();
           }}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,

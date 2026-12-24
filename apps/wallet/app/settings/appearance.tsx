@@ -115,7 +115,7 @@ export default function AppearanceScreen() {
             router.back();
           }}
           accessibilityRole="button"
-          accessibility-label="Go back"
+          accessibilityLabel="Go back"
           hitSlop={12}
           style={({ pressed }) => [
             styles.backButton,

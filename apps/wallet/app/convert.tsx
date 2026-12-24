@@ -8,18 +8,25 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
-import { ArrowDownUp, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react-native';
+import { ArrowDownUp, ArrowLeft, CheckCircle2, AlertCircle, Fingerprint, ShieldCheck } from 'lucide-react-native';
 import { useAppPalette, hexToRgba, mixColors } from '../src/lib/theme';
 import { Typography } from '../src/constants/typography';
 import { Spacing } from '../src/constants/spacing';
 import { useKudiWallet } from '../src/hooks/useKudiWallet';
+import { useSendAuth } from '../src/hooks/useSendAuth';
+import { useAuthStore } from '../src/store/auth.store';
+import { sdk } from '../src/lib/sdk';
 import { haptics } from '../src/lib/haptics';
 import { EnterSection } from '../src/lib/animations';
 import { CurrencyLogo } from '../src/components/ui/CurrencyLogo';
+import { SendSheet } from '../src/components/send/SendSheet';
+import { SummaryCard } from '../src/components/send/SummaryCard';
+import { CustomNumericKeypad } from '../src/components/ui/CustomNumericKeypad';
 
 type AssetCode = 'USDC' | 'USD' | 'GBP' | 'EUR' | 'NGN';
 
@@ -39,6 +46,10 @@ export default function ConvertScreen() {
   const palette = useAppPalette();
   const params = useLocalSearchParams<{ from?: string; to?: string }>();
   const { balances, fxRates, convertCurrency } = useKudiWallet();
+  const { bioReady, authorize } = useSendAuth();
+  const user = useAuthStore((s) => s.user);
+  const localHasPin = useAuthStore((s) => s.hasPin);
+  const accountHasPin = localHasPin || user?.hasPin === true;
 
   const initialFrom = (['USDC', 'USD', 'GBP', 'EUR', 'NGN'].includes(String(params.from || '').toUpperCase())
     ? String(params.from).toUpperCase()
@@ -56,6 +67,13 @@ export default function ConvertScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Review + PIN / biometric confirmation sheet state
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<'review' | 'fingerprint' | 'pin'>('review');
+  const [bioPrompting, setBioPrompting] = useState(false);
+  const [enteredPin, setEnteredPin] = useState('');
+  const [pinError, setPinError] = useState('');
 
   const fromMeta = getMeta(fromAsset);
   const toMeta = getMeta(toAsset);
@@ -109,30 +127,143 @@ export default function ConvertScreen() {
     setError(null);
   };
 
-  const handleConvert = async () => {
+  const handleOpenReview = () => {
     if (!canConvert) return;
-    haptics.impact('medium');
-    setSubmitting(true);
+    haptics.tap();
     setError(null);
     setSuccessMsg(null);
+    setAuthMode('review');
+    setBioPrompting(false);
+    setEnteredPin('');
+    setPinError('');
+    setSheetOpen(true);
+  };
 
-    const res = await convertCurrency(fromAsset, toAsset, numericAmount);
-    setSubmitting(false);
+  const closeSheet = () => {
+    if (submitting) return;
+    setSheetOpen(false);
+    setAuthMode('review');
+    setBioPrompting(false);
+    setEnteredPin('');
+    setPinError('');
+  };
 
-    if (!res.success) {
-      haptics.notify('error');
-      setError(res.message || 'Could not complete conversion');
+  const executeConversionWithPin = async (pin: string) => {
+    if (pin.length < 4) {
+      setPinError('Please enter your complete 4-digit PIN');
+      return;
+    }
+    if (!user?.id) {
+      setPinError('Please sign in again to convert funds.');
       return;
     }
 
-    haptics.notify('success');
-    setSuccessMsg(
-      `Converted ${fromMeta.symbol}${numericAmount.toFixed(2)} ${fromAsset} → ${toMeta.symbol}${(res.toAmount ?? receivedAmount).toFixed(2)} ${toAsset}`
-    );
-    setAmountText('');
+    setSubmitting(true);
+    setPinError('');
+    try {
+      const verifyRes: any = await sdk.verifyPin(user.id, pin);
+      if (!verifyRes?.success || verifyRes?.data?.verified === false) {
+        haptics.notify('error');
+        setSubmitting(false);
+        setEnteredPin('');
+        setAuthMode('pin');
+        setPinError(verifyRes?.error?.message || verifyRes?.message || 'Incorrect transaction PIN');
+        return;
+      }
+
+      if (useAuthStore.getState().pin !== pin) {
+        void useAuthStore.getState().cacheLocalPin(pin);
+      }
+
+      const res = await convertCurrency(fromAsset, toAsset, numericAmount);
+      setSubmitting(false);
+
+      if (!res.success) {
+        haptics.notify('error');
+        setSheetOpen(false);
+        setAuthMode('review');
+        setEnteredPin('');
+        setError(res.message || 'Could not complete conversion');
+        return;
+      }
+
+      haptics.notify('success');
+      setSheetOpen(false);
+      setAuthMode('review');
+      setEnteredPin('');
+      setSuccessMsg(
+        `Converted ${fromMeta.symbol}${numericAmount.toFixed(2)} ${fromAsset} → ${toMeta.symbol}${(res.toAmount ?? receivedAmount).toFixed(2)} ${toAsset}`
+      );
+      setAmountText('');
+    } catch (err: any) {
+      haptics.notify('error');
+      setSubmitting(false);
+      setEnteredPin('');
+      setPinError(err?.message || 'Could not verify PIN. Please check your connection.');
+    }
+  };
+
+  const triggerFingerprintAuth = async () => {
+    if (submitting || bioPrompting) return;
+    setPinError('');
+    setBioPrompting(true);
+    try {
+      const bioPin = await authorize(`Confirm ${fromAsset} → ${toAsset} conversion`);
+      if (bioPin) {
+        await executeConversionWithPin(bioPin);
+        return;
+      }
+      setPinError('Biometrics not verified. Try again or use your PIN.');
+    } finally {
+      setBioPrompting(false);
+    }
+  };
+
+  const handleConfirmReview = async () => {
+    haptics.impact('medium');
+    setPinError('');
+    if (!accountHasPin) {
+      setSheetOpen(false);
+      router.push('/settings/set-pin');
+      return;
+    }
+    if (bioReady) {
+      setAuthMode('fingerprint');
+      await triggerFingerprintAuth();
+      return;
+    }
+    setEnteredPin('');
+    setAuthMode('pin');
+  };
+
+  const handlePinDigit = (digit: string) => {
+    if (submitting || enteredPin.length >= 4) return;
+    haptics.tap();
+    const next = enteredPin + digit;
+    setEnteredPin(next);
+    setPinError('');
+    if (next.length === 4) {
+      void executeConversionWithPin(next);
+    }
+  };
+
+  const handlePinBackspace = () => {
+    if (submitting || enteredPin.length === 0) return;
+    haptics.tap();
+    setEnteredPin((prev) => prev.slice(0, -1));
+    setPinError('');
+  };
+
+  const handleBiometricInPin = () => {
+    void (async () => {
+      if (submitting) return;
+      const bioPin = await authorize(`Confirm ${fromAsset} → ${toAsset} conversion`);
+      if (bioPin) await executeConversionWithPin(bioPin);
+    })();
   };
 
   const insetBg = mixColors(palette.bg, palette.text, 0.04);
+  const rateText = `1 ${fromAsset} ≈ ${crossRate >= 10 ? crossRate.toFixed(2) : crossRate.toFixed(4)} ${toAsset}`;
 
   return (
     <SafeAreaView style={[styles.safeArea, { backgroundColor: palette.bg }]}>
@@ -286,7 +417,7 @@ export default function ConvertScreen() {
               </View>
 
               <Text style={[styles.t3, { fontSize: 11, color: palette.textSecondary }]}>
-                1 {fromAsset} ≈ {crossRate >= 10 ? crossRate.toFixed(2) : crossRate.toFixed(4)} {toAsset} · Instant · Zero fee
+                Indicative rate: {rateText} · Settles at live engine rate
               </Text>
             </View>
           </EnterSection>
@@ -310,7 +441,7 @@ export default function ConvertScreen() {
           )}
 
           <Pressable
-            onPress={() => void handleConvert()}
+            onPress={handleOpenReview}
             disabled={!canConvert}
             style={({ pressed }) => [
               styles.ctaBtn,
@@ -322,12 +453,177 @@ export default function ConvertScreen() {
               <ActivityIndicator size="small" color={palette.bg} />
             ) : (
               <Text style={[styles.t3, { fontSize: 15, color: canConvert ? palette.bg : hexToRgba(palette.text, 0.38) }]}>
-                Convert {fromAsset} to {toAsset}
+                Review Conversion
               </Text>
             )}
           </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* Review & PIN / Biometric Confirmation Sheet */}
+      <SendSheet visible={sheetOpen} onClose={closeSheet} locked={submitting}>
+        {authMode === 'fingerprint' ? (
+          <View style={styles.bioCard}>
+            <Text style={[styles.t3, { fontSize: 13, color: hexToRgba(palette.text, 0.5), textAlign: 'center' }]}>
+              Converting {fromMeta.symbol}{numericAmount.toFixed(2)} {fromAsset}
+            </Text>
+            <Text style={[styles.sheetAmount, { color: palette.text }]}>
+              {toMeta.symbol}{receivedAmount.toFixed(2)} {toAsset}
+            </Text>
+
+            <TouchableOpacity
+              onPress={() => {
+                haptics.tap();
+                void triggerFingerprintAuth();
+              }}
+              disabled={submitting || bioPrompting}
+              activeOpacity={0.8}
+              style={[
+                styles.bioOrb,
+                {
+                  backgroundColor: hexToRgba(palette.primary, 0.14),
+                  borderColor: hexToRgba(palette.primary, 0.4),
+                },
+              ]}
+            >
+              {submitting || bioPrompting ? (
+                <ActivityIndicator size="large" color={palette.primary} />
+              ) : (
+                <Fingerprint size={44} color={palette.primary} strokeWidth={1.6} />
+              )}
+            </TouchableOpacity>
+
+            <Text style={[styles.t3, { fontSize: 15, color: palette.text, textAlign: 'center' }]}>
+              {submitting ? 'Completing conversion…' : 'Confirm with Biometrics'}
+            </Text>
+            <Text
+              style={[
+                styles.t3,
+                {
+                  fontSize: 12,
+                  color: pinError ? palette.error : palette.textSecondary,
+                  textAlign: 'center',
+                  marginTop: 4,
+                },
+              ]}
+            >
+              {pinError || 'Verify your identity to execute this conversion'}
+            </Text>
+
+            <TouchableOpacity
+              onPress={() => {
+                haptics.tap();
+                setPinError('');
+                setEnteredPin('');
+                setAuthMode('pin');
+              }}
+              disabled={submitting}
+              activeOpacity={0.75}
+              style={[styles.usePinBtn, { backgroundColor: insetBg, borderColor: palette.border }]}
+            >
+              <ShieldCheck size={15} color={palette.text} />
+              <Text style={[styles.t3, { fontSize: 13, color: palette.text }]}>Use PIN instead</Text>
+            </TouchableOpacity>
+          </View>
+        ) : authMode === 'pin' ? (
+          <>
+            <Text style={[styles.t3, { fontSize: 13, color: hexToRgba(palette.text, 0.5), textAlign: 'center' }]}>
+              Converting {fromMeta.symbol}{numericAmount.toFixed(2)} {fromAsset} → {toAsset}
+            </Text>
+            <Text style={[styles.sheetAmount, { color: palette.text }]}>
+              {toMeta.symbol}{receivedAmount.toFixed(2)} {toAsset}
+            </Text>
+
+            <Text style={[styles.groupLabel, { color: hexToRgba(palette.text, 0.45), textAlign: 'center' }]}>
+              Enter your security PIN
+            </Text>
+
+            <View style={styles.pinDotsRow}>
+              {[0, 1, 2, 3].map((idx) => {
+                const filled = idx < enteredPin.length;
+                return (
+                  <View
+                    key={idx}
+                    style={[
+                      styles.pinDot,
+                      {
+                        borderColor: pinError ? palette.error : filled ? palette.primary : palette.border,
+                        backgroundColor: filled ? palette.primary : 'transparent',
+                      },
+                    ]}
+                  />
+                );
+              })}
+            </View>
+
+            <View style={styles.sheetErrorSlot}>
+              {submitting ? (
+                <Text style={[styles.t3, { fontSize: 12, color: palette.textSecondary, textAlign: 'center' }]}>
+                  Verifying & converting…
+                </Text>
+              ) : pinError ? (
+                <Text style={[styles.t3, { fontSize: 12, color: palette.error, textAlign: 'center' }]}>
+                  {pinError}
+                </Text>
+              ) : null}
+            </View>
+
+            <CustomNumericKeypad
+              onPressDigit={handlePinDigit}
+              onDelete={handlePinBackspace}
+              disabled={submitting}
+              onBiometricPress={bioReady ? handleBiometricInPin : undefined}
+            />
+          </>
+        ) : (
+          <>
+            <Text style={[styles.t3, { fontSize: 13, color: hexToRgba(palette.text, 0.5), textAlign: 'center' }]}>
+              Confirm Conversion
+            </Text>
+            <Text style={[styles.sheetAmount, { color: palette.text }]}>
+              {fromMeta.symbol}{numericAmount.toFixed(2)} {fromAsset} → {toMeta.symbol}{receivedAmount.toFixed(2)} {toAsset}
+            </Text>
+
+            <SummaryCard
+              style={{ marginTop: 12, marginBottom: 16 }}
+              rows={[
+                { label: 'You convert', value: `${fromMeta.symbol}${numericAmount.toFixed(2)} ${fromAsset}` },
+                { label: 'Indicative rate', value: rateText },
+                { label: 'Settlement', value: 'Live engine rate (instant)' },
+                {
+                  label: 'Estimated receive',
+                  value: `${toMeta.symbol}${receivedAmount.toFixed(2)} ${toAsset}`,
+                  total: true,
+                },
+              ]}
+            />
+
+            {!accountHasPin && (
+              <Text style={[styles.t3, { fontSize: 12, color: palette.warning, textAlign: 'center', marginBottom: 12 }]}>
+                A 4-digit security PIN is required to confirm conversions.
+              </Text>
+            )}
+
+            <Pressable
+              onPress={() => void handleConfirmReview()}
+              disabled={submitting}
+              style={({ pressed }) => [
+                styles.ctaBtn,
+                { backgroundColor: palette.text },
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <Text style={[styles.t3, { fontSize: 15, color: palette.bg }]}>
+                {!accountHasPin
+                  ? 'Set Up PIN to Convert'
+                  : bioReady
+                    ? 'Verify with Biometrics & Convert'
+                    : 'Enter PIN to Convert'}
+              </Text>
+            </Pressable>
+          </>
+        )}
+      </SendSheet>
     </SafeAreaView>
   );
 }
@@ -444,6 +740,64 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  sheetAmount: {
+    fontSize: 24,
+    fontFamily: TITLE3_FONT,
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  groupLabel: {
+    fontFamily: TITLE3_FONT,
+    fontSize: 11,
+    textTransform: 'uppercase',
+    letterSpacing: 1.1,
+    marginTop: 10,
+  },
+  pinDotsRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 16,
+    marginTop: 14,
+    marginBottom: 12,
+  },
+  pinDot: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1.5,
+  },
+  sheetErrorSlot: {
+    minHeight: 20,
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  bioCard: {
+    alignItems: 'center',
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
+  bioOrb: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 22,
+    marginBottom: 16,
+  },
+  usePinBtn: {
+    marginTop: 20,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+    height: 46,
+    borderRadius: 999,
+    borderWidth: 1,
   },
 });
 

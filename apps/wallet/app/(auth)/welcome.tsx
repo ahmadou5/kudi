@@ -22,6 +22,7 @@ import { Wifi, ArrowLeft, AlertCircle, Mail, XCircle, ArrowRight, CheckCircle2, 
 import { Typography } from '../../src/constants/typography';
 import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { useAuthStore, AuthState } from '../../src/store/auth.store';
+import { usePreferencesStore, PreferencesState } from '../../src/store/preferences.store';
 import { useLoginWithEmail, usePrivy } from '@privy-io/expo';
 import { KudiLogo } from '../../src/components/ui/KudiLogo';
 import { useGlobalAlert } from '../../src/components/ui/AppModal';
@@ -155,6 +156,10 @@ export default function WelcomeScreen() {
   const loginWithPrivy = useAuthStore((s: AuthState) => s.loginWithPrivy);
   const isAuthenticated = useAuthStore((s: AuthState) => s.isAuthenticated);
   const isUnlocked = useAuthStore((s: AuthState) => s.isUnlocked);
+  const hasPin = useAuthStore((s: AuthState) => s.hasPin);
+  const unlock = useAuthStore((s: AuthState) => s.unlock);
+  const appLockEnabled = usePreferencesStore((s: PreferencesState) => s.appLockEnabled);
+  const prefsLoading = usePreferencesStore((s: PreferencesState) => s.isLoading);
 
   const privyLogin = useLoginWithEmail();
   const { user: privyUser, logout: privyLogout, getAccessToken } = usePrivy();
@@ -260,14 +265,16 @@ export default function WelcomeScreen() {
 
   // Auto-redirect if already authenticated (prevent showing email screen again on relaunch)
   useEffect(() => {
+    if (prefsLoading) return;
     if (isAuthenticated) {
-      if (isUnlocked) {
+      if (isUnlocked || !hasPin || !appLockEnabled) {
+        if (!isUnlocked) unlock();
         router.replace('/(tabs)');
       } else {
         router.replace('/auth-lock');
       }
     }
-  }, [isAuthenticated, isUnlocked]);
+  }, [prefsLoading, isAuthenticated, isUnlocked, hasPin, appLockEnabled, unlock]);
 
   // Resend countdown timer logic
   useEffect(() => {
@@ -320,12 +327,10 @@ export default function WelcomeScreen() {
       setOtpCode('');
       setTimeout(() => otpInputRef.current?.focus(), 150);
     } else {
-      // Transition to OTP screen so user can enter verification code (or 123456)
-      void persistPendingOtp(targetEmail, referralCode.trim());
-      setStep('otp');
-      setResendTimer(30);
-      setOtpCode('');
-      setTimeout(() => otpInputRef.current?.focus(), 150);
+      showError(
+        'Could Not Send Code',
+        res.error || 'Unable to send verification code right now. Please check your connection and try again.'
+      );
     }
   };
 
@@ -440,7 +445,7 @@ export default function WelcomeScreen() {
         }
       }
 
-      const res = await verifyPrivyOTP(email, code, referralCode || undefined);
+      const res = await verifyPrivyOTP(targetEmail, code, referralCode.trim() || undefined);
 
       if (res.success) {
         void clearPendingOtp();
@@ -463,25 +468,6 @@ export default function WelcomeScreen() {
     // Auto-verify when 6th digit is entered
     if (cleaned.length === 6 && !isLoading && !verifyingOtpRef.current) {
       handleVerifyOTP(cleaned);
-    }
-  };
-
-  const handleDemoSkip = async () => {
-    setIsLoading(true);
-    const demoEmail = `demo_${Date.now()}@kudi.app`;
-    const privyUserId = `privy_usr_demo_${Date.now()}`;
-
-    const res = await loginWithPrivy({
-      privyUserId,
-      email: demoEmail,
-      name: 'Demo User'
-    });
-    setIsLoading(false);
-
-    if (res.success) {
-      router.replace('/(tabs)');
-    } else {
-      showError('Demo Sign-In Failed', 'Unable to sign in right now. Please try again.');
     }
   };
 

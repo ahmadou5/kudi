@@ -12,6 +12,7 @@ export interface PreferencesState {
   cardTint: CardTintId;
   appLockEnabled: boolean;
   biometricsEnabled: boolean;
+  pushNotificationsEnabled: boolean;
   txAlertsEnabled: boolean;
   securityAlertsEnabled: boolean;
   hapticsEnabled: boolean;
@@ -23,6 +24,7 @@ export interface PreferencesState {
   setCardTint: (tint: CardTintId) => void;
   setAppLockEnabled: (enabled: boolean) => void;
   setBiometricsEnabled: (enabled: boolean) => void;
+  setPushNotificationsEnabled: (enabled: boolean) => void;
   setTxAlertsEnabled: (enabled: boolean) => void;
   setSecurityAlertsEnabled: (enabled: boolean) => void;
   setHapticsEnabled: (enabled: boolean) => void;
@@ -31,6 +33,7 @@ export interface PreferencesState {
 const KEYS = {
   appLock: 'kudi_pref_app_lock',
   biometrics: 'kudi_pref_biometrics',
+  pushNotifications: 'kudi_pref_push_notifications',
   theme: 'kudi_pref_theme_mode',
   accent: 'kudi_pref_accent',
   surface: 'kudi_pref_surface',
@@ -74,6 +77,7 @@ export const usePreferencesStore = create<PreferencesState>()((set) => ({
   cardTint: 'flat',
   appLockEnabled: true,
   biometricsEnabled: false,
+  pushNotificationsEnabled: true,
   txAlertsEnabled: true,
   securityAlertsEnabled: true,
   hapticsEnabled: true,
@@ -84,6 +88,7 @@ export const usePreferencesStore = create<PreferencesState>()((set) => ({
       const [
         storedAppLock,
         storedBiometrics,
+        storedPushNotifications,
         storedTheme,
         storedAccent,
         storedSurface,
@@ -94,6 +99,7 @@ export const usePreferencesStore = create<PreferencesState>()((set) => ({
       ] = await Promise.all([
         getSecureItem(KEYS.appLock),
         getSecureItem(KEYS.biometrics),
+        getSecureItem(KEYS.pushNotifications),
         getSecureItem(KEYS.theme),
         getSecureItem(KEYS.accent),
         getSecureItem(KEYS.surface),
@@ -105,6 +111,7 @@ export const usePreferencesStore = create<PreferencesState>()((set) => ({
       set({
         appLockEnabled: storedAppLock === null ? true : storedAppLock === 'true',
         biometricsEnabled: storedBiometrics === 'true',
+        pushNotificationsEnabled: storedPushNotifications === null ? true : storedPushNotifications === 'true',
         txAlertsEnabled: storedTxAlerts === null ? true : storedTxAlerts === 'true',
         securityAlertsEnabled: storedSecurityAlerts === null ? true : storedSecurityAlerts === 'true',
         hapticsEnabled: storedHaptics === null ? true : storedHaptics === 'true',
@@ -154,6 +161,11 @@ export const usePreferencesStore = create<PreferencesState>()((set) => ({
   setBiometricsEnabled: (biometricsEnabled: boolean) => {
     set({ biometricsEnabled });
     void setSecureItem(KEYS.biometrics, String(biometricsEnabled));
+  },
+
+  setPushNotificationsEnabled: (pushNotificationsEnabled: boolean) => {
+    set({ pushNotificationsEnabled });
+    void setSecureItem(KEYS.pushNotifications, String(pushNotificationsEnabled));
   },
 
   setTxAlertsEnabled: (txAlertsEnabled: boolean) => {

@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
-import { sdk } from '../lib/sdk';
+import { sdk, configureApiAuthBridge } from '../lib/sdk';
+import { queryClient } from '../lib/queryClient';
+import { clearLastRoute } from '../lib/lastRoute';
 import { useRecipientsStore } from './recipients.store';
 
 interface User {
@@ -107,6 +109,46 @@ const deleteSecureItem = async (key: string): Promise<void> => {
 const pinStorageKey = (userId: string) =>
   `kudi_user_pin_${userId.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
 
+const AVATAR_WEB_KEY = 'kudi_user_avatar';
+
+const isOversizedAvatar = (avatarUrl?: string | null): boolean =>
+  typeof avatarUrl === 'string' &&
+  (avatarUrl.startsWith('data:image/') || avatarUrl.length > 512);
+
+/**
+ * Strips oversized base64 `data:image/` strings before writing `kudi_user` to
+ * SecureStore (which enforces a 2048-byte limit on native devices). The full
+ * avatar remains in memory (and on web in a separate localStorage key) and is
+ * restored from the backend profile on cold launch.
+ */
+const persistUser = async (user: User): Promise<void> => {
+  const safeUser: User = isOversizedAvatar(user.avatarUrl)
+    ? { ...user, avatarUrl: undefined }
+    : user;
+  await setSecureItem('kudi_user', JSON.stringify(safeUser));
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    try {
+      if (isOversizedAvatar(user.avatarUrl) && user.avatarUrl) {
+        localStorage.setItem(AVATAR_WEB_KEY, user.avatarUrl);
+      } else {
+        localStorage.removeItem(AVATAR_WEB_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors on web
+    }
+  }
+};
+
+const clearPersistedWebAvatar = () => {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') {
+    try {
+      localStorage.removeItem(AVATAR_WEB_KEY);
+    } catch {
+      // Non-fatal
+    }
+  }
+};
+
 export const useAuthStore = create<AuthState>()((set, get) => ({
   user: null,
   wallets: [],
@@ -126,7 +168,16 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       const storedWallets = await getSecureItem('kudi_wallets');
 
       if (storedToken && storedUser) {
-        const user: User = JSON.parse(storedUser);
+        const parsedUser: User = JSON.parse(storedUser);
+        let restoredAvatar = parsedUser.avatarUrl;
+        if (!restoredAvatar && Platform.OS === 'web' && typeof window !== 'undefined') {
+          try {
+            restoredAvatar = localStorage.getItem(AVATAR_WEB_KEY) || undefined;
+          } catch {
+            // Non-fatal
+          }
+        }
+        const user: User = restoredAvatar ? { ...parsedUser, avatarUrl: restoredAvatar } : parsedUser;
         const wallets = storedWallets ? JSON.parse(storedWallets) : [];
         sdk.setAuthToken(storedToken);
         sdk.setRefreshToken(storedRefreshToken);
@@ -156,17 +207,23 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
 
         void useRecipientsStore.getState().hydrate(user.id);
 
-        // Refresh server-side PIN status once per launch (cached user may predate hasPin)
-        if (user.hasPin === undefined) {
+        // Refresh server-side PIN status & stripped avatar once per launch
+        if (user.hasPin === undefined || !user.avatarUrl) {
           void sdk
             .getUserProfile(user.id)
             .then((res: any) => {
               const fresh = res?.data?.user as User | undefined;
               const current = get().user;
-              if (fresh && typeof fresh.hasPin === 'boolean' && current?.id === fresh.id) {
-                const updated = { ...current, hasPin: fresh.hasPin };
+              if (fresh && current?.id === fresh.id) {
+                const updated: User = {
+                  ...current,
+                  ...(typeof fresh.hasPin === 'boolean' ? { hasPin: fresh.hasPin } : {}),
+                  ...(fresh.avatarUrl && !current.avatarUrl ? { avatarUrl: fresh.avatarUrl } : {}),
+                  ...(fresh.kycTier ? { kycTier: fresh.kycTier } : {}),
+                  ...(fresh.kycStatus ? { kycStatus: fresh.kycStatus } : {}),
+                };
                 set({ user: updated });
-                void setSecureItem('kudi_user', JSON.stringify(updated));
+                void persistUser(updated);
               }
             })
             .catch(() => {});
@@ -206,7 +263,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
 
         await setSecureItem('kudi_access_token', accessToken);
         if (refreshToken) await setSecureItem('kudi_refresh_token', refreshToken);
-        await setSecureItem('kudi_user', JSON.stringify(user));
+        await persistUser(user);
         if (wallets) await setSecureItem('kudi_wallets', JSON.stringify(wallets));
 
         sdk.setAuthToken(accessToken);
@@ -252,7 +309,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
 
         await setSecureItem('kudi_access_token', accessToken);
         if (refreshToken) await setSecureItem('kudi_refresh_token', refreshToken);
-        await setSecureItem('kudi_user', JSON.stringify(user));
+        await persistUser(user);
         if (wallets) await setSecureItem('kudi_wallets', JSON.stringify(wallets));
 
         sdk.setAuthToken(accessToken);
@@ -296,6 +353,9 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     await deleteSecureItem('kudi_refresh_token');
     await deleteSecureItem('kudi_user');
     await deleteSecureItem('kudi_wallets');
+    clearPersistedWebAvatar();
+    await clearLastRoute();
+    queryClient.clear();
     sdk.setAuthToken(null);
     sdk.setRefreshToken(null);
     useRecipientsStore.getState().clear();
@@ -356,27 +416,45 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     const currentUser = get().user;
     if (!currentUser) return { success: false, error: 'User not logged in' };
 
-    const calculatedFullName = data.fullName || (data.firstName && data.lastName ? `${data.firstName.trim()} ${data.lastName.trim()}` : currentUser.fullName);
-
-    const updatedUser: User = {
-      ...currentUser,
-      ...data,
-      fullName: calculatedFullName
-    };
-
-    set({ user: updatedUser });
-    await setSecureItem('kudi_user', JSON.stringify(updatedUser));
+    const calculatedFullName =
+      data.fullName ||
+      (data.firstName && data.lastName
+        ? `${data.firstName.trim()} ${data.lastName.trim()}`
+        : currentUser.fullName);
 
     try {
-      await sdk.updateUserProfile(currentUser.id, {
+      const res: any = await sdk.updateUserProfile(currentUser.id, {
         ...data,
         fullName: calculatedFullName
       });
-    } catch (e) {
-      console.warn('Failed to sync profile update with server:', e);
-    }
 
-    return { success: true };
+      if (!res || res.success === false) {
+        const errorMsg =
+          res?.error?.message ||
+          (typeof res?.message === 'string' ? res.message : null) ||
+          'Failed to update profile. Please try again.';
+        return { success: false, error: errorMsg };
+      }
+
+      const serverUser = res?.data?.user as Partial<User> | undefined;
+      const updatedUser: User = {
+        ...currentUser,
+        ...data,
+        ...(serverUser || {}),
+        fullName: serverUser?.fullName || calculatedFullName,
+        avatarUrl: data.avatarUrl ?? serverUser?.avatarUrl ?? currentUser.avatarUrl
+      };
+
+      set({ user: updatedUser });
+      await persistUser(updatedUser);
+      return { success: true };
+    } catch (e: any) {
+      console.warn('Failed to sync profile update with server:', e);
+      return {
+        success: false,
+        error: e?.message || 'Could not reach the server to save your profile.'
+      };
+    }
   },
 
   lock: () => {
@@ -408,7 +486,7 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     await deleteSecureItem('kudi_user_pin');
     if (currentUser) {
       const updatedUser: User = { ...currentUser, hasPin: true };
-      await setSecureItem('kudi_user', JSON.stringify(updatedUser));
+      await persistUser(updatedUser);
       set({ user: updatedUser, pin: newPin, hasPin: true });
     } else {
       set({ pin: newPin, hasPin: true });
@@ -433,15 +511,27 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
   }
 }));
 
-// The SDK refreshes on 401 by itself; these hooks persist the new access token
-// and end the local session when the refresh token is no longer accepted.
+// The SDK and authorizedApiFetch refresh on 401 by themselves; these hooks
+// persist the new access token and end the local session when the refresh token
+// is no longer accepted.
+const handleTokenRefreshed = (accessToken: string) => {
+  useAuthStore.setState({ accessToken });
+  void setSecureItem('kudi_access_token', accessToken);
+};
+
+const handleAuthExpired = () => {
+  console.warn('[AuthStore] Refresh token rejected — signing out');
+  void useAuthStore.getState().logout();
+};
+
 sdk.setAuthHandlers({
-  onTokenRefreshed: (accessToken) => {
-    useAuthStore.setState({ accessToken });
-    void setSecureItem('kudi_access_token', accessToken);
-  },
-  onAuthExpired: () => {
-    console.warn('[AuthStore] Refresh token rejected — signing out');
-    void useAuthStore.getState().logout();
-  }
+  onTokenRefreshed: handleTokenRefreshed,
+  onAuthExpired: handleAuthExpired,
+});
+
+configureApiAuthBridge({
+  getAccessToken: () => useAuthStore.getState().accessToken,
+  getRefreshToken: () => useAuthStore.getState().refreshToken,
+  onTokenRefreshed: handleTokenRefreshed,
+  onAuthExpired: handleAuthExpired,
 });

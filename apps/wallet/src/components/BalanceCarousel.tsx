@@ -22,6 +22,7 @@ import { Copy, Check, ShieldCheck, Sparkles, Globe2, ArrowRight, ArrowLeftRight,
 import { useAppPalette, isLight, hexToRgba, mixColors, cardHue } from '../lib/theme';
 import { Typography } from '../constants/typography';
 import { useVirtualAccounts, useProvisionVirtualAccount, VirtualAccount } from '../hooks/useVirtualAccounts';
+import { useUserProfile } from '../hooks/useUserProfile';
 import { useAuthStore } from '../store/auth.store';
 import { useDepositRequestStore } from '../store/deposit-request.store';
 import {
@@ -35,7 +36,7 @@ import { CurrencyLogo } from './ui/CurrencyLogo';
 import { GorhomBottomSheet } from './ui/GorhomBottomSheet';
 import { BalanceCardSkeleton } from './ui/AnimatedSkeleton';
 import { AnimatedAmount, formatNaira, formatUsd } from './ui/AnimatedAmount';
-import { sdk, API_BASE_URL } from '../lib/sdk';
+import { sdk, authorizedApiFetch } from '../lib/sdk';
 import { socket } from '../lib/socket';
 import { haptics } from '../lib/haptics';
 import { CardBackgroundPattern } from './ui/CardBackgroundPattern';
@@ -49,6 +50,7 @@ const CARD_WIDTH = SCREEN_WIDTH - CONTAINER_PADDING * 2;
 interface BalanceCarouselProps {
   balanceUSDC: string;
   balances?: { USDC: number; NGN: number; USD: number; GBP: number; EUR: number };
+  fxRates?: { USDC: number; USD: number; EUR: number; GBP: number; NGN: number };
   rateNGN: number;
   depositNotification?: { amountUSDC: number; chain: string } | null;
   isLoading?: boolean;
@@ -69,6 +71,7 @@ function CardPattern({ hue }: { hue: string }) {
 export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
   balanceUSDC,
   balances,
+  fxRates,
   rateNGN,
   depositNotification,
   isLoading = false
@@ -78,6 +81,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
   const { showAlert } = useGlobalAlert();
   const user = useAuthStore(s => s.user);
   const wallets = useAuthStore(s => s.wallets);
+  const { data: profileData } = useUserProfile();
   const { data: virtualAccounts = [] } = useVirtualAccounts();
   const provisionAccount = useProvisionVirtualAccount();
 
@@ -117,7 +121,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
   const handleRequestGlobalAccount = async (currency: 'USD' | 'EUR' | 'GBP') => {
     if (kycTierNum < 2) {
       haptics.tap();
-      router.push('/settings/limits');
+      router.push('/kyc');
       return;
     }
     if (!user?.id) {
@@ -131,21 +135,19 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
     haptics.tap();
     setProvisioningMap((prev) => ({ ...prev, [currency]: true }));
     try {
-      const token = useAuthStore.getState().accessToken;
-      const res = await fetch(`${API_BASE_URL}/api/v1/users/${encodeURIComponent(user.id)}/virtual-accounts/global`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ currency }),
-      });
+      const res = await authorizedApiFetch(
+        `/api/v1/users/${encodeURIComponent(user.id)}/virtual-accounts/global`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ currency }),
+        }
+      );
       const json = await res.json().catch(() => null);
       if (!res.ok || json?.success === false) {
         setProvisioningMap((prev) => ({ ...prev, [currency]: false }));
         showAlert({
           title: 'Account Setup',
-          description: json?.message || `Could not start ${currency} account setup.`,
+          description: json?.message || json?.error?.message || `Could not start ${currency} account setup.`,
           type: 'error',
         });
         return;
@@ -181,7 +183,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
       bankName: string;
       accountNumber: string;
       accountName: string;
-      extraDetails?: string;
+      extraFields: Array<{ label: string; value: string }>;
       transferType: string;
       /** True when the user has no real virtual account for this currency */
       unavailable?: boolean;
@@ -238,19 +240,21 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
   }, [activeBottomSheet?.bankData?.currency]);
 
   const handleShareCryptoAddress = async () => {
+    if (!hasCryptoAddress) return;
     haptics.tap();
     try {
       await Share.share({
-        message: `${currentTokenSymbol} Wallet Address (${currentChainName}): ${currentCryptoAddress}`,
+        message: `${currentTokenSymbol} Wallet Address (${currentChainName}): ${resolvedCryptoAddress}`,
       });
     } catch { }
   };
 
   const handleShareBankDetails = async () => {
-    if (!activeBottomSheet?.bankData) return;
+    const data = activeBottomSheet?.bankData;
+    if (!data || data.unavailable || !data.accountNumber) return;
     haptics.tap();
-    const data = activeBottomSheet.bankData;
-    const text = `Bank Name: ${data.bankName}\n${data.currency === 'EUR' ? 'IBAN' : 'Account Number'}: ${data.accountNumber}\nAccount Name: ${data.accountName}${data.extraDetails ? `\n${data.extraDetails}` : ''}`;
+    const extrasText = data.extraFields.map((f) => `${f.label}: ${f.value}`).join('\n');
+    const text = `Bank Name: ${data.bankName}\n${data.currency === 'EUR' ? 'IBAN' : 'Account Number'}: ${data.accountNumber}\nAccount Name: ${data.accountName}${extrasText ? `\n${extrasText}` : ''}`;
     try {
       await Share.share({
         message: `My Kudi ${data.title}:\n\n${text}`,
@@ -258,19 +262,20 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
     } catch { }
   };
 
-  // User KYC tier check
-  const rawTier = user?.kycTier;
+  // Live KYC tier from profile query (avoids stale auth.store after KYC upgrade)
+  const rawTier = profileData?.user?.kycTier || user?.kycTier;
+  const rawStatus = profileData?.user?.kycStatus || user?.kycStatus;
   const kycTierNum =
     rawTier === '2' || rawTier === 'TIER_2'
       ? 2
-      : rawTier === '1' || rawTier === 'TIER_1' || user?.kycStatus === 'VERIFIED'
+      : rawTier === '1' || rawTier === 'TIER_1' || rawStatus === 'VERIFIED'
         ? 1
         : 0;
 
   const handleGenerateAccount = () => {
     haptics.tap();
     if (kycTierNum < 1) {
-      router.push('/settings/limits');
+      router.push('/kyc');
       return;
     }
     if (!user?.id) {
@@ -303,12 +308,17 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
     });
   };
 
-  // On-Chain balance calculations & deposit pulse animation
+  // On-Chain & Naira balance calculations & deposit pulse animation
   const numericBalance = parseFloat(balanceUSDC) || 0;
   // NGN figure must use the authoritative NGN-per-USD rate from /users/:id/balance.
-  // (liveRate below is NGN→USD and only loaded for the bank sheet ticker — it used
-  // to leak in here and render ₦0 or USDC × 0.0006.)
+  // Include any direct converted NGN wallet balance so converting USDC → NGN never
+  // causes the Naira card balance to drop or hide converted funds.
   const ngnEquivalent = numericBalance * rateNGN;
+  const directNgnBalance = Number(balances?.NGN ?? 0);
+  const totalSpendableNgn = directNgnBalance + ngnEquivalent;
+  const totalUsdEquivalent = numericBalance + (rateNGN > 0 ? directNgnBalance / rateNGN : 0);
+  const eurPerUsd = fxRates?.EUR && fxRates.EUR > 0 ? fxRates.EUR : 0;
+  const gbpPerUsd = fxRates?.GBP && fxRates.GBP > 0 ? fxRates.GBP : 0;
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const glowAnim = useRef(new Animated.Value(0)).current;
   const badgeYAnim = useRef(new Animated.Value(20)).current;
@@ -409,11 +419,11 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
 
     const account = virtualAccounts.find(a => a.currency?.toUpperCase() === currency.toUpperCase());
 
-    const meta: Record<string, { title: string; flag: string; transferType: string; extraDetails?: string }> = {
+    const meta: Record<string, { title: string; flag: string; transferType: string }> = {
       NGN: { title: 'NGN Virtual Bank Account', flag: '🇳🇬', transferType: 'Instant NIP Bank Transfer' },
-      USD: { title: 'USD Virtual Bank Account', flag: '🇺🇸', transferType: 'ACH & Domestic Wire Transfer', extraDetails: 'Routing Number: 021000021' },
-      EUR: { title: 'EUR Virtual Bank Account', flag: '🇪🇺', transferType: 'SEPA & SEPA Instant Credit Transfer', extraDetails: 'BIC / SWIFT: BCIRL2L' },
-      GBP: { title: 'GBP Virtual Bank Account', flag: '🇬🇧', transferType: 'FPS (Faster Payments System)', extraDetails: 'Sort Code: 04-00-04' },
+      USD: { title: 'USD Virtual Bank Account', flag: '🇺🇸', transferType: 'ACH & Domestic Wire Transfer' },
+      EUR: { title: 'EUR Virtual Bank Account', flag: '🇪🇺', transferType: 'SEPA & SEPA Instant Credit Transfer' },
+      GBP: { title: 'GBP Virtual Bank Account', flag: '🇬🇧', transferType: 'FPS (Faster Payments System)' },
     };
     const currencyMeta = meta[currency] || {
       title: `${currency} Virtual Bank Account`,
@@ -421,7 +431,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
       transferType: 'Bank Transfer',
     };
 
-    // Live data only — never fabricate an account number the user doesn't own
+    // Live data only — never fabricate an account number or routing code the user doesn't own
     if (!account) {
       return {
         currency,
@@ -430,31 +440,47 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
         bankName: '',
         accountNumber: '',
         accountName: fullName,
+        extraFields: [] as Array<{ label: string; value: string }>,
         transferType: currencyMeta.transferType,
         unavailable: true,
       };
     }
+
+    const routingNumber = account.routingNumber || account.metadata?.routingNumber;
+    const iban = account.iban || account.metadata?.iban;
+    const bicSwift = account.bicSwift || account.bic || account.metadata?.bicSwift || account.metadata?.bic;
+    const sortCode = account.sortCode || account.metadata?.sortCode;
+    const bankAddress = account.bankAddress || account.metadata?.bankAddress;
+
+    const primaryAccountNumber =
+      currency === 'EUR' ? (iban || account.accountNumber || '') : (account.accountNumber || '');
+
+    const extraFields: Array<{ label: string; value: string }> = [];
+    if (routingNumber) extraFields.push({ label: 'Routing Number', value: String(routingNumber) });
+    if (iban && iban !== primaryAccountNumber) extraFields.push({ label: 'IBAN', value: String(iban) });
+    if (bicSwift) extraFields.push({ label: 'BIC / SWIFT', value: String(bicSwift) });
+    if (sortCode) extraFields.push({ label: 'Sort Code', value: String(sortCode) });
+    if (bankAddress) extraFields.push({ label: 'Bank Address', value: String(bankAddress) });
 
     return {
       currency,
       title: currencyMeta.title,
       flag: currencyMeta.flag,
       bankName: account.bankName,
-      accountNumber: account.accountNumber,
+      accountNumber: primaryAccountNumber,
       accountName: account.accountName || fullName,
-      extraDetails: currencyMeta.extraDetails,
+      extraFields,
       transferType: currencyMeta.transferType,
     };
   };
 
-  const openBankDepositSheet = (accountOrCurrency: VirtualAccount | string | undefined, flag?: string, transferType?: string, extraDetails?: string) => {
+  const openBankDepositSheet = (accountOrCurrency: VirtualAccount | string | undefined, flag?: string, transferType?: string) => {
     haptics.impact('light');
     const currency = typeof accountOrCurrency === 'string' ? accountOrCurrency : (accountOrCurrency?.currency || 'NGN');
     const bankData = getBankDataForCurrency(currency);
     if (typeof accountOrCurrency === 'object' && accountOrCurrency) {
       if (flag) bankData.flag = flag;
       if (transferType) bankData.transferType = transferType;
-      if (extraDetails) bankData.extraDetails = extraDetails;
     }
     setActiveBottomSheet({
       type: 'bank',
@@ -476,11 +502,11 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
     } else if (index === 1) {
       openBankDepositSheet(ngnAccount ?? 'NGN', '🇳🇬', 'Instant Local Bank Transfer');
     } else if (index === 2) {
-      openBankDepositSheet(usdAccount ?? 'USD', '🇺🇸', 'ACH & Domestic Wire Transfer', 'Routing Number: 021000021');
+      openBankDepositSheet(usdAccount ?? 'USD', '🇺🇸', 'ACH & Domestic Wire Transfer');
     } else if (index === 3) {
-      openBankDepositSheet(eurAccount ?? 'EUR', '🇪🇺', 'SEPA Instant Transfer', 'BIC / SWIFT: BNCKBEBB');
+      openBankDepositSheet(eurAccount ?? 'EUR', '🇪🇺', 'SEPA Instant Transfer');
     } else {
-      openBankDepositSheet(gbpAccount ?? 'GBP', '🇬🇧', 'FPS (Faster Payments System)', 'Sort Code: 04-00-04');
+      openBankDepositSheet(gbpAccount ?? 'GBP', '🇬🇧', 'FPS (Faster Payments System)');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [depositRequest]);
@@ -490,6 +516,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
     [depositChains, chains, selectedCryptoChain]
   );
   const resolvedCryptoAddress = resolveWalletAddressForChain(wallets, activeCryptoChain);
+  const hasCryptoAddress = Boolean(resolvedCryptoAddress);
   const currentCryptoAddress =
     resolvedCryptoAddress || `Loading ${activeCryptoChain?.shortName || 'wallet'} address...`;
   const currentTokenSymbol = activeCryptoChain?.tokenSymbol || 'USDC';
@@ -636,12 +663,12 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
             label: 'Naira Balance',
             code: 'NGN' as const,
             symbol: '₦',
-            amount: ngnEquivalent,
+            amount: totalSpendableNgn,
             format: formatNaira,
             subPrefix: '≈ $',
-            subAmount: numericBalance,
+            subAmount: totalUsdEquivalent,
             subFormat: formatUsd,
-            subCode: 'USDC',
+            subCode: directNgnBalance > 0 ? `USDC (incl. ₦${formatNaira(directNgnBalance)} NGN)` : 'USDC',
             hue: cardHues.ngn,
             account: ngnAccount,
             railLabel: 'NUBAN',
@@ -677,7 +704,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
             readyHint: 'Tap Get Account for US ACH & Wire',
             activeDetail: usdAccount ? `${usdAccount.bankName} • ${usdAccount.accountNumber}` : '',
             onUnlockOrGet: () => void handleRequestGlobalAccount('USD'),
-            onReceive: () => openBankDepositSheet(usdAccount, '🇺🇸', 'ACH & Domestic Wire Transfer', 'Routing Number: 021000021'),
+            onReceive: () => openBankDepositSheet(usdAccount, '🇺🇸', 'ACH & Domestic Wire Transfer'),
             sendRoute: '/send/usd' as const,
           },
           {
@@ -689,7 +716,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
             amount: Number(balances?.EUR ?? 0),
             format: formatUsd,
             subPrefix: '≈ $',
-            subAmount: Number(balances?.EUR ?? 0) / 0.92,
+            subAmount: eurPerUsd > 0 ? Number(balances?.EUR ?? 0) / eurPerUsd : 0,
             subFormat: formatUsd,
             subCode: 'USDC',
             hue: cardHues.eur,
@@ -702,7 +729,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
             readyHint: 'Tap Get Account for SEPA IBAN',
             activeDetail: eurAccount ? `${eurAccount.bankName} • IBAN` : '',
             onUnlockOrGet: () => void handleRequestGlobalAccount('EUR'),
-            onReceive: () => openBankDepositSheet(eurAccount, '🇪🇺', 'SEPA Instant Transfer', 'BIC / SWIFT: BNCKBEBB'),
+            onReceive: () => openBankDepositSheet(eurAccount, '🇪🇺', 'SEPA Instant Transfer'),
             sendRoute: '/send/eur' as const,
           },
           {
@@ -714,7 +741,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
             amount: Number(balances?.GBP ?? 0),
             format: formatUsd,
             subPrefix: '≈ $',
-            subAmount: Number(balances?.GBP ?? 0) / 0.79,
+            subAmount: gbpPerUsd > 0 ? Number(balances?.GBP ?? 0) / gbpPerUsd : 0,
             subFormat: formatUsd,
             subCode: 'USDC',
             hue: cardHues.gbp,
@@ -727,7 +754,7 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
             readyHint: 'Tap Get Account for UK FPS',
             activeDetail: gbpAccount ? `${gbpAccount.bankName} • ${gbpAccount.accountNumber}` : '',
             onUnlockOrGet: () => void handleRequestGlobalAccount('GBP'),
-            onReceive: () => openBankDepositSheet(gbpAccount, '🇬🇧', 'FPS (Faster Payments System)', 'Sort Code: 04-00-04'),
+            onReceive: () => openBankDepositSheet(gbpAccount, '🇬🇧', 'FPS (Faster Payments System)'),
             sendRoute: '/send/gbp' as const,
           },
         ].map((item, idx, arr) => {
@@ -1097,46 +1124,54 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
               <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.sheetContent}>
                 {/* QR Code Container */}
                 <View style={[styles.qrContainer, { borderColor: palette.border }]}>
-                  {/* QR + chain logo overlay */}
-                  <View style={{ position: 'relative' }}>
-                    <QRCodeStyled
-                      data={currentCryptoAddress}
-                      size={180}
-                      color={palette.text}
-                      pieceBorderRadius={5}
-                      isPiecesGlued={false}
-                      outerEyesOptions={{ borderRadius: 14 }}
-                      innerEyesOptions={{ borderRadius: 9 }}
-                      renderBackground={() => (
-                        <>
-                          <Rect width="100%" height="100%" fill={palette.bg} rx={8} />
-                        </>
-                      )}
-                    />
-                    {/* Chain logo centered over QR */}
-                    <View
-                      style={{
-                        position: 'absolute',
-                        top: '50%',
-                        left: '50%',
-                        transform: [{ translateX: -18 }, { translateY: -18 }],
-                        width: 36,
-                        height: 36,
-                        borderRadius: 5,
-                        backgroundColor: palette.bg,
-                        alignItems: 'center',
-                        justifyContent: 'center'
-                      }}
-                    >
-                      <ChainLogo
-                        chain={activeCryptoChain?.id || selectedCryptoChain}
-                        logoUrl={activeCryptoChain?.logoUrl}
-                        color={activeCryptoChain?.color}
-                        shortName={activeCryptoChain?.shortName}
-                        size={30}
+                  {hasCryptoAddress ? (
+                    <View style={{ position: 'relative' }}>
+                      <QRCodeStyled
+                        data={resolvedCryptoAddress}
+                        size={180}
+                        color={palette.text}
+                        pieceBorderRadius={5}
+                        isPiecesGlued={false}
+                        outerEyesOptions={{ borderRadius: 14 }}
+                        innerEyesOptions={{ borderRadius: 9 }}
+                        renderBackground={() => (
+                          <>
+                            <Rect width="100%" height="100%" fill={palette.bg} rx={8} />
+                          </>
+                        )}
                       />
+                      {/* Chain logo centered over QR */}
+                      <View
+                        style={{
+                          position: 'absolute',
+                          top: '50%',
+                          left: '50%',
+                          transform: [{ translateX: -18 }, { translateY: -18 }],
+                          width: 36,
+                          height: 36,
+                          borderRadius: 5,
+                          backgroundColor: palette.bg,
+                          alignItems: 'center',
+                          justifyContent: 'center'
+                        }}
+                      >
+                        <ChainLogo
+                          chain={activeCryptoChain?.id || selectedCryptoChain}
+                          logoUrl={activeCryptoChain?.logoUrl}
+                          color={activeCryptoChain?.color}
+                          shortName={activeCryptoChain?.shortName}
+                          size={30}
+                        />
+                      </View>
                     </View>
-                  </View>
+                  ) : (
+                    <View style={{ width: 180, height: 180, alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+                      <ActivityIndicator size="large" color={palette.primary} />
+                      <Text style={[Typography.caption, { color: palette.textSecondary, textAlign: 'center' }]}>
+                        Preparing {activeCryptoChain?.shortName || 'wallet'} address…
+                      </Text>
+                    </View>
+                  )}
                 </View>
 
                 {/* Wallet Address Box */}
@@ -1145,28 +1180,32 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                     {`${activeCryptoChain?.shortName || 'Wallet'} Deposit Address`}
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, marginTop: 10 }}>
-                    <Text style={[Typography.currencyDisplay, { color: palette.text, flex: 1, fontSize: 13, textAlign: 'center' }]} numberOfLines={2} selectable>
+                    <Text style={[Typography.currencyDisplay, { color: hasCryptoAddress ? palette.text : palette.textSecondary, flex: 1, fontSize: 13, textAlign: 'center' }]} numberOfLines={2} selectable={hasCryptoAddress}>
                       {currentCryptoAddress}
                     </Text>
 
                   </View>
                 </View>
 
-
-
-                {/* Conversion Green Alert Callout Banner */}
+                {/* Accurate USDC Float Deposit Info Banner */}
                 <View style={[styles.conversionAlertBox, { backgroundColor: hexToRgba(palette.success, isDark ? 0.12 : 0.08), borderColor: hexToRgba(palette.success, 0.3) }]}>
-
                   <Text style={[Typography.body, { color: palette.text, flex: 1, textAlign: 'center' }]}>
-                    Your {currentTokenSymbol} deposits will automatically be converted to Naira at the current exchange rate.
+                    Your {currentTokenSymbol} deposits are credited to your USDC balance and can be spent or converted anytime at live rates.
                   </Text>
                 </View>
 
                 {/* Dual Action Buttons: Copy (Secondary) and Share (Primary) */}
                 <View style={styles.dualActionRow}>
                   <TouchableOpacity
-                    onPress={() => copyToClipboard(currentCryptoAddress, 'sheet_crypto_addr')}
-                    style={[styles.secondaryActionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
+                    onPress={() => {
+                      if (!hasCryptoAddress) return;
+                      void copyToClipboard(resolvedCryptoAddress, 'sheet_crypto_addr');
+                    }}
+                    disabled={!hasCryptoAddress}
+                    style={[
+                      styles.secondaryActionBtn,
+                      { backgroundColor: palette.card, borderColor: palette.border, opacity: hasCryptoAddress ? 1 : 0.45 }
+                    ]}
                     activeOpacity={0.8}
                   >
                     <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10 }}>
@@ -1179,7 +1218,11 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
 
                   <TouchableOpacity
                     onPress={handleShareCryptoAddress}
-                    style={[styles.secondaryActionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
+                    disabled={!hasCryptoAddress}
+                    style={[
+                      styles.secondaryActionBtn,
+                      { backgroundColor: palette.card, borderColor: palette.border, opacity: hasCryptoAddress ? 1 : 0.45 }
+                    ]}
                     activeOpacity={0.8}
                   >
                     <View style={{ flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 10 }}>
@@ -1261,25 +1304,28 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
 
 
 
-                    {activeBottomSheet.bankData.extraDetails && (
-                      <View style={styles.sheetDetailRow}>
-                        <View>
-                          <Text style={[Typography.title3, { color: palette.textSecondary }]}>Code / Routing</Text>
-                          <Text style={[Typography.display, { color: palette.text, fontSize: 18, lineHeight: 15 }]}>
-                            {activeBottomSheet.bankData.extraDetails}
-                          </Text>
+                    {activeBottomSheet.bankData.extraFields.map((field) => {
+                      const fieldKey = `sheet_bank_${field.label}`;
+                      return (
+                        <View key={field.label} style={styles.sheetDetailRow}>
+                          <View style={{ flex: 1, paddingRight: 10 }}>
+                            <Text style={[Typography.title3, { color: palette.textSecondary }]}>{field.label}</Text>
+                            <Text style={[Typography.display, { color: palette.text, fontSize: 16, lineHeight: 20 }]} selectable>
+                              {field.value}
+                            </Text>
+                          </View>
+                          <TouchableOpacity
+                            onPress={() => copyToClipboard(field.value, fieldKey)}
+                          >
+                            {copiedField === fieldKey ? (
+                              <Check size={20} color={palette.success} />
+                            ) : (
+                              <Copy size={20} color={palette.textSecondary} />
+                            )}
+                          </TouchableOpacity>
                         </View>
-                        <TouchableOpacity
-                          onPress={() => copyToClipboard(activeBottomSheet.bankData!.extraDetails as string, 'sheet_bank_extra')}
-                        >
-                          {copiedField === 'sheet_bank_extra' ? (
-                            <Check size={20} color={palette.success} />
-                          ) : (
-                            <Copy size={20} color={palette.textSecondary} />
-                          )}
-                        </TouchableOpacity>
-                      </View>
-                    )}
+                      );
+                    })}
 
                   </View>
                 )}
@@ -1337,28 +1383,44 @@ export const BalanceCarousel: React.FC<BalanceCarouselProps> = ({
                   )}
                 </View>
 
-                {/* Dual Action Buttons: Copy (Secondary) and Share (Primary) */}
-                <View style={styles.dualActionRow}>
-                  <TouchableOpacity
-                    onPress={() => copyToClipboard(activeBottomSheet.bankData!.accountNumber, 'sheet_bank_acc')}
-                    style={[styles.secondaryActionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[Typography.bodyBold, { color: palette.text }]}>
-                      {copiedField === 'sheet_bank_acc' ? 'Copied' : 'Copy Number'}
-                    </Text>
-                  </TouchableOpacity>
+                {/* Dual Action Buttons: only show Copy & Share when a real account exists */}
+                {!activeBottomSheet.bankData.unavailable && Boolean(activeBottomSheet.bankData.accountNumber) ? (
+                  <View style={styles.dualActionRow}>
+                    <TouchableOpacity
+                      onPress={() => copyToClipboard(activeBottomSheet.bankData!.accountNumber, 'sheet_bank_acc')}
+                      style={[styles.secondaryActionBtn, { backgroundColor: palette.card, borderColor: palette.border }]}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[Typography.bodyBold, { color: palette.text }]}>
+                        {copiedField === 'sheet_bank_acc' ? 'Copied' : 'Copy Number'}
+                      </Text>
+                    </TouchableOpacity>
 
+                    <TouchableOpacity
+                      onPress={handleShareBankDetails}
+                      style={[styles.primaryActionBtn, { backgroundColor: palette.text }]}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={[Typography.bodyBold, { color: palette.bg }]}>
+                        Share Details
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
                   <TouchableOpacity
-                    onPress={handleShareBankDetails}
+                    onPress={() => {
+                      haptics.tap();
+                      setActiveBottomSheet(null);
+                      router.push('/kyc');
+                    }}
                     style={[styles.primaryActionBtn, { backgroundColor: palette.text }]}
                     activeOpacity={0.85}
                   >
                     <Text style={[Typography.bodyBold, { color: palette.bg }]}>
-                      Share Details
+                      Complete Identity Verification
                     </Text>
                   </TouchableOpacity>
-                </View>
+                )}
               </ScrollView>
             )}
           </View>

@@ -81,15 +81,9 @@ export function parseDepositAmount(raw: unknown): number | null {
 }
 
 /**
- * Single sweep retry policy shared by the API SweepWorkerService and the
- * worker ChainDepositProcessor engines.
- *
- * Single-owner note: the API `SweepWorkerService` is the designated sweep
- * owner (DB-claimed queue with exponential backoff). The worker
- * `ChainDepositProcessor.processSweepRetries` is a legacy second engine kept
- * for coverage; it MUST reuse these constants so deposits converge on one
- * status set, one attempt cap, and one backoff schedule instead of flapping
- * between divergent policies.
+ * Single sweep retry policy used by `apps/worker` `ChainDepositProcessor.processSweepRetries`
+ * (the sole sweep owner per ADR-0001) and shared across sweep/reconciliation helpers so
+ * all deposit sweeps converge on one status set, one attempt cap, and one backoff schedule.
  */
 export const SWEEP_RETRY_POLICY = {
   MAX_ATTEMPTS: 5,
@@ -114,8 +108,8 @@ export const UNBACKED_CASHOUT_STATUSES: readonly string[] = [
 
 /**
  * Pure helper computing total un-swept (unbacked) exposure from Deposit rows.
- * Consumed by reconciliation alerting (e.g. SweepWorkerService.getQueueHealth)
- * without restructuring the reconciliation pipeline.
+ * Consumed by reconciliation alerting and health endpoints without restructuring
+ * the reconciliation pipeline.
  */
 export function computeUnbackedExposure(
   deposits: Array<{ cashOutStatus?: string | null; amountUSDC?: number | string | null }>
@@ -379,6 +373,130 @@ interface DripHooks {
   }) => Promise<void>;
 }
 
+/** High-value ETH-denominated EVM chain IDs and slugs where a 0.005 native drip is excessive. */
+const ETH_DENOMINATED_CHAIN_IDS = new Set([1, 10, 8453, 42161, 59144, 534352, 324]);
+const ETH_DENOMINATED_SLUGS = new Set([
+  'ethereum',
+  'eth',
+  'mainnet',
+  'base',
+  'arbitrum',
+  'optimism',
+  'linea',
+  'scroll',
+  'zksync'
+]);
+
+/**
+ * Resolve chain-safe EVM native drip amount & min balance threshold.
+ *
+ * Prevents accidentally dripping 0.005 ETH (~$15-20) on Ethereum mainnet or L2s
+ * while honoring Monad defaults and explicit per-chain env overrides:
+ * - `SWEEP_EVM_DRIP_AMOUNT_<chainId>` (explicit per-chain override)
+ * - `SWEEP_EVM_MIN_BALANCE_<chainId>` (explicit per-chain override)
+ * - `SWEEP_ETH_DRIP_AMOUNT` / `SWEEP_ETH_MIN_BALANCE` (for ETH-denominated chains)
+ * - `SWEEP_MAX_ETH_DRIP_AMOUNT` (hard safety cap for ETH chains unless per-chain override set; default 0.002 ETH)
+ */
+function resolveEvmDripConfig(
+  chain: string,
+  evmChainId: number | undefined,
+  tuning: DripTuning
+): { minBalance: number; dripAmount: number; nativeSymbol: string } {
+  const normalized = (chain || '').trim().toLowerCase();
+  const isMonad = normalized === 'monad' || normalized.startsWith('monad-') || evmChainId === 10143;
+  const isEthChain =
+    (evmChainId !== undefined && ETH_DENOMINATED_CHAIN_IDS.has(evmChainId)) ||
+    ETH_DENOMINATED_SLUGS.has(normalized) ||
+    Array.from(ETH_DENOMINATED_SLUGS).some((slug) => normalized.startsWith(`${slug}-`));
+
+  const chainSpecificAmountEnv =
+    evmChainId !== undefined ? process.env[`SWEEP_EVM_DRIP_AMOUNT_${evmChainId}`] : undefined;
+  const chainSpecificMinEnv =
+    evmChainId !== undefined ? process.env[`SWEEP_EVM_MIN_BALANCE_${evmChainId}`] : undefined;
+
+  if (chainSpecificAmountEnv !== undefined && chainSpecificAmountEnv !== '') {
+    const dripAmount = parseDripEnvFloat(
+      `SWEEP_EVM_DRIP_AMOUNT_${evmChainId}`,
+      chainSpecificAmountEnv,
+      0.0005
+    );
+    const minBalance =
+      chainSpecificMinEnv !== undefined && chainSpecificMinEnv !== ''
+        ? parseDripEnvFloat(`SWEEP_EVM_MIN_BALANCE_${evmChainId}`, chainSpecificMinEnv, 0.0001)
+        : isMonad
+          ? tuning.monMinBalance
+          : 0.0001;
+    return { minBalance, dripAmount, nativeSymbol: isMonad ? 'MON' : isEthChain ? 'ETH' : 'NATIVE' };
+  }
+
+  if (isMonad) {
+    return {
+      minBalance: tuning.monMinBalance,
+      dripAmount: tuning.monDripAmount,
+      nativeSymbol: 'MON'
+    };
+  }
+
+  if (isEthChain) {
+    const maxEthCap = parseDripEnvFloat(
+      'SWEEP_MAX_ETH_DRIP_AMOUNT',
+      process.env.SWEEP_MAX_ETH_DRIP_AMOUNT,
+      0.002
+    );
+    const configuredEthDrip = parseDripEnvFloat(
+      'SWEEP_ETH_DRIP_AMOUNT',
+      process.env.SWEEP_ETH_DRIP_AMOUNT,
+      0.0005
+    );
+    const minBalance = parseDripEnvFloat(
+      'SWEEP_ETH_MIN_BALANCE',
+      process.env.SWEEP_ETH_MIN_BALANCE,
+      0.0001
+    );
+    return {
+      minBalance,
+      dripAmount: Math.min(configuredEthDrip, maxEthCap),
+      nativeSymbol: 'ETH'
+    };
+  }
+
+  // Other non-Monad EVM chains: safely cap at 0.002 native unless explicitly overridden per-chain
+  return {
+    minBalance: Math.min(tuning.monMinBalance, 0.001),
+    dripAmount: Math.min(tuning.monDripAmount, 0.002),
+    nativeSymbol: 'NATIVE'
+  };
+}
+
+/** Decode a single ABI-encoded dynamic string returned by `eth_call` (e.g. ERC-20 `name()` / `version()`). */
+function decodeAbiString(hex: string | undefined | null): string | null {
+  if (!hex || typeof hex !== 'string' || !hex.startsWith('0x') || hex.length < 130) {
+    return null;
+  }
+  try {
+    const clean = hex.slice(2);
+    const offsetBytes = Number(BigInt('0x' + clean.slice(0, 64)));
+    const lenStart = offsetBytes * 2;
+    if (lenStart + 64 > clean.length) return null;
+    const strLen = Number(BigInt('0x' + clean.slice(lenStart, lenStart + 64)));
+    const dataStart = lenStart + 64;
+    if (strLen <= 0 || dataStart + strLen * 2 > clean.length) return null;
+    const decoded = Buffer.from(clean.slice(dataStart, dataStart + strLen * 2), 'hex').toString('utf8').trim();
+    return decoded || null;
+  } catch {
+    return null;
+  }
+}
+
+const RPC_TIMEOUT_MS = 15_000;
+const PRIVY_TIMEOUT_MS = 30_000;
+const DEFAULT_STELLAR_TESTNET_HORIZON = 'https://horizon-testnet.stellar.org';
+const DEFAULT_STELLAR_PUBLIC_HORIZON = 'https://horizon.stellar.org';
+const DEFAULT_STELLAR_TESTNET_USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5';
+const DEFAULT_STELLAR_PUBLIC_USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+const SOLANA_MAINNET_CAIP2 = 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp';
+const SOLANA_DEVNET_CAIP2 = 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1';
+
 /** Commitment at which Solana deposits are eligible for ledger credit. */
 const SOLANA_CREDIT_COMMITMENT = 'finalized' as const;
 
@@ -416,11 +534,48 @@ export class SelfCustodyProvider implements CustodyProvider {
   }
 
   private get rpcUrlSolana(): string {
-    return this.solanaRpcUrl || 'https://api.devnet.solana.com';
+    return this.solanaRpcUrl || (process.env.NODE_ENV === 'production' ? '' : 'https://api.devnet.solana.com');
   }
 
   private get rpcUrlDefault(): string {
-    return this.defaultRpcUrl || 'https://testnet-rpc.monad.xyz';
+    return this.defaultRpcUrl || (process.env.NODE_ENV === 'production' ? '' : 'https://testnet-rpc.monad.xyz');
+  }
+
+  private getStellarNetwork(): 'testnet' | 'public' {
+    if (process.env.STELLAR_NETWORK === 'public') return 'public';
+    if (process.env.STELLAR_NETWORK === 'testnet') return 'testnet';
+    return process.env.NODE_ENV === 'production' ? 'public' : 'testnet';
+  }
+
+  private getStellarHorizonUrls(override?: string): string[] {
+    const network = this.getStellarNetwork();
+    const defaultHorizon =
+      network === 'public' ? DEFAULT_STELLAR_PUBLIC_HORIZON : DEFAULT_STELLAR_TESTNET_HORIZON;
+    const primary = (override || process.env.STELLAR_HORIZON_URL || defaultHorizon).replace(/\/+$/, '');
+    const fallback = !override
+      ? (process.env.STELLAR_HORIZON_URL_FALLBACK || '').replace(/\/+$/, '')
+      : '';
+    return [primary, fallback].filter(Boolean);
+  }
+
+  private getStellarUsdcIssuer(): string {
+    const network = this.getStellarNetwork();
+    return (
+      process.env.STELLAR_USDC_ISSUER ||
+      (network === 'public' ? DEFAULT_STELLAR_PUBLIC_USDC_ISSUER : DEFAULT_STELLAR_TESTNET_USDC_ISSUER)
+    ).trim();
+  }
+
+  private isStellarChain(chain: string, addressOrHash?: string): boolean {
+    const normalized = (chain || '').trim().toLowerCase();
+    if (normalized === 'stellar' || normalized.startsWith('stellar-')) return true;
+    if (addressOrHash && /^G[A-Z2-7]{55}$/.test(addressOrHash.trim())) return true;
+    return false;
+  }
+
+  private isSolanaChain(chain: string): boolean {
+    const normalized = (chain || '').trim().toLowerCase();
+    return normalized === 'solana' || normalized.startsWith('solana-');
   }
 
   private shouldSponsorTransactions(): boolean {
@@ -439,10 +594,13 @@ export class SelfCustodyProvider implements CustodyProvider {
     privyAppSecret = process.env.PRIVY_APP_SECRET || '',
     defaultRpcUrl = process.env.MONAD_RPC_URL || process.env.EVM_RPC_URL || '',
     solanaRpcUrl = process.env.SOLANA_RPC_URL || '',
-    solanaUsdcMintAddress = process.env.USDC_MINT_ADDRESS || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+    solanaUsdcMintAddress = process.env.USDC_MINT_ADDRESS ||
+      (process.env.NODE_ENV === 'production' ? '' : '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'),
     solanaTreasuryAddress = process.env.KUDI_TREASURY_SOLANA_ADDRESS || '',
-    solanaCaip2 = process.env.SOLANA_CAIP2 || 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
-    ausdTokenAddress = process.env.AUSD_TOKEN_ADDRESS || '0x534b2f3A21130d7a60830c2Df862319e593943A3',
+    solanaCaip2 = process.env.SOLANA_CAIP2 ||
+      (process.env.NODE_ENV === 'production' ? SOLANA_MAINNET_CAIP2 : SOLANA_DEVNET_CAIP2),
+    ausdTokenAddress = process.env.AUSD_TOKEN_ADDRESS ||
+      (process.env.NODE_ENV === 'production' ? '' : '0x534b2f3A21130d7a60830c2Df862319e593943A3'),
     monadChainId = Number(process.env.MONAD_CHAIN_ID || 10143),
     solanaTreasuryWalletId = process.env.KUDI_SOLANA_TREASURY_WALLET_ID || '',
     evmTreasuryAddress = process.env.KUDI_TREASURY_EVM_ADDRESS || '',
@@ -520,7 +678,9 @@ export class SelfCustodyProvider implements CustodyProvider {
               const stellar = new StellarProvider({
                 gasWalletId: this.privyStellarGasWalletId,
                 gasWalletPubkey: this.privyStellarGasWalletPubkey,
-                network: process.env.STELLAR_NETWORK === 'public' ? 'public' : 'testnet',
+                network: this.getStellarNetwork(),
+                horizonUrl: process.env.STELLAR_HORIZON_URL,
+                horizonUrlFallback: process.env.STELLAR_HORIZON_URL_FALLBACK,
                 privyAppId: this.appId,
                 privyAppSecret: this.appSecret
               });
@@ -565,9 +725,9 @@ export class SelfCustodyProvider implements CustodyProvider {
   }
 
   /**
-   * Token balance read with explicit decimals. Throws on transport/RPC errors
-   * so callers can distinguish "balance unknown → retry" from genuine zero.
-   * '0.00' is returned ONLY for a valid empty/zero result.
+   * Token balance read with explicit decimals across Stellar, Solana, and EVM.
+   * Throws on transport/RPC errors so callers can distinguish "balance unknown → retry"
+   * from genuine zero. Preserves full token precision (never truncates to 2 decimals).
    */
   async getWalletBalance(
     address: string,
@@ -576,136 +736,254 @@ export class SelfCustodyProvider implements CustodyProvider {
     tokenDecimals?: number,
     rpcUrlOverride?: string
   ): Promise<string> {
-    const isSolana = chain.includes('solana') || address.startsWith('Sol');
+    const isStellar = this.isStellarChain(chain, address);
+    const isSolana = !isStellar && (this.isSolanaChain(chain) || address.startsWith('Sol'));
+
+    if (isStellar) {
+      const horizonUrls = this.getStellarHorizonUrls(rpcUrlOverride);
+      let lastErr: Error | null = null;
+      for (const base of horizonUrls) {
+        try {
+          const res = await fetch(`${base}/accounts/${encodeURIComponent(address)}`, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+          });
+          if (res.status === 404) {
+            return '0.000000';
+          }
+          if (!res.ok) {
+            const text = await res.text().catch(() => '');
+            lastErr = new Error(`Stellar Horizon balance HTTP ${res.status}: ${text.slice(0, 150)}`);
+            if (res.status === 429 || res.status >= 500) continue;
+            throw lastErr;
+          }
+          const data = (await res.json()) as {
+            balances?: Array<{
+              asset_type: string;
+              asset_code?: string;
+              asset_issuer?: string;
+              balance: string;
+            }>;
+          };
+          const balances = Array.isArray(data.balances) ? data.balances : [];
+          if (tokenAddress) {
+            const trimmedToken = tokenAddress.trim();
+            const isIssuer = /^G[A-Z2-7]{55}$/.test(trimmedToken);
+            const matched = isIssuer
+              ? balances.find(
+                  (b) => b.asset_issuer === trimmedToken && b.asset_code?.toUpperCase() === 'USDC'
+                ) ?? balances.find((b) => b.asset_issuer === trimmedToken)
+              : balances.find((b) => b.asset_code?.toUpperCase() === trimmedToken.toUpperCase());
+            if (!matched) return '0.000000';
+            const num = Number(matched.balance);
+            return Number.isFinite(num) ? num.toFixed(Math.min(tokenDecimals ?? 6, 7)) : '0.000000';
+          }
+          const nativeBal = balances.find((b) => b.asset_type === 'native');
+          if (!nativeBal) return '0.000000';
+          const num = Number(nativeBal.balance);
+          return Number.isFinite(num) ? num.toFixed(6) : '0.000000';
+        } catch (err) {
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          if (base === horizonUrls[horizonUrls.length - 1]) {
+            console.warn('Stellar Horizon Balance query failed:', lastErr.message);
+            throw lastErr;
+          }
+        }
+      }
+      throw lastErr ?? new Error('[SelfCustody] Stellar Horizon balance query failed: no endpoints configured');
+    }
 
     if (isSolana) {
+      const solanaUrls = [
+        rpcUrlOverride || this.rpcUrlSolana,
+        !rpcUrlOverride ? process.env.SOLANA_RPC_URL_FALLBACK : undefined
+      ].filter((u): u is string => Boolean(u && u.trim()));
+
+      if (solanaUrls.length === 0) {
+        throw new Error('[SelfCustody] Solana RPC URL is not configured for getWalletBalance.');
+      }
+
+      let lastErr: Error | null = null;
+      for (const rpcUrl of solanaUrls) {
+        try {
+          if (tokenAddress) {
+            const res = await fetch(rpcUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'getTokenAccountsByOwner',
+                params: [address, { mint: tokenAddress }, { encoding: 'jsonParsed' }],
+                id: 1
+              }),
+              signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+            });
+            if (!res.ok) {
+              throw new Error(`Solana RPC HTTP ${res.status}`);
+            }
+            const data = await res.json();
+            if (data.error) {
+              throw new Error(`Solana RPC getTokenAccountsByOwner failed: ${JSON.stringify(data.error).slice(0, 200)}`);
+            }
+            const accounts: any[] = data.result?.value || [];
+            if (accounts.length === 0) return '0.000000';
+            if (accounts.length === 1) {
+              const tokenAmount = accounts[0].account?.data?.parsed?.info?.tokenAmount;
+              if (typeof tokenAmount?.uiAmountString === 'string' && tokenAmount.uiAmountString.length > 0) {
+                return tokenAmount.uiAmountString;
+              }
+              const dec = tokenDecimals ?? tokenAmount?.decimals ?? 6;
+              return formatTokenUnits(BigInt(tokenAmount?.amount || '0'), dec);
+            }
+            let totalRaw = BigInt(0);
+            let dec = tokenDecimals ?? 6;
+            for (const acc of accounts) {
+              const tokenAmount = acc?.account?.data?.parsed?.info?.tokenAmount;
+              if (tokenAmount?.decimals !== undefined && tokenDecimals === undefined) {
+                dec = Number(tokenAmount.decimals);
+              }
+              if (tokenAmount?.amount) {
+                totalRaw += BigInt(tokenAmount.amount);
+              }
+            }
+            return formatTokenUnits(totalRaw, dec);
+          } else {
+            const res = await fetch(rpcUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'getBalance',
+                params: [address],
+                id: 1
+              }),
+              signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+            });
+            if (!res.ok) {
+              throw new Error(`Solana RPC HTTP ${res.status}`);
+            }
+            const data = await res.json();
+            if (data.error) {
+              throw new Error(`Solana RPC getBalance failed: ${JSON.stringify(data.error).slice(0, 200)}`);
+            }
+            if (typeof data.result?.value === 'number') {
+              return formatTokenUnits(BigInt(data.result.value), 9);
+            }
+            return '0';
+          }
+        } catch (err) {
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          if (rpcUrl === solanaUrls[solanaUrls.length - 1]) {
+            // Unknown balance must NOT look like zero (see EVM branch note).
+            console.warn('Solana RPC Balance query failed:', lastErr.message);
+            throw lastErr;
+          }
+        }
+      }
+      throw lastErr ?? new Error('[SelfCustody] Solana RPC balance query failed');
+    }
+
+    const evmRpcUrl = rpcUrlOverride || this.rpcUrlDefault;
+    if (!evmRpcUrl) {
+      throw new Error(`[SelfCustody] EVM RPC URL is not configured for chain ${chain}.`);
+    }
+
+    const evmRpcUrls = [
+      evmRpcUrl,
+      !rpcUrlOverride ? process.env.MONAD_RPC_URL_FALLBACK : undefined
+    ].filter((u): u is string => Boolean(u && u.trim()));
+
+    let lastEvmErr: Error | null = null;
+    for (const rpcUrl of evmRpcUrls) {
       try {
         if (tokenAddress) {
-          // Query Solana SPL Token Account balance
-          const res = await fetch(this.solanaRpcUrl, {
+          // ERC20 balanceOf(address) eth_call query
+          const cleanAddress = address.startsWith('0x') ? address.slice(2) : address;
+          const callData = `0x70a08231000000000000000000000000${cleanAddress.padStart(40, '0')}`;
+          const res = await fetch(rpcUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               jsonrpc: '2.0',
-              method: 'getTokenAccountsByOwner',
-              params: [address, { mint: tokenAddress }, { encoding: 'jsonParsed' }],
+              method: 'eth_call',
+              params: [{ to: tokenAddress, data: callData }, 'latest'],
               id: 1
-            })
+            }),
+            signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
           });
+          if (!res.ok) {
+            throw new Error(`EVM RPC HTTP ${res.status}`);
+          }
+
           const data = await res.json();
           if (data.error) {
-            throw new Error(`Solana RPC getTokenAccountsByOwner failed: ${JSON.stringify(data.error).slice(0, 200)}`);
+            throw new Error(`EVM RPC eth_call balance failed: ${JSON.stringify(data.error).slice(0, 200)}`);
           }
-          const accounts = data.result?.value || [];
-          if (accounts.length > 0) {
-            const tokenAmount = accounts[0].account?.data?.parsed?.info?.tokenAmount;
-            return tokenAmount?.uiAmountString || (Number(tokenAmount?.amount || 0) / 1e6).toFixed(2);
+          if (data.result && data.result !== '0x') {
+            const raw = BigInt(data.result);
+            const knownSix = new Set(
+              [this.solanaUsdcMintAddress, this.ausdTokenAddress]
+                .filter(Boolean)
+                .map((a) => a.toLowerCase())
+            );
+            const decimals =
+              tokenDecimals ??
+              (tokenAddress && knownSix.has(tokenAddress.toLowerCase()) ? 6 : 18);
+            // Preserve full token precision via exact BigInt formatting (never truncate to 2 decimals)
+            return formatTokenUnits(raw, decimals);
           }
-          return '0.00';
+          throw new Error('EVM RPC eth_call balance returned no result');
         } else {
-          // Query native SOL balance
-          const res = await fetch(this.solanaRpcUrl, {
+          // JSON-RPC eth_getBalance query for EVM native currency
+          const res = await fetch(rpcUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               jsonrpc: '2.0',
-              method: 'getBalance',
-              params: [address],
+              method: 'eth_getBalance',
+              params: [address, 'latest'],
               id: 1
-            })
+            }),
+            signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
           });
+          if (!res.ok) {
+            throw new Error(`EVM RPC HTTP ${res.status}`);
+          }
+
           const data = await res.json();
           if (data.error) {
-            throw new Error(`Solana RPC getBalance failed: ${JSON.stringify(data.error).slice(0, 200)}`);
+            throw new Error(`EVM RPC eth_getBalance failed: ${JSON.stringify(data.error).slice(0, 200)}`);
           }
-          if (typeof data.result?.value === 'number') {
-            return (data.result.value / 1e9).toFixed(4);
+          if (data.result) {
+            const wei = BigInt(data.result);
+            return formatTokenUnits(wei, 18);
           }
-          return '0.00';
+          return '0';
         }
       } catch (err) {
-        // Unknown balance must NOT look like zero (see EVM branch note).
-        console.warn('Solana RPC Balance query failed:', err instanceof Error ? err.message : err);
-        throw err instanceof Error ? err : new Error(String(err));
+        lastEvmErr = err instanceof Error ? err : new Error(String(err));
+        if (rpcUrl === evmRpcUrls[evmRpcUrls.length - 1]) {
+          // Unknown balance (transport/RPC failure) must NOT look like zero —
+          // callers treat zero as INSUFFICIENT_FUNDS (permanent), unknown must retry.
+          console.warn('EVM RPC Balance query failed:', lastEvmErr.message);
+          throw lastEvmErr;
+        }
       }
     }
-
-    const evmRpcUrl = rpcUrlOverride || this.defaultRpcUrl;
-    if (!evmRpcUrl) {
-      return '0.00';
-    }
-
-    try {
-      if (tokenAddress) {
-        // ERC20 balanceOf(address) eth_call query
-        const cleanAddress = address.startsWith('0x') ? address.slice(2) : address;
-        const callData = `0x70a08231000000000000000000000000${cleanAddress.padStart(40, '0')}`;
-        const res = await fetch(evmRpcUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            method: 'eth_call',
-            params: [{ to: tokenAddress, data: callData }, 'latest'],
-            id: 1
-          })
-        });
-
-        const data = await res.json();
-        if (data.error) {
-          throw new Error(`EVM RPC eth_call balance failed: ${JSON.stringify(data.error).slice(0, 200)}`);
-        }
-        if (data.result && data.result !== '0x') {
-          const raw = BigInt(data.result);
-          // Decimals: explicit param wins, then known 6-decimal stablecoins
-          // (USDC mint + AUSD contract), else standard ERC-20 18. Never guess
-          // from address substrings — AUSD misread as 18 decimals once caused
-          // every Monad sweep to see balance 0 (INSUFFICIENT_FUNDS loop).
-          const knownSix = new Set(
-            [this.solanaUsdcMintAddress, this.ausdTokenAddress].map((a) => a.toLowerCase())
-          );
-          const decimals = tokenDecimals
-            ?? (tokenAddress && knownSix.has(tokenAddress.toLowerCase()) ? 6 : 18);
-          const formatted = formatTokenUnits(raw, decimals);
-          return Number(formatted).toFixed(decimals === 6 ? 2 : 4);
-        }
-        throw new Error('EVM RPC eth_call balance returned no result');
-      } else {
-        // JSON-RPC eth_getBalance query for EVM native currency
-        const res = await fetch(evmRpcUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            method: 'eth_getBalance',
-            params: [address, 'latest'],
-            id: 1
-          })
-        });
-
-        const data = await res.json();
-        if (data.error) {
-          throw new Error(`EVM RPC eth_getBalance failed: ${JSON.stringify(data.error).slice(0, 200)}`);
-        }
-        if (data.result) {
-          const wei = BigInt(data.result);
-          const eth = Number(formatTokenUnits(wei, 18));
-          return eth.toFixed(4);
-        }
-        return '0.00';
-      }
-    } catch (err) {
-      // Unknown balance (transport/RPC failure) must NOT look like zero —
-      // callers treat zero as INSUFFICIENT_FUNDS (permanent), unknown must retry.
-      console.warn('EVM RPC Balance query failed:', err instanceof Error ? err.message : err);
-      throw err instanceof Error ? err : new Error(String(err));
-    }
+    throw lastEvmErr ?? new Error('[SelfCustody] EVM RPC balance query failed');
   }
 
   async verifyDepositTransaction(
     txHash: string,
     chain: string,
-    options?: { tokenDecimals?: number; rpcUrl?: string }
+    options?: {
+      tokenDecimals?: number;
+      rpcUrl?: string;
+      targetAddress?: string;
+      tokenMintAddress?: string;
+      expectedAssetCode?: string;
+      expectedAssetIssuer?: string;
+    }
   ): Promise<{
     confirmed: boolean;
     amount: string;
@@ -713,268 +991,488 @@ export class SelfCustodyProvider implements CustodyProvider {
     tokenAddress: string;
     blockNumber?: number;
   }> {
-    const isEvm = txHash.startsWith('0x');
-    const primaryEvmRpcUrl = options?.rpcUrl || this.defaultRpcUrl;
+    const isStellar = this.isStellarChain(chain);
+    const isSolana = !isStellar && this.isSolanaChain(chain);
+    const isEvm = !isStellar && !isSolana && txHash.startsWith('0x');
+
+    // ── Branch 1: Stellar Horizon verification ───────────────────────────────
+    if (isStellar) {
+      const [rawTxHash, targetOpId] = txHash.includes(':') ? txHash.split(':') : [txHash, undefined];
+      const horizonUrls = this.getStellarHorizonUrls(options?.rpcUrl);
+      const expectedIssuer = (options?.expectedAssetIssuer || this.getStellarUsdcIssuer()).trim();
+      const expectedCode = (options?.expectedAssetCode || 'USDC').toUpperCase();
+
+      for (const base of horizonUrls) {
+        try {
+          const txRes = await fetch(`${base}/transactions/${encodeURIComponent(rawTxHash)}`, {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+          });
+          if (txRes.status === 404) {
+            return { confirmed: false, amount: '0.00', sender: '', tokenAddress: '', blockNumber: undefined };
+          }
+          if (!txRes.ok) {
+            if (txRes.status === 429 || txRes.status >= 500) continue;
+            return { confirmed: false, amount: '0.00', sender: '', tokenAddress: '', blockNumber: undefined };
+          }
+
+          const txData = (await txRes.json()) as {
+            successful?: boolean;
+            ledger?: number;
+            source_account?: string;
+          };
+          const blockNumber = typeof txData.ledger === 'number' ? txData.ledger : undefined;
+          if (txData.successful !== true) {
+            return {
+              confirmed: false,
+              amount: '0.00',
+              sender: txData.source_account || '',
+              tokenAddress: '',
+              blockNumber
+            };
+          }
+
+          // Inspect operations to extract payment amount, sender, and asset issuer
+          let amount = '0.00';
+          let sender = txData.source_account || '';
+          let tokenAddress = expectedIssuer;
+
+          try {
+            const opsRes = await fetch(
+              `${base}/transactions/${encodeURIComponent(rawTxHash)}/operations?limit=100`,
+              {
+                headers: { Accept: 'application/json' },
+                signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+              }
+            );
+            if (opsRes.ok) {
+              const opsJson = (await opsRes.json()) as { _embedded?: { records?: any[] } };
+              const ops: any[] = opsJson?._embedded?.records || [];
+              const paymentOps = ops.filter(
+                (op) =>
+                  op &&
+                  (op.type === 'payment' ||
+                    op.type === 'path_payment_strict_receive' ||
+                    op.type === 'path_payment_strict_send')
+              );
+
+              let matchedOp = targetOpId
+                ? paymentOps.find((op) => String(op.id) === targetOpId)
+                : undefined;
+
+              if (!matchedOp && options?.targetAddress) {
+                matchedOp = paymentOps.find(
+                  (op) =>
+                    op.to === options.targetAddress &&
+                    (!options.expectedAssetIssuer || op.asset_issuer === options.expectedAssetIssuer) &&
+                    (!options.expectedAssetCode ||
+                      String(op.asset_code || '').toUpperCase() === options.expectedAssetCode.toUpperCase())
+                );
+              }
+              if (!matchedOp) {
+                matchedOp =
+                  paymentOps.find(
+                    (op) =>
+                      String(op.asset_code || '').toUpperCase() === expectedCode &&
+                      (!expectedIssuer || op.asset_issuer === expectedIssuer)
+                  ) ?? paymentOps[0];
+              }
+
+              if (matchedOp) {
+                const parsedAmt = Number(matchedOp.amount);
+                if (Number.isFinite(parsedAmt) && parsedAmt > 0) {
+                  amount = parsedAmt.toFixed(Math.min(options?.tokenDecimals ?? 6, 7));
+                }
+                sender = matchedOp.from || sender;
+                tokenAddress =
+                  matchedOp.asset_issuer || (matchedOp.asset_type === 'native' ? 'XLM' : expectedIssuer);
+              }
+            }
+          } catch (opsErr) {
+            console.warn(
+              `[SelfCustody] Stellar operations lookup warning for ${rawTxHash.slice(0, 16)}...:`,
+              opsErr instanceof Error ? opsErr.message : opsErr
+            );
+          }
+
+          console.log(
+            `[SelfCustody] 🔍 Stellar tx ${rawTxHash.slice(0, 20)}... verified on ${base}: confirmed=true, ledger=${blockNumber}`
+          );
+          return {
+            confirmed: true,
+            amount,
+            sender,
+            tokenAddress,
+            blockNumber
+          };
+        } catch (err) {
+          console.warn(
+            `[SelfCustody] Stellar Horizon verification failed on ${base}:`,
+            err instanceof Error ? err.message : err
+          );
+        }
+      }
+
+      console.warn(
+        `[SelfCustody] ⚠️ Could not verify Stellar transaction ${rawTxHash.slice(0, 20)}... — returning unconfirmed (fail closed).`
+      );
+      return {
+        confirmed: false,
+        amount: '0.00',
+        sender: '',
+        tokenAddress: '',
+        blockNumber: undefined
+      };
+    }
+
+    // ── Branch 2: EVM JSON-RPC verification ──────────────────────────────────
+    const primaryEvmRpcUrl = options?.rpcUrl || this.rpcUrlDefault;
 
     if (isEvm && primaryEvmRpcUrl) {
-      // Try primary RPC, then fallback if configured (same pattern as Solana)
       const evmRpcUrls = [primaryEvmRpcUrl];
       if (!options?.rpcUrl && process.env.MONAD_RPC_URL_FALLBACK) {
         evmRpcUrls.push(process.env.MONAD_RPC_URL_FALLBACK);
       }
 
       for (const rpcUrl of evmRpcUrls) {
-      try {
-        const [receiptRes, txRes] = await Promise.all([
-          fetch(rpcUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              jsonrpc: '2.0',
-              method: 'eth_getTransactionReceipt',
-              params: [txHash],
-              id: 1
+        try {
+          const [receiptRes, txRes] = await Promise.all([
+            fetch(rpcUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'eth_getTransactionReceipt',
+                params: [txHash],
+                id: 1
+              }),
+              signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+            }),
+            fetch(rpcUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'eth_getTransactionByHash',
+                params: [txHash],
+                id: 2
+              }),
+              signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
             })
-          }),
-          fetch(rpcUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              jsonrpc: '2.0',
-              method: 'eth_getTransactionByHash',
-              params: [txHash],
-              id: 2
-            })
-          })
-        ]);
+          ]);
 
-        const receiptData = await receiptRes.json();
-        const txData = await txRes.json();
+          const receiptData = await receiptRes.json();
+          const txData = await txRes.json();
 
-        if (receiptData.result) {
-          const receipt = receiptData.result;
-          const tx = txData.result || {};
-          const confirmed = receipt.status === '0x1';
-          const blockNumber = receipt.blockNumber ? parseInt(receipt.blockNumber, 16) : undefined;
+          if (receiptData.result) {
+            const receipt = receiptData.result;
+            const tx = txData.result || {};
+            const confirmed = receipt.status === '0x1';
+            const blockNumber = receipt.blockNumber ? parseInt(receipt.blockNumber, 16) : undefined;
 
-          // Check for ERC-20 Transfer log (topic0 = Transfer(address,address,uint256))
-          const transferTopic = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
-          const transferLog = receipt.logs?.find((l: any) => l.topics && l.topics[0]?.toLowerCase() === transferTopic);
-
-          if (transferLog && transferLog.topics.length >= 3) {
-            const sender = `0x${transferLog.topics[1].slice(26)}`;
-            const tokenAddress = transferLog.address;
-            const rawAmount = BigInt(transferLog.data || '0x0');
-            const knownSix = new Set(
-              [this.solanaUsdcMintAddress, this.ausdTokenAddress].map((a) => a.toLowerCase())
+            // Check for ERC-20 Transfer log (topic0 = Transfer(address,address,uint256))
+            const transferTopic = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
+            const transferLogs = (receipt.logs || []).filter(
+              (l: any) => l.topics && l.topics[0]?.toLowerCase() === transferTopic && l.topics.length >= 3
             );
-            const decimals = options?.tokenDecimals
-              ?? (tokenAddress && knownSix.has(tokenAddress.toLowerCase()) ? 6 : 18);
-            const amount = formatTokenUnits(rawAmount, decimals);
+            const targetPadded = options?.targetAddress
+              ? `0x000000000000000000000000${options.targetAddress.trim().toLowerCase().replace(/^0x/, '').padStart(40, '0')}`
+              : null;
+            const transferLog =
+              (targetPadded
+                ? transferLogs.find((l: any) => l.topics[2]?.toLowerCase() === targetPadded)
+                : undefined) ?? transferLogs[0];
 
-            console.log(`[SelfCustody] 🔍 EVM tx ${txHash.slice(0, 20)}... verified on ${rpcUrl}: confirmed=${confirmed}, slot=${blockNumber}`);
-            return {
-              confirmed,
-              amount,
-              sender,
-              tokenAddress,
-              blockNumber
-            };
-          }
+            if (transferLog) {
+              const sender = `0x${transferLog.topics[1].slice(26)}`;
+              const tokenAddress = transferLog.address;
+              const rawAmount = BigInt(transferLog.data || '0x0');
+              const knownSix = new Set(
+                [this.solanaUsdcMintAddress, this.ausdTokenAddress]
+                  .filter(Boolean)
+                  .map((a) => a.toLowerCase())
+              );
+              const decimals =
+                options?.tokenDecimals ??
+                (tokenAddress && knownSix.has(tokenAddress.toLowerCase()) ? 6 : 18);
+              const amount = formatTokenUnits(rawAmount, decimals);
 
-          // Native EVM transfer value (never synthesized — report what is on-chain,
-          // even if zero; credit paths validate positivity separately)
-          const rawValue = BigInt(tx.value || '0x0');
-          const nativeAmount = (Number(rawValue) / 1e18).toFixed(4);
-
-          console.log(`[SelfCustody] 🔍 EVM tx ${txHash.slice(0, 20)}... verified on ${rpcUrl}: confirmed=${confirmed}, slot=${blockNumber}`);
-          return {
-            confirmed,
-            amount: nativeAmount,
-            sender: receipt.from || tx.from || '',
-            tokenAddress: receipt.to || tx.to || 'native',
-            blockNumber
-          };
-        }
-      } catch (err) {
-        console.warn('RPC Tx receipt query failed:', err);
-      }
-      }
-    } else if (!isEvm) {
-      // Solana JSON-RPC: Try getSignatureStatuses first (faster, more reliable for confirmation),
-      // then fall back to getTransaction for full details.
-      const rpcUrls = [this.solanaRpcUrl];
-      if (process.env.SOLANA_RPC_URL_FALLBACK) {
-        rpcUrls.push(process.env.SOLANA_RPC_URL_FALLBACK);
-      }
-
-      // First, try getSignatureStatuses with multiple commitments (fast confirmation check)
-      for (const rpcUrl of rpcUrls) {
-        const commitments: Array<'processed' | 'confirmed' | 'finalized'> = ['processed', 'confirmed', 'finalized'];
-        for (const commitment of commitments) {
-          try {
-            const res = await fetch(rpcUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                jsonrpc: '2.0',
-                method: 'getSignatureStatuses',
-                // searchTransactionHistory: true is REQUIRED for txs older than the
-                // ~151-slot status cache — otherwise getSignatureStatuses returns null
-                // even though the transaction is final on-chain.
-                params: [[txHash], { commitment, searchTransactionHistory: true }],
-                id: 1
-              })
-            });
-
-            const data = await res.json();
-            const status = data.result?.value?.[0];
-            if (status) {
-              const confirmed = status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized';
-              const err = status.err;
-              if (confirmed && !err) {
-                console.log(`[SelfCustody] 🔍 Signature status verified on ${rpcUrl} (${commitment}): confirmed=${confirmed}, err=${err}`);
-                // Now get full transaction details for amount/sender
-                try {
-                  const txRes = await fetch(rpcUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                      jsonrpc: '2.0',
-                      method: 'getTransaction',
-                      // maxSupportedTransactionVersion: 0 REQUIRED — withdrawals are
-                      // built as v0 (versioned) txs; without this param the RPC
-                      // errors instead of returning the transaction.
-                      params: [txHash, { encoding: 'jsonParsed', commitment: 'confirmed', maxSupportedTransactionVersion: 0 }],
-                      id: 1
-                    })
-                  });
-                  const txData = await txRes.json();
-                  if (txData.result) {
-                    const tx = txData.result;
-                    const meta = tx.meta;
-                    const blockNumber = tx.slot;
-                    const keys = tx.transaction?.message?.accountKeys || [];
-                    const sender = keys[0]?.pubkey || keys[0] || 'SolanaSender';
-                    let parsedAmount = '0.00';
-                    if (meta?.preTokenBalances?.length && meta?.postTokenBalances?.length) {
-                      const pre = meta.preTokenBalances[0]?.uiTokenAmount?.uiAmount || 0;
-                      const post = meta.postTokenBalances[0]?.uiTokenAmount?.uiAmount || 0;
-                      const diff = Math.abs(post - pre);
-                      if (diff > 0) parsedAmount = diff.toFixed(2);
-                    }
-                    return {
-                      confirmed: true,
-                      amount: parsedAmount,
-                      sender,
-                      tokenAddress: meta?.postTokenBalances[0]?.mint || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
-                      blockNumber
-                    };
-                  }
-                } catch { /* ignore, return status-based result */ }
-                // Return status-based result if getTransaction fails
-                return {
-                  confirmed: true,
-                  amount: '0.00',
-                  sender: '',
-                  tokenAddress: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
-                  blockNumber: undefined
-                };
-              } else if (err) {
-                console.log(`[SelfCustody] 🔍 Tx ${txHash.slice(0, 20)}... failed on-chain: ${JSON.stringify(err)}`);
-                return {
-                  confirmed: false,
-                  amount: '0.00',
-                  sender: '',
-                  tokenAddress: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
-                  blockNumber: undefined
-                };
-              }
-              // Not confirmed yet, continue checking other commitments
-            }
-          } catch (err) {
-            console.warn(`[SelfCustody] getSignatureStatuses failed on ${rpcUrl} (${commitment}):`, err instanceof Error ? err.message : err);
-          }
-        }
-      }
-
-      // Fallback: Try getTransaction with multiple commitments (original logic)
-      for (const rpcUrl of rpcUrls) {
-        const commitments: Array<'processed' | 'confirmed' | 'finalized'> = ['processed', 'confirmed', 'finalized'];
-        for (const commitment of commitments) {
-          try {
-            const res = await fetch(rpcUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                jsonrpc: '2.0',
-                method: 'getTransaction',
-                params: [txHash, { encoding: 'jsonParsed', commitment, maxSupportedTransactionVersion: 0 }],
-                id: 1
-              })
-            });
-
-            const data = await res.json();
-            if (data.result) {
-              const tx = data.result;
-              const meta = tx.meta;
-              const confirmed = meta && meta.err === null;
-              const blockNumber = tx.slot;
-              const keys = tx.transaction?.message?.accountKeys || [];
-              const sender = keys[0]?.pubkey || keys[0] || 'SolanaSender';
-
-              let parsedAmount = '0.00';
-              if (meta?.preTokenBalances?.length && meta?.postTokenBalances?.length) {
-                const pre = meta.preTokenBalances[0]?.uiTokenAmount?.uiAmount || 0;
-                const post = meta.postTokenBalances[0]?.uiTokenAmount?.uiAmount || 0;
-                const diff = Math.abs(post - pre);
-                if (diff > 0) parsedAmount = diff.toFixed(2);
-              }
-
-              console.log(`[SelfCustody] 🔍 Verified tx ${txHash.slice(0, 20)}... on ${rpcUrl} (${commitment}): confirmed=${confirmed}, err=${meta?.err}, slot=${blockNumber}`);
+              console.log(`[SelfCustody] 🔍 EVM tx ${txHash.slice(0, 20)}... verified on ${rpcUrl}: confirmed=${confirmed}, block=${blockNumber}`);
               return {
                 confirmed,
-                amount: parsedAmount,
+                amount,
                 sender,
-                tokenAddress: meta?.postTokenBalances[0]?.mint || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+                tokenAddress,
                 blockNumber
               };
             }
-          } catch (err) {
-            console.warn(`[SelfCustody] Verification failed on ${rpcUrl} (${commitment}):`, err instanceof Error ? err.message : err);
+
+            // Native EVM transfer value (never synthesized — report what is on-chain)
+            const rawValue = BigInt(tx.value || '0x0');
+            const nativeAmount = formatTokenUnits(rawValue, 18);
+
+            console.log(`[SelfCustody] 🔍 EVM tx ${txHash.slice(0, 20)}... verified on ${rpcUrl}: confirmed=${confirmed}, block=${blockNumber}`);
+            return {
+              confirmed,
+              amount: nativeAmount,
+              sender: receipt.from || tx.from || '',
+              tokenAddress: receipt.to || tx.to || 'native',
+              blockNumber
+            };
           }
+        } catch (err) {
+          console.warn('RPC Tx receipt query failed:', err);
+        }
+      }
+    } else if (!isEvm) {
+      // ── Branch 3: Solana JSON-RPC verification (strictly finalized commitment) ─
+      const rpcUrls = [
+        options?.rpcUrl || this.rpcUrlSolana,
+        !options?.rpcUrl ? process.env.SOLANA_RPC_URL_FALLBACK : undefined
+      ].filter((u): u is string => Boolean(u && u.trim()));
+
+      const expectedMint = (options?.tokenMintAddress || this.solanaUsdcMintAddress || '').trim();
+      const targetAddress = options?.targetAddress?.trim();
+
+      const extractSolanaTokenDelta = (tx: any): { amount: string; tokenAddress: string; sender: string } => {
+        const meta = tx?.meta;
+        const keys: any[] = tx?.transaction?.message?.accountKeys || [];
+        const getKey = (idx: number): string => {
+          const k = keys[idx];
+          if (!k) return '';
+          return typeof k === 'string' ? k : k.pubkey || '';
+        };
+        const sender = getKey(0);
+
+        const preList: any[] = Array.isArray(meta?.preTokenBalances) ? meta.preTokenBalances : [];
+        const postList: any[] = Array.isArray(meta?.postTokenBalances) ? meta.postTokenBalances : [];
+
+        const preByAccountIdx = new Map<number, any>();
+        for (const pre of preList) {
+          if (typeof pre?.accountIndex === 'number') {
+            preByAccountIdx.set(pre.accountIndex, pre);
+          }
+        }
+
+        const parseUi = (entry: any): number => {
+          if (!entry?.uiTokenAmount) return 0;
+          if (typeof entry.uiTokenAmount.uiAmount === 'number') return entry.uiTokenAmount.uiAmount;
+          if (entry.uiTokenAmount.uiAmountString) return Number(entry.uiTokenAmount.uiAmountString) || 0;
+          if (entry.uiTokenAmount.amount) {
+            const dec = entry.uiTokenAmount.decimals ?? options?.tokenDecimals ?? 6;
+            return Number(entry.uiTokenAmount.amount) / Math.pow(10, dec);
+          }
+          return 0;
+        };
+
+        // Filter candidates by configured mint (when available) and target owner/account (when provided)
+        const matchingPosts = postList.filter((post) => {
+          const mintOk = !expectedMint || post?.mint === expectedMint;
+          const ownerOk =
+            !targetAddress ||
+            post?.owner === targetAddress ||
+            getKey(post?.accountIndex) === targetAddress;
+          return mintOk && ownerOk;
+        });
+
+        let bestDelta = 0;
+        let bestMint = expectedMint;
+        let bestAbsDelta = 0;
+        let bestAbsMint = expectedMint;
+
+        for (const post of matchingPosts) {
+          const pre = preByAccountIdx.get(post.accountIndex);
+          const delta = parseUi(post) - parseUi(pre);
+          if (delta > bestDelta) {
+            bestDelta = delta;
+            bestMint = post.mint || expectedMint;
+          }
+          if (Math.abs(delta) > bestAbsDelta) {
+            bestAbsDelta = Math.abs(delta);
+            bestAbsMint = post.mint || expectedMint;
+          }
+        }
+
+        if (bestDelta > 0) {
+          return { amount: bestDelta.toFixed(6), tokenAddress: bestMint || '', sender };
+        }
+        // For outbound/withdrawal verification where targetAddress wasn't specified, use max positive/abs delta
+        if (!targetAddress && bestAbsDelta > 0) {
+          return { amount: bestAbsDelta.toFixed(6), tokenAddress: bestAbsMint || '', sender };
+        }
+
+        return { amount: '0.00', tokenAddress: expectedMint || '', sender };
+      };
+
+      // Step 1: Check signature status — ONLY 'finalized' (SOLANA_CREDIT_COMMITMENT) counts as confirmed
+      for (const rpcUrl of rpcUrls) {
+        try {
+          const res = await fetch(rpcUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              method: 'getSignatureStatuses',
+              params: [[txHash], { searchTransactionHistory: true }],
+              id: 1
+            }),
+            signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+          });
+
+          const data = await res.json();
+          const status = data.result?.value?.[0];
+          if (status) {
+            if (status.err) {
+              console.log(`[SelfCustody] 🔍 Tx ${txHash.slice(0, 20)}... failed on-chain: ${JSON.stringify(status.err)}`);
+              return {
+                confirmed: false,
+                amount: '0.00',
+                sender: '',
+                tokenAddress: expectedMint || '',
+                blockNumber: typeof status.slot === 'number' ? status.slot : undefined
+              };
+            }
+
+            // Strictly enforce SOLANA_CREDIT_COMMITMENT ('finalized') — never mark 'confirmed'/'processed' as confirmed
+            const isFinalized = status.confirmationStatus === SOLANA_CREDIT_COMMITMENT;
+            if (!isFinalized) {
+              console.log(
+                `[SelfCustody] ⏳ Solana tx ${txHash.slice(0, 20)}... status=${status.confirmationStatus ?? 'unknown'} (waiting for ${SOLANA_CREDIT_COMMITMENT}).`
+              );
+              return {
+                confirmed: false,
+                amount: '0.00',
+                sender: '',
+                tokenAddress: expectedMint || '',
+                blockNumber: typeof status.slot === 'number' ? status.slot : undefined
+              };
+            }
+
+            console.log(`[SelfCustody] 🔍 Signature finalized on ${rpcUrl}: slot=${status.slot}`);
+            try {
+              const txRes = await fetch(rpcUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  jsonrpc: '2.0',
+                  method: 'getTransaction',
+                  params: [
+                    txHash,
+                    {
+                      encoding: 'jsonParsed',
+                      commitment: SOLANA_CREDIT_COMMITMENT,
+                      maxSupportedTransactionVersion: 0
+                    }
+                  ],
+                  id: 1
+                }),
+                signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+              });
+              const txData = await txRes.json();
+              if (txData.result) {
+                const tx = txData.result;
+                if (tx.meta?.err) {
+                  return {
+                    confirmed: false,
+                    amount: '0.00',
+                    sender: '',
+                    tokenAddress: expectedMint || '',
+                    blockNumber: tx.slot
+                  };
+                }
+                const extracted = extractSolanaTokenDelta(tx);
+                return {
+                  confirmed: true,
+                  amount: extracted.amount,
+                  sender: extracted.sender,
+                  tokenAddress: extracted.tokenAddress,
+                  blockNumber: tx.slot
+                };
+              }
+            } catch {
+              /* fall through to status-based finalized result below */
+            }
+
+            return {
+              confirmed: true,
+              amount: '0.00',
+              sender: '',
+              tokenAddress: expectedMint || '',
+              blockNumber: typeof status.slot === 'number' ? status.slot : undefined
+            };
+          }
+        } catch (err) {
+          console.warn(
+            `[SelfCustody] getSignatureStatuses failed on ${rpcUrl}:`,
+            err instanceof Error ? err.message : err
+          );
         }
       }
 
-      console.log(`[SelfCustody] 🔍 Tx ${txHash.slice(0, 20)}... not found on any RPC after retries`);
+      // Step 2: Fallback to getTransaction strictly at SOLANA_CREDIT_COMMITMENT ('finalized')
+      for (const rpcUrl of rpcUrls) {
+        try {
+          const res = await fetch(rpcUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              jsonrpc: '2.0',
+              method: 'getTransaction',
+              params: [
+                txHash,
+                {
+                  encoding: 'jsonParsed',
+                  commitment: SOLANA_CREDIT_COMMITMENT,
+                  maxSupportedTransactionVersion: 0
+                }
+              ],
+              id: 1
+            }),
+            signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+          });
+
+          const data = await res.json();
+          if (data.result) {
+            const tx = data.result;
+            const confirmed = Boolean(tx.meta && tx.meta.err === null);
+            const extracted = extractSolanaTokenDelta(tx);
+
+            console.log(
+              `[SelfCustody] 🔍 Verified Solana tx ${txHash.slice(0, 20)}... on ${rpcUrl} (${SOLANA_CREDIT_COMMITMENT}): confirmed=${confirmed}, slot=${tx.slot}`
+            );
+            return {
+              confirmed,
+              amount: extracted.amount,
+              sender: extracted.sender,
+              tokenAddress: extracted.tokenAddress,
+              blockNumber: tx.slot
+            };
+          }
+        } catch (err) {
+          console.warn(
+            `[SelfCustody] Solana getTransaction verification failed on ${rpcUrl}:`,
+            err instanceof Error ? err.message : err
+          );
+        }
+      }
+
+      console.log(`[SelfCustody] 🔍 Tx ${txHash.slice(0, 20)}... not finalized/found on any Solana RPC`);
     }
 
     // Fail closed on any RPC/parse failure: confirmed:false with a zero amount.
-    // This function must NEVER synthesize a confirmed deposit — no credit path
-    // may trust a fallback value, and RPC outages must not become spendable
-    // ledger balance. Callers gate credit on `confirmed === true`.
     console.warn(`[SelfCustody] ⚠️ Could not verify transaction ${txHash.slice(0, 20)}... on ${chain} — returning unconfirmed (fail closed).`);
     return {
       confirmed: false,
       amount: '0.00',
       sender: '',
-      tokenAddress: isEvm ? '' : '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+      tokenAddress: isEvm || isStellar ? '' : this.solanaUsdcMintAddress || '',
       blockNumber: undefined
     };
   }
 
-/**
-   * Send USDC from the Kudi treasury wallet to any external address.
-   *
-   * Custodial model (Track B): Kudi signs from its own treasury Privy wallet
-   * on behalf of the user. Supports Solana, Stellar, and Monad (EVM).
-   *
-   * @param treasuryWalletId  - Privy wallet ID of the signing wallet
-   * @param fromAddress       - Optional Solana owner address for non-treasury signing wallets
-   * @param toAddress         - Recipient on-chain address
-   * @param amountUSDC        - Amount in USDC (will be converted to token units)
-   * @param chain             - 'solana' | 'stellar' | 'monad'
-   * @returns { txHash }      - Broadcast transaction hash
+  /**
+   * Send stablecoins from a Kudi Privy wallet (user deposit wallet or central treasury)
+   * to any external or treasury address across Solana, Stellar, and EVM chains.
    */
   async sendCrypto(params: {
     treasuryWalletId: string;
@@ -983,15 +1481,28 @@ export class SelfCustodyProvider implements CustodyProvider {
     chain: string;
     usdcMintAddress?: string;
     usdcContractAddress?: string;
+    tokenDecimals?: number;
     evmOverride?: EvmChainOverride;
     fromAddress?: string;
     depositWalletId?: string;
-    idempotencyKey?: string; // Unique key to prevent duplicate submissions (e.g., deposit signature)
-    feeUSDC?: number // Fixed fee in USDC to deduct from sender (added to amount for user to see)
-    feePayerAddress?: string; // Treasury address covering fees in TREASURY_FEE_PAYER mode
+    idempotencyKey?: string;
+    feeUSDC?: number;
+    feePayerAddress?: string;
     gasPaymentMode?: 'PRIVY_SPONSOR' | 'TREASURY_FEE_PAYER' | 'USER_PAYS';
   }): Promise<{ txHash: string }> {
-    const { treasuryWalletId, toAddress, amountUSDC, chain, usdcMintAddress, usdcContractAddress, evmOverride, fromAddress, depositWalletId, idempotencyKey, feeUSDC } = params;
+    const {
+      treasuryWalletId,
+      toAddress,
+      amountUSDC,
+      chain,
+      usdcMintAddress,
+      usdcContractAddress,
+      evmOverride,
+      fromAddress,
+      depositWalletId,
+      idempotencyKey,
+      feeUSDC
+    } = params;
 
     if (!this.appId || !this.appSecret || !treasuryWalletId) {
       const missing = {
@@ -1005,74 +1516,144 @@ export class SelfCustodyProvider implements CustodyProvider {
       throw new Error(`[SelfCustody] Missing chain-send credentials: ${JSON.stringify(missing)}`);
     }
 
+    if (!Number.isFinite(amountUSDC) || amountUSDC <= 0) {
+      throw new Error(`[SelfCustody] Invalid transfer amountUSDC: ${amountUSDC}`);
+    }
+
     const authHeader = `Basic ${Buffer.from(`${this.appId}:${this.appSecret}`).toString('base64')}`;
-    const isSolana = chain === 'solana';
+    const isTargetSolana = this.isSolanaChain(chain);
+    const isTargetStellar = this.isStellarChain(chain);
+    const isTargetEvm = !isTargetSolana && !isTargetStellar;
 
-    let requestBody: Record<string, unknown>;
+    // ── Branch 1: Stellar (CAP-15 Fee-Bump via @kudi/provider-stellar + Privy raw_sign) ──
+    if (isTargetStellar) {
+      const {
+        StellarProvider,
+        isValidStellarPublicKey
+      } = await import('@kudi/provider-stellar');
 
-    // Resolve gas payment mode: PRIVY_SPONSOR or USER_PAYS
+      if (!isValidStellarPublicKey(toAddress)) {
+        throw new Error(`[SelfCustody] Invalid Stellar destination public key: ${toAddress}`);
+      }
+
+      // Resolve source Stellar G... public key from explicit params or Privy wallet metadata
+      let sourcePubkey = '';
+      if (isValidStellarPublicKey(fromAddress)) {
+        sourcePubkey = fromAddress.trim();
+      } else if (isValidStellarPublicKey(depositWalletId)) {
+        sourcePubkey = depositWalletId.trim();
+      } else {
+        // Look up the Stellar public key of treasuryWalletId from Privy
+        const walletRes = await fetch(`https://api.privy.io/v1/wallets/${encodeURIComponent(treasuryWalletId)}`, {
+          headers: {
+            'privy-app-id': this.appId,
+            Authorization: authHeader
+          },
+          signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+        });
+        if (walletRes.ok) {
+          const walletData = (await walletRes.json()) as { address?: string; data?: { address?: string } };
+          const addr = walletData.address || walletData.data?.address || '';
+          if (isValidStellarPublicKey(addr)) {
+            sourcePubkey = addr;
+          }
+        }
+      }
+
+      if (!sourcePubkey) {
+        throw new Error(
+          '[SelfCustody] Stellar sendCrypto requires a valid G... source public key (fromAddress) for signing.'
+        );
+      }
+
+      const stellarNetwork = this.getStellarNetwork();
+      const usdcIssuer = (
+        usdcContractAddress ||
+        usdcMintAddress ||
+        this.getStellarUsdcIssuer()
+      ).trim();
+
+      const stellar = new StellarProvider({
+        gasWalletId: this.privyStellarGasWalletId || process.env.PRIVY_STELLAR_GAS_WALLET_ID || '',
+        gasWalletPubkey: this.privyStellarGasWalletPubkey || process.env.PRIVY_STELLAR_GAS_WALLET_PUBKEY || '',
+        network: stellarNetwork,
+        horizonUrl: process.env.STELLAR_HORIZON_URL,
+        horizonUrlFallback: process.env.STELLAR_HORIZON_URL_FALLBACK,
+        privyAppId: this.appId,
+        privyAppSecret: this.appSecret,
+        usdcIssuer
+      });
+
+      const res = await stellar.executeSponsoredPayment({
+        userWalletId: treasuryWalletId,
+        userPubkey: sourcePubkey,
+        toAddress: toAddress.trim(),
+        amount: amountUSDC.toFixed(7),
+        assetCode: 'USDC',
+        assetIssuer: usdcIssuer
+      });
+
+      console.log(
+        `[SelfCustody] ✅ Broadcast ${amountUSDC} USDC on stellar (${stellarNetwork}, fee-bump sponsored): ${res.feeBumpTxHash.slice(0, 20)}...`
+      );
+      return { txHash: res.feeBumpTxHash };
+    }
+
     const gasPaymentMode = resolveGasPaymentMode(params.gasPaymentMode);
-    const sponsorFlag = gasPaymentMode === 'PRIVY_SPONSOR';
-    const userPaysFlag = gasPaymentMode === 'USER_PAYS';
-
-    // Use configured fee if not overridden per-request
     const feeAmountUSDC = feeUSDC ?? USDC_FEE;
 
-    // Hoisted helpers — only populated by the Solana branch, but referenced by the
-    // outer blockhash-retry handler so they must live at the sendCrypto scope level.
+    let requestBody: Record<string, unknown>;
+    let sponsorFlag = gasPaymentMode === 'PRIVY_SPONSOR';
+
+    // Hoisted helpers — only populated by the Solana branch, referenced by blockhash-retry handler
     let fetchFreshBlockhash: (() => Promise<{ blockhash: Blockhash; lastValidBlockHeight: bigint }>) | null = null;
     let buildSerializedTx: ((blockhash: { blockhash: Blockhash; lastValidBlockHeight: bigint }) => string) | null = null;
 
-    // Determine chain-specific sponsorship config
-    const isTargetSolana = chain === 'solana';
-    const isTargetStellar = chain === 'stellar';
-    const isTargetEvm = !isTargetSolana && !isTargetStellar;
-
-    // Sponsorship config from env
-    const privySolanaGasWalletId = isTargetSolana ? this.privySolanaGasWalletId : '';
-    const privySolanaGasWalletPubkey = isTargetSolana ? this.privySolanaGasWalletPubkey : '';
-    const privyStellarGasWalletId = isTargetStellar ? this.privyStellarGasWalletId : '';
-    const privyStellarGasWalletPubkey = isTargetStellar ? this.privyStellarGasWalletPubkey : '';
-    const privyEvmGasWalletId = isTargetEvm ? this.privyEvmGasWalletId : '';
-    const privyEvmSettlementLiquidityWalletId = isTargetEvm ? this.privyEvmSettlementLiquidityWalletId : '';
-    const privyEvmFeesWalletId = isTargetEvm ? this.privyEvmFeesWalletId : '';
-    const alchemyApiKey = process.env.ALCHEMY_API_KEY || '';
-    const alchemyGasPolicyId = process.env.ALCHEMY_GAS_POLICY_ID || '';
-
     if (isTargetSolana) {
-      // Solana: Build a real SPL USDC transfer via @solana/kit (v2 — no rpc-websockets dep)
-      // Uses functional transaction message API, then passes unsigned wire-format tx to Privy.
-      // Sponsored mode: gas wallet signs+send via CAIP-2 (privy.SolanaSignAndSendTransactionBytes)
-      // Unsponsored mode: user wallet pays its own fees
-      const mintAddr = usdcMintAddress || this.solanaUsdcMintAddress;
-      const USDC_DECIMALS = 6; // USDC always has 6 decimals
-
-const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddress;
-
+      const mintAddr = (usdcMintAddress || this.solanaUsdcMintAddress || '').trim();
+      if (!mintAddr) {
+        throw new Error('[SelfCustody] Solana USDC mint address is not configured.');
+      }
+      const tokenDecimals = params.tokenDecimals ?? 6;
+      const signerAddrStr = (fromAddress || depositWalletId || this.solanaTreasuryAddress || '').trim();
       if (!signerAddrStr) {
         throw new Error('Solana signing address is not configured. Cannot build Solana transaction.');
+      }
+
+      // TREASURY_FEE_PAYER on Solana: when sending from a user deposit wallet (not treasury itself),
+      // delegate to two-signer partial composition (treasury pays SOL fees, deposit wallet signs authority).
+      const isSendingFromTreasury =
+        (this.solanaTreasuryWalletId && treasuryWalletId === this.solanaTreasuryWalletId) ||
+        (this.solanaTreasuryAddress && signerAddrStr === this.solanaTreasuryAddress.trim());
+
+      if (gasPaymentMode === 'TREASURY_FEE_PAYER' && !isSendingFromTreasury) {
+        return await this.solanaTreasuryFeePayer({
+          depositWalletId: treasuryWalletId,
+          depositWalletAddress: signerAddrStr,
+          toAddress,
+          amountUSDC,
+          usdcMintAddress: mintAddr,
+          tokenDecimals,
+          feeUSDC: feeAmountUSDC,
+          idempotencyKey
+        });
       }
 
       const mintPubkey = solanaAddress(mintAddr as Address);
       const signerAddr = solanaAddress(signerAddrStr as Address);
       const recipientAddr = solanaAddress(toAddress as Address);
 
-      // Blockhash is fetched AFTER all slow RPC lookups (ATA derivation, account checks)
-      // so it is as fresh as possible when Privy receives and simulates the transaction.
-      // We will fetch it below, right before building the transaction message.
+      const rpcUrl = this.rpcUrlSolana;
+      if (!rpcUrl) {
+        throw new Error('[SelfCustody] Solana RPC URL is not configured.');
+      }
+      const rpc = createSolanaRpc(rpcUrl);
 
-      // Create Solana JSON-RPC client (HTTP only — no WebSocket needed)
-      const rpc = createSolanaRpc(this.rpcUrlSolana);
-
-      // Provide fetchFreshBlockhash for blockhash retry logic (used later in this method)
-      // Use 'confirmed' commitment for better Privy RPC compatibility (processed can be too new)
       fetchFreshBlockhash = async () => {
         const { value: bh } = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
         return { blockhash: bh.blockhash, lastValidBlockHeight: bh.lastValidBlockHeight };
       };
 
-      // Derive source Associated Token Account (ATA)
-      // ATA = PDA([owner, TOKEN_PROGRAM, mint], ATA_PROGRAM)
       const addrEncoder = getAddressEncoder();
       const SYSTEM_PROGRAM_ADDRESS = solanaAddress('11111111111111111111111111111111' as Address);
 
@@ -1088,21 +1669,24 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       let sourceAta = derivedSourceAta;
       let sourceAtaExists = false;
       try {
-        const tokenAccountsRes = await rpc.getTokenAccountsByOwner(signerAddr, { mint: mintPubkey }, { encoding: 'jsonParsed' }).send();
+        const tokenAccountsRes = await rpc
+          .getTokenAccountsByOwner(signerAddr, { mint: mintPubkey }, { encoding: 'jsonParsed' })
+          .send();
         if (tokenAccountsRes.value?.[0]?.pubkey) {
           sourceAta = solanaAddress(tokenAccountsRes.value[0].pubkey as Address);
-          // Verify the account actually exists on-chain
           const sourceAtaInfo = await rpc.getAccountInfo(sourceAta, { encoding: 'jsonParsed' }).send();
           if (sourceAtaInfo.value !== null) {
             sourceAtaExists = true;
           }
         }
-      } catch (err: unknown) {
-        // Fall back to derived ATA if RPC lookup fails
+      } catch {
+        // Fall back to derived ATA check below
       }
 
       if (!sourceAtaExists) {
-        throw new Error(`[SelfCustody] Source USDC token account not found for ${signerAddrStr}. Wallet has no USDC token account.`);
+        throw new Error(
+          `[SelfCustody] Source USDC token account not found for ${signerAddrStr}. Wallet has no USDC token account.`
+        );
       }
 
       const [destAta] = await getProgramDerivedAddress({
@@ -1114,7 +1698,6 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
         ]
       });
 
-      // Check if destination Associated Token Account already exists on-chain
       let destAtaExists = false;
       try {
         const destAtaInfo = await rpc.getAccountInfo(destAta, { encoding: 'jsonParsed' }).send();
@@ -1122,172 +1705,186 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
           destAtaExists = true;
         }
       } catch {
-        // Fall back to creating ATA if check fails
+        // Fall back to CreateIdempotent ATA instruction if check fails
       }
 
-      // Derive treasury destination ATA (where fee will be sent)
-      // Use treasury address as owner, not signer (user wallet)
-      const treasuryAddr = solanaAddress(this.solanaTreasuryAddress as Address);
-      const [treasuryAta] = await getProgramDerivedAddress({
-        programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
-        seeds: [
-          addrEncoder.encode(treasuryAddr),
-          addrEncoder.encode(TOKEN_PROGRAM_ADDRESS),
-          addrEncoder.encode(mintPubkey)
-        ]
-      });
+      const amountRaw = parseTokenUnits(amountUSDC, tokenDecimals);
+      const feeRaw = feeAmountUSDC > 0 ? parseTokenUnits(feeAmountUSDC, tokenDecimals) : BigInt(0);
 
-      // Check if treasury ATA exists
-      let treasuryAtaExists = false;
-      try {
-        const treasuryAtaInfo = await rpc.getAccountInfo(treasuryAta, { encoding: 'jsonParsed' }).send();
-        if (treasuryAtaInfo.value !== null) {
-          treasuryAtaExists = true;
+      // Only append transferToTreasuryIx when feeUSDC > 0 AND recipient is NOT already the treasury address
+      const treasuryAddrStr = (this.solanaTreasuryAddress || '').trim();
+      const includeTreasuryFee =
+        feeRaw > BigInt(0) &&
+        Boolean(treasuryAddrStr) &&
+        toAddress.trim() !== treasuryAddrStr;
+
+      let treasuryAddr: Address | null = null;
+      let treasuryAta: Address | null = null;
+      let treasuryAtaExists = true;
+
+      if (includeTreasuryFee) {
+        treasuryAddr = solanaAddress(treasuryAddrStr as Address);
+        const [derivedTreasuryAta] = await getProgramDerivedAddress({
+          programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+          seeds: [
+            addrEncoder.encode(treasuryAddr),
+            addrEncoder.encode(TOKEN_PROGRAM_ADDRESS),
+            addrEncoder.encode(mintPubkey)
+          ]
+        });
+        treasuryAta = derivedTreasuryAta;
+        treasuryAtaExists = false;
+        try {
+          const treasuryAtaInfo = await rpc.getAccountInfo(treasuryAta, { encoding: 'jsonParsed' }).send();
+          if (treasuryAtaInfo.value !== null) {
+            treasuryAtaExists = true;
+          }
+        } catch {
+          // Conservatively include CreateIdempotent
         }
-      } catch {
-        // Fall back to creating ATA if check fails
       }
 
-      // IMPORTANT: Fee payer MUST be the same wallet as the signer (signerAddr / user wallet).
-      // Using a different address (e.g. treasury) as fee payer would create a 2-signer transaction
-      // (user authority + treasury fee payer), but Privy only signs with the single wallet passed
-      // as treasuryWalletId → the treasury signature slot is empty → signature verification fails.
-      // Solution: user wallet always pays its own fees (Solana fees are ~0.000005 SOL / ~$0.001).
-      const feePayerAddr = signerAddr; // always single-signer: user wallet pays fees
+      const feePayerAddr = signerAddr; // single-signer path
 
-      // Calculate amounts in raw units
-      const amountRaw = BigInt(Math.floor(amountUSDC * Math.pow(10, USDC_DECIMALS)));
-      const feeRaw = BigInt(Math.floor(feeAmountUSDC * Math.pow(10, USDC_DECIMALS)));
-      const totalRaw = amountRaw + feeRaw; // total debited from user
-
-      // SPL Token transferChecked instruction to recipient
       const transferToRecipientIx = getTransferCheckedInstruction({
         source: sourceAta,
         mint: mintPubkey,
         destination: destAta,
         authority: signerAddr,
         amount: amountRaw,
-        decimals: USDC_DECIMALS
+        decimals: tokenDecimals
       });
 
-      // SPL Token transferChecked instruction to treasury (fee)
-      const transferToTreasuryIx = getTransferCheckedInstruction({
-        source: sourceAta,
-        mint: mintPubkey,
-        destination: treasuryAta,
-        authority: signerAddr,
-        amount: feeRaw,
-        decimals: USDC_DECIMALS
-      });
+      const transferToTreasuryIx =
+        includeTreasuryFee && treasuryAta
+          ? getTransferCheckedInstruction({
+              source: sourceAta,
+              mint: mintPubkey,
+              destination: treasuryAta,
+              authority: signerAddr,
+              amount: feeRaw,
+              decimals: tokenDecimals
+            })
+          : null;
 
-      // ─── Fetch blockhash as LATE as possible (after all slow RPC lookups) ─────────────
-      // Using 'processed' commitment returns the very latest slot seen by this node,
-      // minimising the gap between our fetch and Privy's simulation clock.
-      // Solana blockhashes are valid for ~150 blocks (~60-90 s) so 'processed' still
-      // gives plenty of runway while being the freshest option available.
-      const targetIsSolana = chain === 'solana';
-      let latestBlockhash: { blockhash: Blockhash; lastValidBlockHeight: bigint } | null = null;
-      if (fetchFreshBlockhash && typeof fetchFreshBlockhash === 'function') {
-        latestBlockhash = await (fetchFreshBlockhash as any)();
-      }
-      if (!latestBlockhash) {
-        throw new Error('[SelfCustody] fetchFreshBlockhash not available for Solana chain');
-      }
-      // ─────────────────────────────────────────────────────────────────────────────────
+      // Fetch blockhash as LATE as possible (after all slow RPC lookups)
+      const latestBlockhash = await fetchFreshBlockhash();
 
-/**
-        * Build the unsigned wire-format transaction bytes for Privy.
-        * Extracted as a helper so we can rebuild with a fresh blockhash on retry.
-        * Now includes BOTH: (1) user→recipient transfer + (2) user→treasury fee transfer.
-        */
-       buildSerializedTx = (blockhash: { blockhash: Blockhash; lastValidBlockHeight: bigint }): string => {
-         let txMessage;
-         const instructions = [];
+      buildSerializedTx = (blockhash: { blockhash: Blockhash; lastValidBlockHeight: bigint }): string => {
+        const instructions: any[] = [];
 
-         // Create destination ATA (recipient) if needed
-         if (!destAtaExists) {
-           const createDestAtaIx = {
-             programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
-             accounts: [
-               { address: feePayerAddr, role: 3 as const },           // Writable Signer (Payer = user)
-               { address: destAta,      role: 1 as const },           // Writable (ATA to create)
-               { address: recipientAddr, role: 0 as const },          // Readonly (Owner = recipient)
-               { address: mintPubkey,   role: 0 as const },           // Readonly (Mint)
-               { address: SYSTEM_PROGRAM_ADDRESS, role: 0 as const }, // Readonly (System Program)
-               { address: TOKEN_PROGRAM_ADDRESS,  role: 0 as const }  // Readonly (SPL Token Program)
-             ],
-             data: new Uint8Array([1]) // 1 = CreateIdempotent
-           };
-           instructions.push(createDestAtaIx);
-         }
+        if (!destAtaExists) {
+          instructions.push({
+            programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+            accounts: [
+              { address: feePayerAddr, role: 3 as const },
+              { address: destAta, role: 1 as const },
+              { address: recipientAddr, role: 0 as const },
+              { address: mintPubkey, role: 0 as const },
+              { address: SYSTEM_PROGRAM_ADDRESS, role: 0 as const },
+              { address: TOKEN_PROGRAM_ADDRESS, role: 0 as const }
+            ],
+            data: new Uint8Array([1]) // CreateIdempotent
+          });
+        }
 
-         // Create treasury ATA if needed
-         if (!treasuryAtaExists) {
-           const createTreasuryAtaIx = {
-             programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
-             accounts: [
-               { address: feePayerAddr, role: 3 as const },           // Writable Signer (Payer = user)
-               { address: treasuryAta,  role: 1 as const },           // Writable (ATA to create)
-               { address: treasuryAddr, role: 0 as const },           // Readonly (Owner = treasury)
-               { address: mintPubkey,   role: 0 as const },           // Readonly (Mint)
-               { address: SYSTEM_PROGRAM_ADDRESS, role: 0 as const }, // Readonly (System Program)
-               { address: TOKEN_PROGRAM_ADDRESS,  role: 0 as const }  // Readonly (SPL Token Program)
-             ],
-             data: new Uint8Array([1]) // 1 = CreateIdempotent
-           };
-           instructions.push(createTreasuryAtaIx);
-         }
+        if (includeTreasuryFee && !treasuryAtaExists && treasuryAta && treasuryAddr) {
+          instructions.push({
+            programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+            accounts: [
+              { address: feePayerAddr, role: 3 as const },
+              { address: treasuryAta, role: 1 as const },
+              { address: treasuryAddr, role: 0 as const },
+              { address: mintPubkey, role: 0 as const },
+              { address: SYSTEM_PROGRAM_ADDRESS, role: 0 as const },
+              { address: TOKEN_PROGRAM_ADDRESS, role: 0 as const }
+            ],
+            data: new Uint8Array([1]) // CreateIdempotent
+          });
+        }
 
-         // Add transfer instructions
-         instructions.push(transferToRecipientIx);
-         instructions.push(transferToTreasuryIx);
+        instructions.push(transferToRecipientIx);
+        if (transferToTreasuryIx) {
+          instructions.push(transferToTreasuryIx);
+        }
 
-// Build transaction message
-          let txMsg = pipe(
-            createTransactionMessage({ version: 0 as const }),
-            (tx) => setTransactionMessageFeePayer(feePayerAddr, tx),
-            (tx) => setTransactionMessageLifetimeUsingBlockhash(blockhash, tx)
-          ) as any;
-          for (const ix of instructions) {
-            txMsg = appendTransactionMessageInstruction(ix, txMsg) as any;
-          }
-          txMessage = txMsg;
-        const compiled = compileTransaction(txMessage);
-        const msgBytes = compiled.messageBytes as unknown as Uint8Array;
-        const numSigs = Object.keys(compiled.signatures).length || 1;
-        const wireBytes = new Uint8Array(1 + (numSigs * 64) + msgBytes.length);
-        wireBytes[0] = numSigs;
-        wireBytes.set(msgBytes, 1 + (numSigs * 64));
-        return Buffer.from(wireBytes).toString('base64');
+        let txMsg = pipe(
+          createTransactionMessage({ version: 0 as const }),
+          (tx) => setTransactionMessageFeePayer(feePayerAddr, tx),
+          (tx) => setTransactionMessageLifetimeUsingBlockhash(blockhash, tx)
+        ) as any;
+        for (const ix of instructions) {
+          txMsg = appendTransactionMessageInstruction(ix, txMsg) as any;
+        }
+        return this.compileUnsignedBase64(txMsg);
       };
 
-      if (!destAtaExists || !treasuryAtaExists) {
-        if (!destAtaExists) {
-          console.log(`[SelfCustody] ℹ️ Recipient ATA does not exist — including CreateIdempotent ATA instruction (user wallet pays).`);
-        }
-        if (!treasuryAtaExists) {
-          console.log(`[SelfCustody] ℹ️ Treasury ATA does not exist — including CreateIdempotent ATA instruction (user wallet pays).`);
-        }
+      if (!destAtaExists) {
+        console.log(
+          `[SelfCustody] ℹ️ Recipient ATA does not exist — including CreateIdempotent ATA instruction.`
+        );
+      }
+      if (includeTreasuryFee && !treasuryAtaExists) {
+        console.log(
+          `[SelfCustody] ℹ️ Treasury ATA does not exist — including CreateIdempotent ATA instruction.`
+        );
       }
 
-      // Build request body with sponsorship config
-      const sponsorFlag = gasPaymentMode === 'PRIVY_SPONSOR' && !!privySolanaGasWalletId;
-      const userPaysFlag = gasPaymentMode === 'USER_PAYS';
+      sponsorFlag = gasPaymentMode === 'PRIVY_SPONSOR' && Boolean(this.privySolanaGasWalletId);
+      const userPaysFlag = gasPaymentMode === 'USER_PAYS' || (gasPaymentMode === 'TREASURY_FEE_PAYER' && isSendingFromTreasury);
 
       requestBody = {
         method: 'signAndSendTransaction',
         caip2: this.solanaCaip2,
-        ...(sponsorFlag ? { sponsor: true, gasWalletId: privySolanaGasWalletId, gasWalletPubkey: privySolanaGasWalletPubkey } : {}),
+        ...(sponsorFlag
+          ? {
+              sponsor: true,
+              gasWalletId: this.privySolanaGasWalletId,
+              gasWalletPubkey: this.privySolanaGasWalletPubkey
+            }
+          : {}),
         ...(userPaysFlag ? { sponsor: false } : {}),
         params: { transaction: buildSerializedTx(latestBlockhash), encoding: 'base64' }
       };
-    } else {
-      // Dynamic EVM: ERC-20 transfer(address,uint256) via eth_sendTransaction
+    } else if (isTargetEvm) {
+      // Dynamic EVM: ERC-20 transfer(address,uint256) or EIP-2612 permit+transferFrom in TREASURY_FEE_PAYER mode
       const evmChainId = evmOverride?.chainId ?? this.monadChainId;
-      const contract = evmOverride?.tokenAddress || usdcContractAddress || this.ausdTokenAddress;
-      const tokenDecimals = evmOverride?.tokenDecimals ?? 6;
+      const contract = (evmOverride?.tokenAddress || usdcContractAddress || this.ausdTokenAddress || '').trim();
+      if (!contract) {
+        throw new Error(`[SelfCustody] EVM token contract address is not configured for chain ${chain}.`);
+      }
+      const tokenDecimals = evmOverride?.tokenDecimals ?? params.tokenDecimals ?? 6;
+      const depositEvmAddress = (fromAddress || depositWalletId || '').trim();
+
+      const isSendingFromEvmTreasury =
+        (this.evmTreasuryWalletId && treasuryWalletId === this.evmTreasuryWalletId) ||
+        (this.evmTreasuryAddress &&
+          depositEvmAddress.toLowerCase() === this.evmTreasuryAddress.trim().toLowerCase());
+
+      if (gasPaymentMode === 'TREASURY_FEE_PAYER' && !isSendingFromEvmTreasury) {
+        if (!this.evmTreasuryWalletId || !depositEvmAddress || !depositEvmAddress.startsWith('0x')) {
+          throw new Error(
+            `[SelfCustody] TREASURY_FEE_PAYER on EVM (${chain}) requires KUDI_EVM_TREASURY_WALLET_ID and a 0x depositWalletAddress (fromAddress). Refusing silent fallback to USER_PAYS.`
+          );
+        }
+        return await this.evmPermitAndSweep({
+          depositWalletId: treasuryWalletId,
+          depositWalletAddress: depositEvmAddress,
+          toAddress,
+          amountUSDC,
+          usdcContractAddress: contract,
+          chain,
+          evmOverride: {
+            chainId: evmChainId,
+            rpcUrl: evmOverride?.rpcUrl || this.rpcUrlDefault,
+            tokenAddress: contract,
+            tokenDecimals
+          }
+        });
+      }
+
       const amountWei = parseTokenUnits(amountUSDC, tokenDecimals).toString(16).padStart(64, '0');
-      const recipientPadded = toAddress.replace('0x', '').padStart(64, '0');
+      const recipientPadded = toAddress.replace(/^0x/i, '').padStart(64, '0');
       // ERC-20 transfer(address,uint256) = selector 0xa9059cbb
       const data = `0xa9059cbb${recipientPadded}${amountWei}`;
       requestBody = {
@@ -1302,98 +1899,8 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
           }
         }
       };
-    }
-
-    // Stellar: Build inner transaction, user signs via privy.StellarRawSign,
-    // gas wallet signs fee bump, submit fee bump tx (pila pattern)
-    if (isTargetStellar) {
-      // Stellar: Build inner transaction, user signs via privy RPC,
-      // gas wallet signs fee bump, submit fee bump tx (pila pattern)
-      // Using the existing privyRpc helper with Stellar-specific methods
-
-      const stellarToAddress = params.toAddress;
-      const stellarFeeUSDC = feeUSDC ?? 0.01;
-
-      // Step 1: Build the base inner transaction operations
-      // In a full implementation, this would use the Stellar SDK to build
-      // PaymentOperation, ManageSellOfferOperation, etc.
-      // For now, we construct the minimal required structure
-      const baseTxOptions = {
-        network: process.env.SOLANA_NETWORK || 'testnet', // Stellar network env
-        baseOperations: [
-          {
-            type: 'payment',
-            destination: stellarToAddress,
-            asset: 'USDC',
-            amount: stellarFeeUSDC
-          }
-        ]
-      };
-
-      // Step 1: User signs the base transaction via privy.StellarRawSign
-      // This method returns the base transaction XDR signed by the user's wallet
-      const userSignRes = await this.privyRpc(privyStellarGasWalletId, {
-        method: 'stellarSign', // Privy's Stellar sign method
-        params: baseTxOptions
-      });
-
-      if (!userSignRes.ok) {
-        const errText = await userSignRes.text();
-        throw new Error(`[SelfCustody] Stellar user sign failed: ${errText}`);
-      }
-      const userSignData = await userSignRes.json() as any;
-      const baseTxXdr = userSignData?.data?.xdr || userSignData?.xdr;
-
-      if (!baseTxXdr) {
-        throw new Error(`[SelfCustody] Stellar user sign returned no XDR: ${JSON.stringify(userSignData)}`);
-      }
-
-      // Step 2: Build fee bump transaction with gas account
-      // The fee bump tx wraps the base tx and includes the gas account for fee payment
-      const feeBumpRes = await this.privyRpc(privyStellarGasWalletId, {
-        method: 'stellarFeeBumpSign', // Privy's fee bump sign method
-        params: {
-          baseTxXdr,
-          gasAccount: privyStellarGasWalletPubkey
-        }
-      });
-
-      if (!feeBumpRes.ok) {
-        const errText = await feeBumpRes.text();
-        throw new Error(`[SelfCustody] Stellar fee bump sign failed: ${errText}`);
-      }
-      const feeBumpData = await feeBumpRes.json() as any;
-      const feeBumpXdr = feeBumpData?.data?.xdr || feeBumpData?.xdr;
-
-      if (!feeBumpXdr) {
-        throw new Error(`[SelfCustody] Stellar fee bump returned no XDR: ${JSON.stringify(feeBumpData)}`);
-      }
-
-      // Step 3: Submit the fee bump transaction to the network
-      const submitRes = await this.privyRpc(privyStellarGasWalletId, {
-        method: 'stellarSubmit', // Privy's transaction submit method
-        params: {
-          txXdr: feeBumpXdr
-        }
-      });
-
-      if (!submitRes.ok) {
-        const errText = await submitRes.text();
-        throw new Error(`[SelfCustody] Stellar submit failed: ${errText}`);
-      }
-      const submitData = await submitRes.json() as any;
-      const txHash = submitData?.hash || submitData?.xdr || submitData?.result;
-
-      if (!txHash) {
-        throw new Error(`[SelfCustody] Stellar submit returned no hash: ${JSON.stringify(submitData)}`);
-      }
-
-      requestBody = {
-        method: 'stellarSubmit',
-        caip2: `stellar:${process.env.SOLANA_NETWORK || 'testnet'}`,
-        params: { transaction: txHash }
-      };
-      return { txHash };
+    } else {
+      throw new Error(`[SelfCustody] Unsupported chain: ${chain}`);
     }
 
     // Helper to send requestBody to Privy and handle gas-sponsorship fallback
@@ -1405,7 +1912,8 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
           Authorization: authHeader,
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify(body)
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(PRIVY_TIMEOUT_MS)
       });
 
       if (!res.ok) {
@@ -1421,7 +1929,8 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
               Authorization: authHeader,
               'Content-Type': 'application/json'
             },
-            body: JSON.stringify(bodyWithoutSponsor)
+            body: JSON.stringify(bodyWithoutSponsor),
+            signal: AbortSignal.timeout(PRIVY_TIMEOUT_MS)
           });
         }
         if (!res.ok) {
@@ -1438,25 +1947,16 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       try {
         res = await sendToPrivy(requestBody);
       } catch (firstErr: any) {
-        // ── Blockhash not found: automatic single retry with fresh blockhash ────────────
-        // Privy's RPC node may lag behind ours by a slot or two, causing it to reject the
-        // blockhash we embedded. We fetch a brand-new 'processed' blockhash and rebuild the
-        // serialized transaction, then retry once. This is always safe — the tx hasn't been
-        // signed or broadcast yet, so there is no double-spend risk.
         const isBlockhashError =
           firstErr?.message?.includes('Blockhash not found') ||
           firstErr?.message?.includes('blockhash not found') ||
           firstErr?.message?.includes('BlockhashNotFound') ||
           firstErr?.message?.includes('block hash not found');
 
-        if (isSolana && isBlockhashError && typeof fetchFreshBlockhash === 'function' && buildSerializedTx) {
+        if (isTargetSolana && isBlockhashError && fetchFreshBlockhash && buildSerializedTx) {
           console.warn('[SelfCustody] ⚠️ Privy blockhash rejected — fetching fresh blockhash and rebuilding tx (1 retry)...');
           try {
-            let freshHash: { blockhash: Blockhash; lastValidBlockHeight: bigint } | null = null;
-            if (typeof fetchFreshBlockhash === 'function') {
-              freshHash = await (fetchFreshBlockhash as any)();
-            }
-            if (!freshHash) throw new Error('Failed to fetch fresh blockhash');
+            const freshHash = await fetchFreshBlockhash();
             const freshTx = buildSerializedTx(freshHash);
             const retryBody = { ...requestBody, params: { transaction: freshTx, encoding: 'base64' } };
             res = await sendToPrivy(retryBody);
@@ -1470,14 +1970,18 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
         }
       }
 
-      const data = await res.json() as any;
+      const data = (await res.json()) as any;
       const txHash = data.data?.hash || data.hash || data.data?.signature || data.signature || data.result;
 
       if (!txHash) {
-        throw new Error(`Privy RPC returned success but no transaction hash/signature was found in response: ${JSON.stringify(data)}`);
+        throw new Error(
+          `Privy RPC returned success but no transaction hash/signature was found in response: ${JSON.stringify(data)}`
+        );
       }
 
-      console.log(`[SelfCustody] ✅ Broadcast ${amountUSDC} USDC on ${chain}${sponsorFlag ? ' (gas sponsored)' : ''}: ${txHash.slice(0, 20)}...`);
+      console.log(
+        `[SelfCustody] ✅ Broadcast ${amountUSDC} USDC on ${chain}${sponsorFlag ? ' (gas sponsored)' : ''}: ${txHash.slice(0, 20)}...`
+      );
       return { txHash };
     } catch (err: any) {
       console.error(`[SelfCustody] ❌ Privy broadcast failed: ${err?.message || err}`);
@@ -1532,32 +2036,34 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
         Authorization: `Basic ${Buffer.from(`${this.appId}:${this.appSecret}`).toString('base64')}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(PRIVY_TIMEOUT_MS)
     });
   }
 
   // ─── TREASURY_FEE_PAYER: Solana ─────────────────────────────────────────────
   //
   // Two sequential Privy signTransaction calls (no broadcast), then one
-  // self-broadcast via the public RPC.  The deposit wallet signs as token
-  // authority; the treasury wallet signs as fee payer.  Neither call requires
-  // the other wallet's credentials — Privy composes partial signatures across
-  // separate wallet IDs provided the same serialized tx bytes are passed.
-  //
-  // Wire format note: Privy's signTransaction returns the FULLY serialised
-  // transaction (including the signature it just added) as base64.  We feed
-  // that verbatim into the second signTransaction call so Solana's multi-signer
-  // composition works correctly.
+  // self-broadcast via the Solana RPC. The deposit wallet signs as token
+  // authority; the treasury wallet signs as fee payer.
   private async solanaTreasuryFeePayer(params: {
     depositWalletId: string;
     depositWalletAddress: string;
     toAddress: string;
     amountUSDC: number;
     usdcMintAddress: string;
+    tokenDecimals?: number;
+    feeUSDC?: number;
     idempotencyKey?: string;
   }): Promise<{ txHash: string }> {
     const {
-      depositWalletId, depositWalletAddress, toAddress, amountUSDC, usdcMintAddress
+      depositWalletId,
+      depositWalletAddress,
+      toAddress,
+      amountUSDC,
+      usdcMintAddress,
+      tokenDecimals = 6,
+      feeUSDC = 0
     } = params;
 
     if (!this.solanaTreasuryAddress || !this.solanaTreasuryWalletId) {
@@ -1568,16 +2074,19 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
     if (!depositWalletAddress) {
       throw new Error('[SelfCustody] solanaTreasuryFeePayer: depositWalletAddress is required (fromAddress param).');
     }
+    const rpcUrl = this.rpcUrlSolana;
+    if (!rpcUrl) {
+      throw new Error('[SelfCustody] solanaTreasuryFeePayer: Solana RPC URL is not configured.');
+    }
 
-    const USDC_DECIMALS = 6;
-    const rpc = createSolanaRpc(this.rpcUrlSolana);
+    const rpc = createSolanaRpc(rpcUrl);
     const addrEncoder = getAddressEncoder();
     const SYSTEM_PROGRAM_ADDRESS = solanaAddress('11111111111111111111111111111111' as Address);
 
-    const mintPubkey      = solanaAddress(usdcMintAddress as Address);
-    const depositAddr     = solanaAddress(depositWalletAddress as Address);
-    const treasuryAddr    = solanaAddress(this.solanaTreasuryAddress as Address);
-    const recipientAddr   = solanaAddress(toAddress as Address);
+    const mintPubkey = solanaAddress(usdcMintAddress as Address);
+    const depositAddr = solanaAddress(depositWalletAddress as Address);
+    const treasuryAddr = solanaAddress(this.solanaTreasuryAddress as Address);
+    const recipientAddr = solanaAddress(toAddress as Address);
 
     // Derive deposit-wallet source ATA (lookup first, derive as fallback)
     const [derivedSourceAta] = await getProgramDerivedAddress({
@@ -1590,11 +2099,15 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
     });
     let sourceAta = derivedSourceAta;
     try {
-      const res = await rpc.getTokenAccountsByOwner(depositAddr, { mint: mintPubkey }, { encoding: 'jsonParsed' }).send();
+      const res = await rpc
+        .getTokenAccountsByOwner(depositAddr, { mint: mintPubkey }, { encoding: 'jsonParsed' })
+        .send();
       if (res.value?.[0]?.pubkey) sourceAta = solanaAddress(res.value[0].pubkey as Address);
-    } catch { /* fall through to derived */ }
+    } catch {
+      /* fall through to derived */
+    }
 
-    // Derive / check treasury destination ATA
+    // Derive / check destination ATA
     const [destAta] = await getProgramDerivedAddress({
       programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
       seeds: [
@@ -1607,11 +2120,36 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
     try {
       const info = await rpc.getAccountInfo(destAta, { encoding: 'jsonParsed' }).send();
       if (info.value !== null) destAtaExists = true;
-    } catch { /* assume absent */ }
+    } catch {
+      /* assume absent */
+    }
 
-    const amountRaw = BigInt(Math.floor(amountUSDC * Math.pow(10, USDC_DECIMALS)));
-    // Use noop signer for deposit wallet authority so instruction builder marks it as a signer.
-    // Privy will provide the actual signature via signTransaction.
+    const amountRaw = parseTokenUnits(amountUSDC, tokenDecimals);
+    const feeRaw = feeUSDC > 0 ? parseTokenUnits(feeUSDC, tokenDecimals) : BigInt(0);
+    const includeTreasuryFee =
+      feeRaw > BigInt(0) && toAddress.trim() !== this.solanaTreasuryAddress.trim();
+
+    let treasuryAta: Address | null = null;
+    let treasuryAtaExists = true;
+    if (includeTreasuryFee) {
+      const [derivedTreasuryAta] = await getProgramDerivedAddress({
+        programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+        seeds: [
+          addrEncoder.encode(treasuryAddr),
+          addrEncoder.encode(TOKEN_PROGRAM_ADDRESS),
+          addrEncoder.encode(mintPubkey)
+        ]
+      });
+      treasuryAta = derivedTreasuryAta;
+      treasuryAtaExists = false;
+      try {
+        const info = await rpc.getAccountInfo(treasuryAta, { encoding: 'jsonParsed' }).send();
+        if (info.value !== null) treasuryAtaExists = true;
+      } catch {
+        /* assume absent */
+      }
+    }
+
     const depositAuthoritySigner = createNoopSigner(depositAddr);
     const transferIx = getTransferCheckedInstruction({
       source: sourceAta,
@@ -1619,45 +2157,65 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       destination: destAta,
       authority: depositAuthoritySigner,
       amount: amountRaw,
-      decimals: USDC_DECIMALS
+      decimals: tokenDecimals
     });
 
-    // Fetch blockhash late (after slow RPC lookups are done)
-    const { value: bh } = await rpc.getLatestBlockhash({ commitment: 'processed' }).send();
-
-    // Build transaction: feePayer = treasury, signers = [treasury (fee), deposit (authority)]
-    // The deposit authority is now a signer via the noop signer in transferIx.
-    let txMessage: any;
+    const instructions: any[] = [];
     if (!destAtaExists) {
-      const createDestAtaIx = {
+      instructions.push({
         programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
         accounts: [
-          { address: treasuryAddr, role: 3 as const },  // Writable Signer (treasury pays ATA creation)
-          { address: destAta,       role: 1 as const },
+          { address: treasuryAddr, role: 3 as const },
+          { address: destAta, role: 1 as const },
           { address: recipientAddr, role: 0 as const },
-          { address: mintPubkey,    role: 0 as const },
+          { address: mintPubkey, role: 0 as const },
           { address: SYSTEM_PROGRAM_ADDRESS, role: 0 as const },
-          { address: TOKEN_PROGRAM_ADDRESS,  role: 0 as const }
+          { address: TOKEN_PROGRAM_ADDRESS, role: 0 as const }
         ],
         data: new Uint8Array([1]) // CreateIdempotent
-      };
-      txMessage = pipe(
-        createTransactionMessage({ version: 0 as const }),
-        (tx: any) => setTransactionMessageFeePayer(treasuryAddr, tx),
-        (tx: any) => setTransactionMessageLifetimeUsingBlockhash(bh, tx),
-        (tx: any) => appendTransactionMessageInstruction(createDestAtaIx, tx),
-        (tx: any) => appendTransactionMessageInstruction(transferIx, tx)
-      );
-    } else {
-      txMessage = pipe(
-        createTransactionMessage({ version: 0 as const }),
-        (tx: any) => setTransactionMessageFeePayer(treasuryAddr, tx),
-        (tx: any) => setTransactionMessageLifetimeUsingBlockhash(bh, tx),
-        (tx: any) => appendTransactionMessageInstruction(transferIx, tx)
+      });
+    }
+    if (includeTreasuryFee && !treasuryAtaExists && treasuryAta) {
+      instructions.push({
+        programAddress: ASSOCIATED_TOKEN_PROGRAM_ADDRESS,
+        accounts: [
+          { address: treasuryAddr, role: 3 as const },
+          { address: treasuryAta, role: 1 as const },
+          { address: treasuryAddr, role: 0 as const },
+          { address: mintPubkey, role: 0 as const },
+          { address: SYSTEM_PROGRAM_ADDRESS, role: 0 as const },
+          { address: TOKEN_PROGRAM_ADDRESS, role: 0 as const }
+        ],
+        data: new Uint8Array([1]) // CreateIdempotent
+      });
+    }
+    instructions.push(transferIx);
+    if (includeTreasuryFee && treasuryAta) {
+      instructions.push(
+        getTransferCheckedInstruction({
+          source: sourceAta,
+          mint: mintPubkey,
+          destination: treasuryAta,
+          authority: depositAuthoritySigner,
+          amount: feeRaw,
+          decimals: tokenDecimals
+        })
       );
     }
 
-    // Step 1: treasury signs as fee payer (partial — deposit authority slot still empty)
+    // Fetch blockhash late (after slow RPC lookups are done)
+    const { value: bh } = await rpc.getLatestBlockhash({ commitment: 'confirmed' }).send();
+
+    let txMessage: any = pipe(
+      createTransactionMessage({ version: 0 as const }),
+      (tx: any) => setTransactionMessageFeePayer(treasuryAddr, tx),
+      (tx: any) => setTransactionMessageLifetimeUsingBlockhash(bh, tx)
+    );
+    for (const ix of instructions) {
+      txMessage = appendTransactionMessageInstruction(ix, txMessage);
+    }
+
+    // Step 1: treasury signs as fee payer
     const unsignedBase64 = this.compileUnsignedBase64(txMessage);
     const step1Res = await this.privyRpc(this.solanaTreasuryWalletId, {
       method: 'signTransaction',
@@ -1667,16 +2225,20 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       const txt = await step1Res.text();
       throw new Error(`[SelfCustody] solanaTreasuryFeePayer: treasury signTransaction failed (${step1Res.status}): ${txt}`);
     }
-    const step1Data = await step1Res.json() as any;
-    // Privy returns the partially-signed tx as base64 in data.signed_transaction or data.transaction
+    const step1Data = (await step1Res.json()) as any;
     const partiallySignedBase64: string =
-      step1Data?.data?.signed_transaction || step1Data?.data?.transaction || step1Data?.transaction ||
-      step1Data?.data?.signedTransaction || step1Data?.signedTransaction;
+      step1Data?.data?.signed_transaction ||
+      step1Data?.data?.transaction ||
+      step1Data?.transaction ||
+      step1Data?.data?.signedTransaction ||
+      step1Data?.signedTransaction;
     if (!partiallySignedBase64) {
-      throw new Error(`[SelfCustody] solanaTreasuryFeePayer: treasury signTransaction returned no transaction bytes: ${JSON.stringify(step1Data)}`);
+      throw new Error(
+        `[SelfCustody] solanaTreasuryFeePayer: treasury signTransaction returned no transaction bytes: ${JSON.stringify(step1Data)}`
+      );
     }
 
-    // Step 2: deposit wallet signs as token authority (adds its signature to treasury-signed tx)
+    // Step 2: deposit wallet signs as token authority
     const step2Res = await this.privyRpc(depositWalletId, {
       method: 'signTransaction',
       params: { transaction: partiallySignedBase64, encoding: 'base64' }
@@ -1685,56 +2247,74 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       const txt = await step2Res.text();
       throw new Error(`[SelfCustody] solanaTreasuryFeePayer: deposit signTransaction failed (${step2Res.status}): ${txt}`);
     }
-    const step2Data = await step2Res.json() as any;
+    const step2Data = (await step2Res.json()) as any;
     const fullySignedBase64: string =
-      step2Data?.data?.signed_transaction || step2Data?.data?.transaction || step2Data?.transaction ||
-      step2Data?.data?.signedTransaction || step2Data?.signedTransaction;
+      step2Data?.data?.signed_transaction ||
+      step2Data?.data?.transaction ||
+      step2Data?.transaction ||
+      step2Data?.data?.signedTransaction ||
+      step2Data?.signedTransaction;
     if (!fullySignedBase64) {
-      throw new Error(`[SelfCustody] solanaTreasuryFeePayer: deposit signTransaction returned no transaction bytes: ${JSON.stringify(step2Data)}`);
+      throw new Error(
+        `[SelfCustody] solanaTreasuryFeePayer: deposit signTransaction returned no transaction bytes: ${JSON.stringify(step2Data)}`
+      );
     }
 
-    // Step 3: self-broadcast via public RPC (sendRawTransaction)
-    const broadcastRes = await fetch(this.rpcUrlSolana, {
+    // Step 3: self-broadcast via Solana RPC (sendRawTransaction)
+    const broadcastRes = await fetch(rpcUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
         method: 'sendRawTransaction',
-        params: [fullySignedBase64, { encoding: 'base64', preflightCommitment: 'processed' }]
-      })
+        params: [fullySignedBase64, { encoding: 'base64', preflightCommitment: 'confirmed' }]
+      }),
+      signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
     });
-    const broadcastData = await broadcastRes.json() as any;
+    const broadcastData = (await broadcastRes.json()) as any;
     if (broadcastData.error) {
-      throw new Error(`[SelfCustody] solanaTreasuryFeePayer: sendRawTransaction failed: ${JSON.stringify(broadcastData.error)}`);
+      throw new Error(
+        `[SelfCustody] solanaTreasuryFeePayer: sendRawTransaction failed: ${JSON.stringify(broadcastData.error)}`
+      );
     }
     const txHash: string = broadcastData.result;
     if (!txHash) {
-      throw new Error(`[SelfCustody] solanaTreasuryFeePayer: sendRawTransaction returned no signature: ${JSON.stringify(broadcastData)}`);
+      throw new Error(
+        `[SelfCustody] solanaTreasuryFeePayer: sendRawTransaction returned no signature: ${JSON.stringify(broadcastData)}`
+      );
     }
-    console.log(`[SelfCustody] ✅ TREASURY_FEE_PAYER sweep on solana — treasury paid fees, deposit wallet signed authority: ${txHash.slice(0, 20)}...`);
+    console.log(
+      `[SelfCustody] ✅ TREASURY_FEE_PAYER sweep on solana — treasury paid fees, deposit wallet signed authority: ${txHash.slice(0, 20)}...`
+    );
     return { txHash };
   }
 
-  // ─── TREASURY_FEE_PAYER: Monad EVM ──────────────────────────────────────────
+  // ─── TREASURY_FEE_PAYER: Dynamic EVM (EIP-2612 permit + direct transferFrom) ─
   //
-  // EIP-2612 permit + transferFrom batched via Multicall3 (canonical address
-  // confirmed deployed on Monad testnet). The deposit wallet signs an EIP-712
-  // permit message (off-chain, zero gas). The treasury submits a single
-  // Multicall3 aggregate3() call containing permit() + transferFrom().
-  // Deposit wallets never need to hold MON.
-  //
-  // AUSD at 0x534b2f3A21130d7a60830c2Df862319e593943A3 is confirmed EIP-2612
-  // (PERMIT_TYPEHASH, DOMAIN_SEPARATOR, nonces() all return valid data on
-  // Monad testnet as verified 2026-09-29).
+  // Deposit wallet signs an EIP-712 Permit with `spender = treasuryAddress`
+  // (off-chain, zero gas, zero Multicall3 msg.sender mismatch or MEV exposure).
+  // Treasury wallet then submits `token.permit(...)` directly, confirms it on-chain,
+  // and submits `token.transferFrom(depositWalletAddress, toAddress, amountWei)`
+  // directly (so msg.sender === treasuryAddress === spender on any EVM chain).
   private async evmPermitAndSweep(params: {
     depositWalletId: string;
     depositWalletAddress: string;
     toAddress: string;
     amountUSDC: number;
     usdcContractAddress: string;
+    chain?: string;
+    evmOverride?: EvmChainOverride;
   }): Promise<{ txHash: string }> {
-    const { depositWalletId, depositWalletAddress, toAddress, amountUSDC, usdcContractAddress } = params;
+    const {
+      depositWalletId,
+      depositWalletAddress,
+      toAddress,
+      amountUSDC,
+      usdcContractAddress,
+      chain = 'monad',
+      evmOverride
+    } = params;
 
     const treasuryAddress = await this.getEvmTreasuryAddress();
     if (!this.evmTreasuryWalletId) {
@@ -1744,220 +2324,195 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       throw new Error('[SelfCustody] evmPermitAndSweep: depositWalletAddress is required (fromAddress param).');
     }
 
-    const MULTICALL3 = '0xcA11bde05977b3631167028862bE2a173976CA11';
-    const DECIMALS   = 6;
-    const amountWei  = BigInt(Math.floor(amountUSDC * Math.pow(10, DECIMALS)));
-
-    // ── 1. Read nonce from AUSD contract ──────────────────────────────────────
-    // nonces(address) selector = 0x7ecebe00
-    const nonceCalldata = `0x7ecebe00${depositWalletAddress.replace('0x', '').padStart(64, '0')}`;
-    const nonceRes = await fetch(this.rpcUrlDefault, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0', id: 1,
-        method: 'eth_call',
-        params: [{ to: usdcContractAddress, data: nonceCalldata }, 'latest']
-      })
-    });
-    const nonceData = await nonceRes.json() as any;
-    if (nonceData.error) {
-      throw new Error(`[SelfCustody] evmPermitAndSweep: nonces() RPC failed: ${JSON.stringify(nonceData.error)}`);
+    const evmChainId = evmOverride?.chainId ?? this.monadChainId;
+    const evmRpcUrl = evmOverride?.rpcUrl || this.rpcUrlDefault;
+    const tokenDecimals = evmOverride?.tokenDecimals ?? 6;
+    if (!evmRpcUrl) {
+      throw new Error(`[SelfCustody] evmPermitAndSweep: EVM RPC URL is not configured for chain ${chain}.`);
     }
-    const nonce = BigInt(nonceData.result || '0x0');
+    if (!Number.isInteger(evmChainId) || evmChainId <= 0) {
+      throw new Error(`[SelfCustody] evmPermitAndSweep: invalid EVM chainId (${evmChainId}) for chain ${chain}.`);
+    }
 
-    // ── 2. Build the EIP-712 permit message ───────────────────────────────────
-    // deadline = now + 1 hour (plenty of runway; the tx broadcasts immediately)
+    const amountWei = parseTokenUnits(amountUSDC, tokenDecimals);
+
+    const ethCall = async (data: string): Promise<string | null> => {
+      const res = await fetch(evmRpcUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'eth_call',
+          params: [{ to: usdcContractAddress, data }, 'latest']
+        }),
+        signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+      });
+      const json = (await res.json()) as { result?: string; error?: unknown };
+      if (json.error) {
+        throw new Error(`eth_call failed: ${JSON.stringify(json.error)}`);
+      }
+      return json.result ?? null;
+    };
+
+    // ── 1. Read nonce + optional EIP-712 name()/version() from token contract ─
+    // nonces(address) = 0x7ecebe00 | name() = 0x06fdde03 | version() = 0x54fd4d50
+    const nonceCalldata = `0x7ecebe00${depositWalletAddress.replace(/^0x/i, '').padStart(64, '0')}`;
+    const nonceHex = await ethCall(nonceCalldata);
+    const nonce = BigInt(nonceHex && nonceHex !== '0x' ? nonceHex : '0x0');
+
+    let onChainName: string | null = null;
+    let onChainVersion: string | null = null;
+    if (!process.env.EIP712_TOKEN_NAME) {
+      try {
+        onChainName = decodeAbiString(await ethCall('0x06fdde03'));
+      } catch {
+        // Fall back to default below
+      }
+    }
+    if (!process.env.EIP712_TOKEN_VERSION) {
+      try {
+        onChainVersion = decodeAbiString(await ethCall('0x54fd4d50'));
+      } catch {
+        // Some EIP-2612 tokens do not expose version()
+      }
+    }
+
+    const eip712Name = process.env.EIP712_TOKEN_NAME || onChainName || 'USDC';
+    const eip712Version = process.env.EIP712_TOKEN_VERSION || onChainVersion || '2';
+
+    // ── 2. Build EIP-712 Permit message (spender = treasuryAddress) ───────────
     const deadline = BigInt(Math.floor(Date.now() / 1000) + 3600);
-
-    // Privy signTypedData payload.  EIP-2612 types are canonical across all
-    // ERC-20 permit implementations.
-    // EIP-712 domain: name and version MUST match what the token contract returns
-    // from name() and version() exactly — ecrecover uses these in the signed hash.
-    // Verified on Monad testnet 2026-09-29:
-    //   name()    → "USDC"  (NOT "AUSD")
-    //   version() → "2"     (NOT "1")
-    // Override via EIP712_TOKEN_NAME / EIP712_TOKEN_VERSION if the contract ever changes.
-    const eip712Name    = process.env.EIP712_TOKEN_NAME    || 'USDC';
-    const eip712Version = process.env.EIP712_TOKEN_VERSION || '2';
-
     const typedData = {
       domain: {
         name: eip712Name,
         version: eip712Version,
-        chainId: this.monadChainId,
+        chainId: evmChainId,
         verifyingContract: usdcContractAddress
       },
       types: {
         Permit: [
-          { name: 'owner',    type: 'address' },
-          { name: 'spender',  type: 'address' },
-          { name: 'value',    type: 'uint256' },
-          { name: 'nonce',    type: 'uint256' },
+          { name: 'owner', type: 'address' },
+          { name: 'spender', type: 'address' },
+          { name: 'value', type: 'uint256' },
+          { name: 'nonce', type: 'uint256' },
           { name: 'deadline', type: 'uint256' }
         ]
       },
       primaryType: 'Permit',
       message: {
-        owner:    depositWalletAddress,
-        spender:  treasuryAddress,
-        value:    amountWei.toString(),
-        nonce:    nonce.toString(),
+        owner: depositWalletAddress,
+        spender: treasuryAddress,
+        value: amountWei.toString(),
+        nonce: nonce.toString(),
         deadline: deadline.toString()
       }
     };
 
-    // ── 3. Sign the permit with the DEPOSIT wallet (zero gas) ─────────────────
+    // ── 3. Sign permit off-chain with DEPOSIT wallet (zero gas) ──────────────
     const signRes = await this.privyRpc(depositWalletId, {
       method: 'eth_signTypedData_v4',
-      caip2: `eip155:${this.monadChainId}`,
+      caip2: `eip155:${evmChainId}`,
       params: { typed_data: typedData }
     });
     if (!signRes.ok) {
       const txt = await signRes.text();
-      throw new Error(`[SelfCustody] evmPermitAndSweep: deposit signTypedData failed (${signRes.status}): ${txt}`);
+      throw new Error(
+        `[SelfCustody] evmPermitAndSweep: deposit signTypedData failed (${signRes.status}): ${txt}`
+      );
     }
-    const signData = await signRes.json() as any;
+    const signData = (await signRes.json()) as any;
     const signature: string = signData?.data?.signature || signData?.signature || signData?.result;
     if (!signature || signature.length < 130) {
-      throw new Error(`[SelfCustody] evmPermitAndSweep: deposit signTypedData returned no/short signature: ${JSON.stringify(signData)}`);
+      throw new Error(
+        `[SelfCustody] evmPermitAndSweep: deposit signTypedData returned no/short signature: ${JSON.stringify(signData)}`
+      );
     }
 
-    // Split the 65-byte signature into v, r, s
     const sig = signature.startsWith('0x') ? signature.slice(2) : signature;
-    const r = `0x${sig.slice(0, 64)}`;
-    const s = `0x${sig.slice(64, 128)}`;
-    const v = parseInt(sig.slice(128, 130), 16);
+    const r = sig.slice(0, 64).padStart(64, '0');
+    const s = sig.slice(64, 128).padStart(64, '0');
+    let v = parseInt(sig.slice(128, 130), 16);
+    if (v < 27) v += 27;
 
-    // ── 4. Encode permit() calldata ───────────────────────────────────────────
-    // function permit(address owner, address spender, uint256 value,
-    //                 uint256 deadline, uint8 v, bytes32 r, bytes32 s)
-    // selector = 0xd505accf
-    function padAddr(a: string): string { return a.replace('0x', '').padStart(64, '0'); }
-    function padUint(n: bigint | number): string { return BigInt(n).toString(16).padStart(64, '0'); }
+    const padAddr = (a: string): string => a.replace(/^0x/i, '').padStart(64, '0');
+    const padUint = (n: bigint | number): string => BigInt(n).toString(16).padStart(64, '0');
+
+    // ── 4. Treasury submits permit() directly (no Multicall3 msg.sender mismatch) ──
     const permitCalldata =
       '0xd505accf' +
-      padAddr(depositWalletAddress) +   // owner
-      padAddr(treasuryAddress) +         // spender
-      padUint(amountWei) +               // value
-      padUint(deadline) +                // deadline
-      padUint(v) +                       // v  (uint8 → uint256 padded)
-      r.replace('0x', '').padStart(64, '0') + // r
-      s.replace('0x', '').padStart(64, '0');   // s
+      padAddr(depositWalletAddress) +
+      padAddr(treasuryAddress) +
+      padUint(amountWei) +
+      padUint(deadline) +
+      padUint(v) +
+      r +
+      s;
 
-    // ── 5. Encode transferFrom() calldata ────────────────────────────────────
-    // function transferFrom(address from, address to, uint256 amount)
-    // selector = 0x23b872dd
-    const transferFromCalldata =
-      '0x23b872dd' +
-      padAddr(depositWalletAddress) +   // from
-      padAddr(toAddress) +               // to
-      padUint(amountWei);                // amount
-
-    // ── 6. Encode Multicall3 aggregate3() calldata ───────────────────────────
-    // struct Call3 { address target; bool allowFailure; bytes callData; }
-    // function aggregate3(Call3[] calldata calls) returns (Result[] memory)
-    // selector = 0x82ad56cb
-    //
-    // ABI encoding of a dynamic array of Call3 structs with nested bytes:
-    //   [0x00] offset to array data                         = 0x20
-    //   [0x20] array length                                 = 2
-    //   [0x40] offset to Call3[0] from array data start     = 0x40
-    //   [0x60] offset to Call3[1] from array data start
-    //
-    // Each Call3 struct (dynamic because of bytes):
-    //   [+0x00] target  (address, 32 bytes padded)
-    //   [+0x20] allowFailure (bool = false → 0)
-    //   [+0x40] offset to bytes callData (from struct start)
-    //   [+0x60] length of callData
-    //   [+0x80] callData bytes (padded to 32-byte boundary)
-    function encodeMulticall3(calls: Array<{ target: string; data: string }>): string {
-      // Strip leading 0x and convert calldata to byte arrays
-      const callBytes = calls.map(c => {
-        const hex = c.data.startsWith('0x') ? c.data.slice(2) : c.data;
-        return { target: c.target, bytes: hex };
-      });
-
-      // Word helpers
-      const word = (n: number | bigint) => BigInt(n).toString(16).padStart(64, '0');
-      const addrW = (a: string) => a.replace('0x', '').padStart(64, '0');
-      const bytesWord = (hex: string) => {
-        const padded = hex.length % 64 === 0 ? hex : hex + '0'.repeat(64 - (hex.length % 64));
-        return padded;
-      };
-
-      // Compute struct sizes
-      // Each Call3 struct layout (dynamic bytes offsets relative to start of struct):
-      //   [0]  address target          (32)
-      //   [32] bool allowFailure       (32)
-      //   [64] offset to callData      (32)  → always 0x60 (3 × 32)
-      //   [96] length of callData bytes(32)
-      //   [128..] callData padded
-      const structSizes = callBytes.map(c => 4 + Math.ceil(c.bytes.length / 64));
-
-      // Head: [selector(4)][ofs to arr(32)][arr len(32)] then per-struct offsets
-      // Array data starts at offset 0x40 from arr start (after length word + offset words)
-      // Each struct offset is from the start of the array data
-      let structStart = callBytes.length * 32; // bytes taken by offset words
-      const structOffsets: number[] = [];
-      for (const c of callBytes) {
-        structOffsets.push(structStart);
-        structStart += 3 * 32 + 32 + Math.ceil(c.bytes.length / 64) * 32; // target+allowFail+offset+len+data
-      }
-
-      let encoded = '';
-      encoded += word(0x20);                  // offset to array from calldata start
-      encoded += word(callBytes.length);      // array length
-      for (const off of structOffsets) {
-        encoded += word(off);                 // per-element offset from array data start
-      }
-      for (const c of callBytes) {
-        encoded += addrW(c.target);           // target
-        encoded += word(0);                   // allowFailure = false
-        encoded += word(0x60);                // offset to callData bytes (3 * 32 = 0x60 from struct start)
-        encoded += word(c.bytes.length / 2); // byte length of callData
-        encoded += bytesWord(c.bytes);        // callData padded to 32-byte boundary
-      }
-      return '0x82ad56cb' + encoded;
+    const permitRes = await this.privyRpc(this.evmTreasuryWalletId, {
+      method: 'eth_sendTransaction',
+      caip2: `eip155:${evmChainId}`,
+      params: { transaction: { to: usdcContractAddress, data: permitCalldata, value: '0x0' } }
+    });
+    if (!permitRes.ok) {
+      const txt = await permitRes.text();
+      throw new Error(
+        `[SelfCustody] evmPermitAndSweep: treasury permit() failed (${permitRes.status}): ${txt}`
+      );
+    }
+    const permitData = (await permitRes.json()) as any;
+    const permitTxHash: string = permitData?.data?.hash || permitData?.hash || permitData?.result;
+    if (!permitTxHash) {
+      throw new Error(
+        `[SelfCustody] evmPermitAndSweep: treasury permit() returned no hash: ${JSON.stringify(permitData)}`
+      );
     }
 
-    const multicallData = encodeMulticall3([
-      { target: usdcContractAddress, data: permitCalldata },
-      { target: usdcContractAddress, data: transferFromCalldata }
-    ]);
+    const permitConfirmed = await this.waitForConfirmation(permitTxHash, chain, 90_000, evmRpcUrl);
+    if (!permitConfirmed) {
+      throw new Error(
+        `[SelfCustody] evmPermitAndSweep: permit tx ${permitTxHash} did not confirm before timeout on ${chain}.`
+      );
+    }
 
-    // ── 7. Treasury broadcasts the single Multicall3 tx (pays all gas) ────────
+    // ── 5. Treasury submits transferFrom() directly (msg.sender === treasuryAddress) ──
+    const transferFromCalldata =
+      '0x23b872dd' +
+      padAddr(depositWalletAddress) +
+      padAddr(toAddress) +
+      padUint(amountWei);
+
     const txRes = await this.privyRpc(this.evmTreasuryWalletId, {
       method: 'eth_sendTransaction',
-      caip2: `eip155:${this.monadChainId}`,
-      params: { transaction: { to: MULTICALL3, data: multicallData, value: '0x0' } }
+      caip2: `eip155:${evmChainId}`,
+      params: { transaction: { to: usdcContractAddress, data: transferFromCalldata, value: '0x0' } }
     });
     if (!txRes.ok) {
       const txt = await txRes.text();
-      throw new Error(`[SelfCustody] evmPermitAndSweep: treasury eth_sendTransaction failed (${txRes.status}): ${txt}`);
+      throw new Error(
+        `[SelfCustody] evmPermitAndSweep: treasury transferFrom() failed (${txRes.status}): ${txt}`
+      );
     }
-    const txData = await txRes.json() as any;
+    const txData = (await txRes.json()) as any;
     const txHash: string = txData?.data?.hash || txData?.hash || txData?.result;
     if (!txHash) {
-      throw new Error(`[SelfCustody] evmPermitAndSweep: treasury broadcast returned no hash: ${JSON.stringify(txData)}`);
+      throw new Error(
+        `[SelfCustody] evmPermitAndSweep: treasury transferFrom() returned no hash: ${JSON.stringify(txData)}`
+      );
     }
-    console.log(`[SelfCustody] ✅ TREASURY_FEE_PAYER sweep on monad — permit+transferFrom via Multicall3, treasury paid gas: ${txHash.slice(0, 20)}...`);
+    console.log(
+      `[SelfCustody] ✅ TREASURY_FEE_PAYER sweep on ${chain} (eip155:${evmChainId}) — direct permit+transferFrom, treasury paid gas: ${txHash.slice(0, 20)}...`
+    );
     return { txHash };
   }
 
   /**
    * Treasury gas drip: fund a deposit wallet's NATIVE balance from treasury so
-   * it can pay its own transaction fees. The treasury signs its OWN transfer
-   * (single signer — no 2-signer problem). Skips when the wallet already holds
-   * at least the minimum. Amounts/thresholds are env-tunable and validated at
-   * parse time (see getDripTuning — garbage env throws a clear error instead
-   * of feeding NaN into BigInt).
+   * it can pay its own transaction fees.
    *
-   * Returns the drip receipt (amountNative/chain/toAddress) alongside the
-   * broadcast hash so sweep engines can persist it. `confirmed` reports the
-   * waitForConfirmation outcome — broadcast failures still throw, but a
-   * confirmation TIMEOUT is returned (not thrown) so the caller can persist a
-   * TIMEOUT drip record instead of losing it inside an exception.
+   * - Guards Stellar: Stellar uses CAP-15 Fee-Bump / CAP-33 sponsored reserves, NEVER native gas drips.
+   * - Applies chain-safe EVM drip amounts/caps via `resolveEvmDripConfig` so high-value
+   *   ETH chains (Ethereum mainnet, Base, Arbitrum, Optimism) never receive 0.005 ETH unless explicitly configured.
    */
   async dripNativeGas(params: {
     toAddress: string;
@@ -1974,15 +2529,24 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
     confirmed?: boolean;
   }> {
     const { toAddress, chain, force, evmOverride } = params;
-    const isSolana = chain === 'solana';
-    const dripChain: 'solana' | 'monad' | 'stellar' = isSolana
-      ? 'solana'
-      : chain === 'stellar'
-        ? 'stellar'
-        : 'monad';
+
+    if (this.isStellarChain(chain, toAddress)) {
+      throw new Error(
+        '[SelfCustody] Native gas drip is unsupported for Stellar. Stellar uses CAP-15 Fee-Bump transactions and CAP-33 sponsored reserves instead of EVM/SOL native drips.'
+      );
+    }
+
+    const isSolana = this.isSolanaChain(chain);
+    const dripChain: 'solana' | 'monad' | 'stellar' = isSolana ? 'solana' : 'monad';
     const tuning = getDripTuning();
-    const minBalance = isSolana ? tuning.solMinBalance : tuning.monMinBalance;
-    const dripAmount = isSolana ? tuning.solDripAmount : tuning.monDripAmount;
+    const evmChainId = evmOverride?.chainId ?? this.monadChainId;
+    const evmDrip = !isSolana ? resolveEvmDripConfig(chain, evmChainId, tuning) : null;
+    const minBalance = isSolana ? tuning.solMinBalance : evmDrip!.minBalance;
+    const dripAmount = isSolana ? tuning.solDripAmount : evmDrip!.dripAmount;
+
+    if (!Number.isFinite(dripAmount) || dripAmount <= 0) {
+      throw new Error(`[SelfCustody] Refusing to drip non-positive native gas amount (${dripAmount}) on ${chain}.`);
+    }
 
     const current = Number(await this.getWalletBalance(toAddress, chain, undefined, undefined, evmOverride?.rpcUrl));
     if (!force && Number.isFinite(current) && current >= minBalance) {
@@ -1991,11 +2555,17 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
 
     if (isSolana) {
       if (!this.solanaTreasuryAddress || !this.solanaTreasuryWalletId) {
-        throw new Error('[SelfCustody] Cannot drip SOL: KUDI_TREASURY_SOLANA_ADDRESS / KUDI_SOLANA_TREASURY_WALLET_ID not configured.');
+        throw new Error(
+          '[SelfCustody] Cannot drip SOL: KUDI_TREASURY_SOLANA_ADDRESS / KUDI_SOLANA_TREASURY_WALLET_ID not configured.'
+        );
+      }
+      const rpcUrl = this.rpcUrlSolana;
+      if (!rpcUrl) {
+        throw new Error('[SelfCustody] Cannot drip SOL: Solana RPC URL is not configured.');
       }
       const fromAddr = solanaAddress(this.solanaTreasuryAddress as Address);
       const toAddr = solanaAddress(toAddress as Address);
-      const lamports = BigInt(Math.floor(dripAmount * 1e9));
+      const lamports = parseTokenUnits(dripAmount, 9);
       // SystemProgram.transfer (index 2): u32 LE discriminator + u64 LE lamports.
       const data = new Uint8Array(12);
       const view = new DataView(data.buffer);
@@ -2004,15 +2574,12 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       const transferIx = {
         programAddress: solanaAddress('11111111111111111111111111111111' as Address),
         accounts: [
-          { address: fromAddr, role: 3 as const }, // Writable Signer (treasury pays + signs)
-          { address: toAddr, role: 1 as const }    // Writable (deposit wallet)
+          { address: fromAddr, role: 3 as const },
+          { address: toAddr, role: 1 as const }
         ],
         data
       };
-      // Broadcast with one stale-blockhash retry: our blockhash comes from the
-      // public RPC while Privy simulates on its own node — a lagging Privy
-      // node 400s with "Blockhash not found". Each attempt fetches a fresh hash.
-      const rpc = createSolanaRpc(this.rpcUrlSolana);
+      const rpc = createSolanaRpc(rpcUrl);
       let res: Response | null = null;
       let lastErrText = '';
       for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -2039,7 +2606,7 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       if (!res || !res.ok) {
         throw new Error(`[SelfCustody] Treasury SOL drip failed: ${res?.status} ${lastErrText}`);
       }
-      const data2 = await res.json() as any;
+      const data2 = (await res.json()) as any;
       const txHash = data2.data?.signature || data2.signature || data2.data?.hash || data2.hash || data2.result;
       if (!txHash) throw new Error('[SelfCustody] Treasury SOL drip returned no signature.');
       console.log(`[SelfCustody] 💧 Dripped ${dripAmount} SOL treasury → deposit wallet for gas: ${String(txHash).slice(0, 20)}...`);
@@ -2051,22 +2618,25 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
       return { dripped: true, txHash, amountNative: dripAmount, chain: dripChain, toAddress, drip, confirmed };
     }
 
-    // Monad/EVM native transfer: treasury signs its own tx (treasury pays itself).
+    // EVM native transfer: treasury signs its own tx using chain-safe drip amount/cap
     await this.getEvmTreasuryAddress();
-    const evmChainId = evmOverride?.chainId ?? this.monadChainId;
-    const dripWei = BigInt(Math.floor(dripAmount * 1e18));
+    const dripWei = parseTokenUnits(dripAmount, 18);
     const res = await this.privyRpc(this.evmTreasuryWalletId, {
       method: 'eth_sendTransaction',
       caip2: `eip155:${evmChainId}`,
       params: { transaction: { to: toAddress, value: `0x${dripWei.toString(16)}` } }
     });
     if (!res.ok) {
-      throw new Error(`[SelfCustody] Treasury MON drip failed: ${res.status} ${(await res.text()).slice(0, 300)}`);
+      throw new Error(
+        `[SelfCustody] Treasury ${evmDrip!.nativeSymbol} drip failed on ${chain}: ${res.status} ${(await res.text()).slice(0, 300)}`
+      );
     }
-    const data3 = await res.json() as any;
+    const data3 = (await res.json()) as any;
     const txHash = data3.data?.hash || data3.hash || data3.result;
-    if (!txHash) throw new Error('[SelfCustody] Treasury MON drip returned no hash.');
-    console.log(`[SelfCustody] 💧 Dripped ${dripAmount} native gas on ${chain} treasury → deposit wallet: ${String(txHash).slice(0, 20)}...`);
+    if (!txHash) throw new Error(`[SelfCustody] Treasury ${evmDrip!.nativeSymbol} drip returned no hash.`);
+    console.log(
+      `[SelfCustody] 💧 Dripped ${dripAmount} ${evmDrip!.nativeSymbol} on ${chain} (eip155:${evmChainId}) treasury → deposit wallet: ${String(txHash).slice(0, 20)}...`
+    );
     const confirmed = await this.waitForConfirmation(txHash, chain, undefined, evmOverride?.rpcUrl);
     if (!confirmed) {
       console.warn(`[SelfCustody] ⏰ Treasury native drip ${String(txHash).slice(0, 20)}... broadcast but NOT confirmed before timeout (persist as TIMEOUT).`);
@@ -2076,19 +2646,14 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
   }
 
   /**
-   * Sponsored transaction send with gas drip fallback (pila pattern).
+   * Sponsored transaction send with strictly classified gas drip fallback.
    *
-   * When sponsorship fails → check native balance → drip if eligible → broadcast unsponsored.
-   * Drip anti-farming: 1 drip per wallet per 24h sliding window, global 24h cap, treasury safety floor.
-   *
-   * Flow:
-   * 1. Attempt sponsored send (Privy + Alchemy/ Solana gas wallet/ Stellar fee bump)
-   * 2. If sponsorship fails (any error), classify failure
-   * 3. Check signer's native balance
-   * 4. If balance below minimum threshold → drip native gas from treasury
-   * 5. After drip, retry the unsponsored broadcast
-   * 6. If not eligible for drip → throw original error
-   * 7. Drip rate limits apply (1 drip per wallet per 24h, global cap, treasury floor)
+   * Uses `classifySweepFailure` so ONLY genuine `GAS` failures may trigger `dripNativeGas`:
+   * - `BLOCKHASH`: retried once WITHOUT dripping.
+   * - `TOKEN` / `OTHER`: NEVER drips — rethrows original error immediately.
+   * - Stellar: NEVER drips (uses CAP-15 Fee-Bump / CAP-33 sponsorship).
+   * - `GAS`: enforces balance threshold + `dripHooks.checkDripEligibility` (fail-closed)
+   *   before dripping native gas, confirming on-chain, and retrying unsponsored.
    */
   async sendCryptoWithGasRetry(
     params: Parameters<SelfCustodyProvider['sendCrypto']>[0],
@@ -2100,72 +2665,71 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
     } catch (err: any) {
       const originalMsg = err?.message || String(err);
 
-      // Step 1: Check if this is a blockhash error - retry once without drip
-      const isBlockhashError =
-        originalMsg?.includes('Blockhash not found') ||
-        originalMsg?.includes('blockhash not found') ||
-        originalMsg?.includes('BlockhashNotFound') ||
-        originalMsg?.includes('block hash not found');
+      // Step 1: Classify the failure using the strict anti-farming classifier
+      const failureClass = classifySweepFailure(originalMsg);
 
-      if (isBlockhashError) {
+      if (failureClass === 'BLOCKHASH') {
         console.log(`[SelfCustody] 🔄 Stale blockhash, retrying broadcast once WITHOUT drip (${params.chain})...`);
         return await this.sendCrypto(params);
       }
 
-      // Step 2: Attempt gas drip fallback for ANY sponsorship failure
-      // The core pila pattern: when sponsorship fails, check native balance,
-      // drip if eligible, then broadcast unsponsored
-      console.log(
-        `[SelfCustody] 🛡️ Sponsorship failed (${params.chain}), attempting gas drip fallback...`
-      );
+      if (failureClass !== 'GAS') {
+        console.warn(
+          `[SelfCustody] 🛑 Broadcast failure on ${params.chain} classified as ${failureClass} (not GAS) — refusing gas drip and rethrowing.`
+        );
+        throw err;
+      }
 
-      // Ensure we have a signer address for balance checks
+      // Stellar uses CAP-15 Fee-Bump / CAP-33 reserves, never native gas dripping
+      if (this.isStellarChain(params.chain, signerAddress)) {
+        console.warn('[SelfCustody] 🛑 Gas drip skipped for Stellar (uses CAP-15 Fee-Bump sponsorship).');
+        throw err;
+      }
+
       if (!signerAddress) {
         throw err;
       }
 
-      // Step 3: Check native balance of the signer/wallet
+      console.log(
+        `[SelfCustody] 🛡️ Failure classified as GAS on ${params.chain}, evaluating gas drip eligibility...`
+      );
+
+      // Step 2: Check native balance and compute chain-safe drip thresholds
       const currentBalance = Number(
         await this.getWalletBalance(signerAddress, params.chain, undefined, undefined, params.evmOverride?.rpcUrl)
       );
 
       const tuning = getDripTuning();
-      const isSolana = params.chain === 'solana';
-      const dripChain: 'solana' | 'monad' | 'stellar' = isSolana
-        ? 'solana'
-        : params.chain === 'stellar'
-          ? 'stellar'
-          : 'monad';
-      const minBalance = isSolana ? tuning.solMinBalance : tuning.monMinBalance;
-      const dripAmount = isSolana ? tuning.solDripAmount : tuning.monDripAmount;
+      const isSolana = this.isSolanaChain(params.chain);
+      const dripChain: 'solana' | 'monad' | 'stellar' = isSolana ? 'solana' : 'monad';
+      const evmChainId = params.evmOverride?.chainId ?? this.monadChainId;
+      const evmDrip = !isSolana ? resolveEvmDripConfig(params.chain, evmChainId, tuning) : null;
+      const minBalance = isSolana ? tuning.solMinBalance : evmDrip!.minBalance;
+      const dripAmount = isSolana ? tuning.solDripAmount : evmDrip!.dripAmount;
+      const nativeSymbol = isSolana ? 'SOL' : evmDrip!.nativeSymbol;
 
-      // Step 4: Determine if drip is eligible
+      // Step 3: Determine drip eligibility strictly (only when genuine GAS shortfall)
       let dripEligible = false;
       let dripReason = '';
 
-      // Privy explicitly said the signer can't cover the tx — trust it over our
-      // balance read. Privy simulates on its own node which can lag the public
-      // RPC, and its gas estimation may need more than our minBalance threshold.
-      const isBalanceError = /insufficient balance|insufficient funds/i.test(originalMsg);
+      const isExplicitSignerGasShortfall =
+        /signer had insufficient balance|insufficient funds for fee|insufficient balance for fee|insufficient funds to cover|insufficient balance to cover|insufficient gas|not enough gas|insufficient sol|insufficient mon|insufficient native/i.test(
+          originalMsg
+        );
 
-      if (isBalanceError) {
-        // Broadcast failed with a balance error → always drip regardless of
-        // what our RPC reports. The wallet clearly can't cover the tx from
-        // Privy's perspective.
+      if (Number.isFinite(currentBalance) && currentBalance < minBalance) {
         dripEligible = true;
-        dripReason = `Broadcast balance error (reported balance: ${currentBalance}), dripping regardless`;
-      } else if (Number.isFinite(currentBalance) && currentBalance < minBalance) {
+        dripReason = `GAS failure with native balance ${currentBalance} ${nativeSymbol} below minimum ${minBalance}`;
+      } else if (isExplicitSignerGasShortfall) {
+        // RPC may lag behind Privy's simulation node or tx gas estimate exceeds minBalance
         dripEligible = true;
-        dripReason = `Native balance ${currentBalance} below minimum ${minBalance}`;
-      } else if (currentBalance >= minBalance) {
-        // Balance above minimum but non-balance sponsorship failure — still
-        // attempt drip for robustness (the wallet may be just barely above
-        // minBalance but below actual gas needs).
-        dripEligible = true;
-        dripReason = `Balance ${currentBalance} ≥ min ${minBalance} but sponsorship failed, attempting drip`;
+        dripReason = `Explicit signer gas shortfall (reported balance: ${currentBalance} ${nativeSymbol})`;
+      } else {
+        dripEligible = false;
+        dripReason = `Native balance ${currentBalance} ${nativeSymbol} >= min ${minBalance} without explicit signer gas shortfall`;
       }
 
-      // Step 5: Apply drip anti-farming checks via hooks if provided
+      // Step 4: Apply drip anti-farming checks via hooks (fail CLOSED if guard errors)
       if (dripEligible && dripHooks?.checkDripEligibility) {
         try {
           const eligibilityDecision = await dripHooks.checkDripEligibility({
@@ -2181,30 +2745,27 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
             console.log(`[SelfCustody] 🚫 Drip ineligible by hooks: ${dripReason}`);
           }
         } catch (guardErr: any) {
-          // If eligibility check fails, fall back to balance-based decision
-          console.warn('[SelfCustody] ⚠️ Drip eligibility check error, using balance-based decision:', guardErr?.message);
+          dripEligible = false;
+          dripReason = `DripBlocked:ELIGIBILITY_CHECK_ERROR:${guardErr?.message || String(guardErr)}`;
+          console.error('[SelfCustody] 🚫 Drip eligibility check errored — failing closed (no drip):', guardErr?.message);
         }
       }
 
-      // Step 6: If not eligible, throw original error
       if (!dripEligible) {
         console.error(`[SelfCustody] 🛑 Drip not eligible: ${dripReason} — throwing original error`);
         throw new Error(`${originalMsg} [drip not eligible: ${dripReason}]`);
       }
 
-      // Step 7: Execute drip from treasury.
-      // force=true on balance errors: our RPC may report balance ≥ min while
-      // Privy's node (which actually broadcasts) sees less — force the drip
-      // through instead of letting dripNativeGas skip it.
+      // Step 5: Execute drip from treasury
       console.log(
-        `[SelfCustody] ⛽ Dripping ${dripAmount} ${isSolana ? 'SOL' : 'MON'} to ${signerAddress.slice(0, 8)}...${isBalanceError ? ' (forced — balance error)' : ''}`
+        `[SelfCustody] ⛽ Dripping ${dripAmount} ${nativeSymbol} to ${signerAddress.slice(0, 8)}...${isExplicitSignerGasShortfall ? ' (forced — explicit gas shortfall)' : ''}`
       );
       let dripResult: Awaited<ReturnType<SelfCustodyProvider['dripNativeGas']>>;
       try {
         dripResult = await this.dripNativeGas({
           toAddress: signerAddress,
           chain: params.chain,
-          force: isBalanceError,
+          force: isExplicitSignerGasShortfall,
           evmOverride: params.evmOverride
         });
       } catch (dripErr: any) {
@@ -2213,13 +2774,10 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
 
       const dripReceipt = dripResult.drip;
       if (!dripReceipt) {
-        // Drip was skipped (non-force path with sufficient balance). We can't
-        // confirm a drip that never happened — proceed straight to retry with
-        // backoff; the balance-visibility polling below absorbs node lag.
         console.warn(`[SelfCustody] ⚠️ Drip skipped (balance already sufficient per RPC) — proceeding to broadcast retry`);
       }
 
-      // Step 8: Persist drip record via hooks
+      // Step 6: Persist drip record via hooks
       if (dripReceipt && dripHooks?.recordDrip) {
         try {
           await dripHooks.recordDrip({
@@ -2237,41 +2795,38 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
         }
       }
 
-      // Step 9: WAIT for drip to be confirmed on-chain before retrying
-      // The funds must be available in the signer's account before we can use them for gas
-      if (dripReceipt) {
-        console.log(
-          `[SelfCustody] ⏳ Waiting for drip to be confirmed on ${params.chain} before retry...`
+      // Step 7: Wait for drip confirmation if not already confirmed by dripNativeGas
+      if (dripReceipt && !dripResult.confirmed) {
+        console.log(`[SelfCustody] ⏳ Waiting for drip to be confirmed on ${params.chain} before retry...`);
+        const dripConfirmed = await this.waitForConfirmation(
+          dripReceipt.txHash,
+          params.chain,
+          undefined,
+          params.evmOverride?.rpcUrl
         );
-        const dripConfirmed = await this.waitForConfirmation(dripReceipt.txHash, params.chain, undefined, params.evmOverride?.rpcUrl);
         if (!dripConfirmed) {
           throw new Error(`${originalMsg} [drip broadcast but not confirmed before timeout: ${dripReceipt.txHash}]`);
         }
         console.log(`[SelfCustody] ✅ Drip confirmed, funds available for gas`);
       }
 
-      // Step 10: Poll until the signer's balance is VISIBLE via RPC.
-      // Privy simulates on its own node which can lag the public RPC by many
-      // seconds — a single balance read right after confirmation can still
-      // return the pre-drip value, causing Privy to reject with
-      // "Signer had insufficient balance". Poll until we see the funds.
+      // Step 8: Poll until the signer's native balance is visible via RPC
       let visibleBalance = 0;
       const balanceDeadline = Date.now() + 60_000;
       while (Date.now() < balanceDeadline) {
-        visibleBalance = Number(await this.getWalletBalance(signerAddress, params.chain, undefined, undefined, params.evmOverride?.rpcUrl));
+        visibleBalance = Number(
+          await this.getWalletBalance(signerAddress, params.chain, undefined, undefined, params.evmOverride?.rpcUrl)
+        );
         if (Number.isFinite(visibleBalance) && visibleBalance > 0) break;
         await new Promise((r) => setTimeout(r, 5_000));
       }
-      console.log(`[SelfCustody] 💰 Signer balance after drip: ${visibleBalance} ${isSolana ? 'SOL' : 'MON'}`);
+      console.log(`[SelfCustody] 💰 Signer balance after drip: ${visibleBalance} ${nativeSymbol}`);
       if (!Number.isFinite(visibleBalance) || visibleBalance <= 0) {
         const dripRef = dripReceipt?.txHash || 'no-drip';
         throw new Error(`${originalMsg} [signer balance still invisible after 60s: ${dripRef}]`);
       }
 
-      // Step 11: Retry the unsponsored broadcast with backoff.
-      // Privy's node may still lag even after we see the balance on the public
-      // RPC — a few spaced retries absorb the lag instead of failing the whole
-      // withdrawal on the first rejection.
+      // Step 9: Retry unsponsored broadcast with backoff
       let retryRes: { txHash: string } | null = null;
       let lastRetryErr: unknown = null;
       for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -2280,31 +2835,29 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
           console.log(`[SelfCustody] 🔄 Retry ${attempt}/3 after ${backoffMs / 1000}s backoff (${params.chain})...`);
           await new Promise((r) => setTimeout(r, backoffMs));
         } else {
-          console.log(
-            `[SelfCustody] 🔄 Retrying unsponsored broadcast after drip confirmed (${params.chain})...`
-          );
+          console.log(`[SelfCustody] 🔄 Retrying unsponsored broadcast after drip confirmed (${params.chain})...`);
         }
         try {
           retryRes = await this.sendCrypto({
             ...params,
-            gasPaymentMode: 'USER_PAYS' // User pays now that wallet has native gas
+            gasPaymentMode: 'USER_PAYS'
           });
           break;
         } catch (retryErr: any) {
           lastRetryErr = retryErr;
           const retryMsg = retryErr?.message || String(retryErr);
-          const stillBalanceErr = /insufficient balance|insufficient funds/i.test(retryMsg);
+          const stillGasErr = classifySweepFailure(retryMsg) === 'GAS';
           console.warn(`[SelfCustody] ⚠️ Unsponsored retry ${attempt}/3 failed: ${retryMsg.slice(0, 200)}`);
-          if (!stillBalanceErr) break; // Non-balance errors won't heal with waiting
+          if (!stillGasErr) break;
         }
       }
       if (!retryRes) {
-        throw new Error(`${originalMsg} [retry after confirmed drip failed: ${(lastRetryErr as any)?.message || lastRetryErr}]`);
+        throw new Error(
+          `${originalMsg} [retry after confirmed drip failed: ${(lastRetryErr as any)?.message || lastRetryErr}]`
+        );
       }
 
-      console.log(
-        `[SelfCustody] ✅ Unsponsored retry succeeded after drip: ${retryRes.txHash.slice(0, 20)}...`
-      );
+      console.log(`[SelfCustody] ✅ Unsponsored retry succeeded after drip: ${retryRes.txHash.slice(0, 20)}...`);
       return { txHash: retryRes.txHash, drip: dripReceipt };
     }
   }
@@ -2312,39 +2865,87 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
   /**
    * Poll the chain until a transaction is confirmed or timeout is reached.
    *
-   * @param txHash   - Transaction hash / signature to poll
-   * @param chain    - 'solana' | 'monad'
-   * @param timeoutMs - How long to poll before giving up (default: 90s)
-   * @returns true if confirmed, false if timed out or failed
+   * - Stellar: polls Horizon `GET ${horizonUrl}/transactions/${txHash}` (with fallback + 15s timeout).
+   * - Solana: polls via `verifyDepositTransaction` at `finalized` commitment.
+   * - EVM: polls receipt via `verifyDepositTransaction`.
+   * - Never bypasses verification in production or for non-0x Stellar hashes.
    */
   async waitForConfirmation(
     txHash: string,
     chain: string,
-    timeoutMs = chain === 'solana' ? 300_000 : 90_000,
+    timeoutMs = this.isSolanaChain(chain) ? 300_000 : 90_000,
     rpcUrl?: string
   ): Promise<boolean> {
     const pollIntervalMs = 5_000;
     const deadline = Date.now() + timeoutMs;
-    const isSolana = chain === 'solana';
+    const isSolana = this.isSolanaChain(chain);
+    const isStellar = this.isStellarChain(chain);
+    const isProd = process.env.NODE_ENV === 'production';
 
-    // Sandbox shortcut: mock hashes always confirm instantly
-    if (
-      (!this.appId || !this.appSecret) ||
-      txHash.startsWith('mock_') ||
-      (isSolana && !txHash.startsWith('0x') && txHash.length < 20) ||
-      (!isSolana && !txHash.startsWith('0x'))
-    ) {
-      console.log(`[SelfCustody] 🧪 Instant confirmation for ${txHash.slice(0, 20)}...`);
+    // Non-production mock-hash shortcut ONLY (never active in production, never bypasses real hashes)
+    if (!isProd && txHash.startsWith('mock_')) {
+      console.log(`[SelfCustody] 🧪 Non-production mock confirmation for ${txHash.slice(0, 20)}...`);
       return true;
     }
 
-    // Small initial delay to let RPC index the transaction (especially on devnet)
+    // ── Stellar: Real Horizon transaction status polling ─────────────────────
+    if (isStellar) {
+      const rawTxHash = txHash.includes(':') ? txHash.split(':')[0] : txHash;
+      const horizonUrls = this.getStellarHorizonUrls(rpcUrl);
+      console.log(
+        `[SelfCustody] ⏳ Waiting for Stellar Horizon confirmation: ${rawTxHash.slice(0, 20)}... (timeout: ${timeoutMs / 1000}s)`
+      );
+
+      while (Date.now() < deadline) {
+        for (const base of horizonUrls) {
+          try {
+            const res = await fetch(`${base}/transactions/${encodeURIComponent(rawTxHash)}`, {
+              headers: { Accept: 'application/json' },
+              signal: AbortSignal.timeout(RPC_TIMEOUT_MS)
+            });
+            if (res.status === 404) {
+              // Not yet indexed on Horizon — continue polling
+              break;
+            }
+            if (!res.ok) {
+              if (res.status === 429 || res.status >= 500) continue;
+              console.warn(`[SelfCustody] Stellar Horizon poll returned HTTP ${res.status} for ${rawTxHash.slice(0, 20)}...`);
+              break;
+            }
+            const data = (await res.json()) as { successful?: boolean; ledger?: number };
+            if (data.successful === true) {
+              console.log(
+                `[SelfCustody] ✅ Confirmed on stellar (ledger ${data.ledger ?? 'unknown'}): ${rawTxHash.slice(0, 20)}...`
+              );
+              return true;
+            }
+            if (data.successful === false) {
+              console.warn(`[SelfCustody] ❌ Stellar tx ${rawTxHash.slice(0, 20)}... failed on-chain.`);
+              return false;
+            }
+          } catch (err) {
+            console.warn(
+              `[SelfCustody] Stellar Horizon polling error on ${base} (will retry):`,
+              err instanceof Error ? err.message : err
+            );
+          }
+        }
+        await new Promise((r) => setTimeout(r, pollIntervalMs));
+      }
+
+      console.warn(`[SelfCustody] ⏰ Stellar confirmation timeout for ${rawTxHash.slice(0, 20)}...`);
+      return false;
+    }
+
+    // Small initial delay to let Solana RPC index the transaction
     if (isSolana) {
       console.log(`[SelfCustody] ⏳ Waiting for RPC to index transaction (initial 3s delay)...`);
       await new Promise((r) => setTimeout(r, 3_000));
     }
 
-    console.log(`[SelfCustody] ⏳ Waiting for confirmation on ${chain}: ${txHash.slice(0, 20)}... (timeout: ${timeoutMs/1000}s)`);
+    console.log(
+      `[SelfCustody] ⏳ Waiting for confirmation on ${chain}: ${txHash.slice(0, 20)}... (timeout: ${timeoutMs / 1000}s)`
+    );
 
     while (Date.now() < deadline) {
       try {
@@ -2353,12 +2954,12 @@ const signerAddrStr = fromAddress || depositWalletId || this.solanaTreasuryAddre
           console.log(`[SelfCustody] ✅ Confirmed on ${chain}: ${txHash.slice(0, 20)}...`);
           return true;
         }
-        // Not confirmed yet, log and continue polling
         if (result.amount !== '0.00' || result.sender) {
-          console.log(`[SelfCustody] ⏳ Tx ${txHash.slice(0, 20)}... found but not confirmed yet (err: ${result.blockNumber ? 'pending' : 'not found'})`);
+          console.log(
+            `[SelfCustody] ⏳ Tx ${txHash.slice(0, 20)}... found but not confirmed yet (${result.blockNumber ? 'pending finality' : 'not found'})`
+          );
         }
       } catch (err) {
-        // Transient RPC error — keep polling
         console.warn(`[SelfCustody] Polling error (will retry):`, err);
       }
       await new Promise((r) => setTimeout(r, pollIntervalMs));

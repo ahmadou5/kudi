@@ -1,7 +1,7 @@
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { API_BASE_URL } from './sdk';
+import { authorizedApiFetch } from './sdk';
 import { useAuthStore } from '../store/auth.store';
 
 // Guard: setNotificationHandler crashes in Expo Go (no native module).
@@ -76,12 +76,8 @@ export async function registerPushToken(userId?: string): Promise<{ success: boo
       }
 
       try {
-        const res = await fetch(`${API_BASE_URL}/api/v1/auth/push-token`, {
+        const res = await authorizedApiFetch('/api/v1/auth/push-token', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${accessToken}`
-          },
           body: JSON.stringify({ token, userId })
         });
         if (!res.ok) {

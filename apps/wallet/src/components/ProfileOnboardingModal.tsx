@@ -323,7 +323,7 @@ export function ProfileOnboardingModal() {
                       Choose your Username
                     </Text>
                     <Text style={[Typography.subhead, styles.subtitleText, { color: palette.textSecondary }]}>
-                      Your unique @handle lets anyone search and send funds to you with zero transaction fees.
+                      Choose a unique @handle to personalize your Kudi profile and identity.
                     </Text>
 
                     <View style={styles.fieldContainer}>

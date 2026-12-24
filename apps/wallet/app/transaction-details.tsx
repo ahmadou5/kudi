@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
+  ActivityIndicator,
   StyleSheet,
   Text,
   View,
@@ -7,6 +8,7 @@ import {
   Linking,
   Pressable,
   ScrollView,
+  Share,
 } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
 import {
@@ -19,6 +21,7 @@ import {
   BadgeAlert,
   BadgeX,
   LifeBuoy,
+  Share2,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import Animated, {
@@ -32,6 +35,7 @@ import { Typography } from '../src/constants/typography';
 import { ChainLogo } from '../src/components/ui/ChainLogo';
 import { CurrencyLogo } from '../src/components/ui/CurrencyLogo';
 import { useChainsStore, findChain } from '../src/store/chains.store';
+import { sdk } from '../src/lib/sdk';
 import { BankLogo } from '../src/components/wallet/BankPickerModal';
 import { NIGERIAN_BANKS } from '../src/constants/banks';
 import { CardBackgroundPattern } from '../src/components/ui/CardBackgroundPattern';
@@ -78,6 +82,7 @@ export default function TransactionDetailsScreen() {
   const chains = useChainsStore((s) => s.chains);
 
   const [copied, setCopied] = useState(false);
+  const [sharingReceipt, setSharingReceipt] = useState(false);
   const copyResetTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reducedMotion = useReducedMotion();
   const explorerScale = useSharedValue(1);
@@ -163,47 +168,96 @@ export default function TransactionDetailsScreen() {
       : '';
   const ref = params.txHash || params.ref || params.id || 'REF_UNKNOWN';
 
-  const chainCfg = !isConvert && !isPayout ? findChain(chains, chain) : undefined;
-  const isMonad =
-    !isConvert &&
-    !isPayout &&
-    (chainCfg?.id === 'monad' || chain.toLowerCase().includes('monad') || tokenSymbol === 'AUSD');
-  const isSolana =
-    !isConvert &&
-    !isPayout &&
-    (chainCfg?.id === 'solana' ||
-      (!chainCfg && (chain.toLowerCase().includes('solana') || tokenSymbol === 'USDC' || subtitle.toLowerCase().includes('solana'))));
-  const resolvedChainId = chainCfg?.id || (isMonad ? 'monad' : isSolana ? 'solana' : '');
-  const hasChainBadge = !isConvert && !isPayout && Boolean(chainCfg || isMonad || isSolana);
+  const chainLookupKey =
+    chain ||
+    (tokenSymbol === 'AUSD'
+      ? 'monad'
+      : subtitle.toLowerCase().includes('stellar')
+        ? 'stellar'
+        : subtitle.toLowerCase().includes('solana')
+          ? 'solana'
+          : '');
+  const chainCfg = !isConvert && !isPayout ? findChain(chains, chainLookupKey) : undefined;
+  const resolvedChainId = chainCfg?.id || '';
+  const hasChainBadge = !isConvert && !isPayout && Boolean(chainCfg);
 
-  let explorerUrl: string | null = null;
-  if (txHash && !isConvert && !isPayout) {
-    if (chainCfg?.explorerTxUrlTemplate) {
-      explorerUrl = chainCfg.explorerTxUrlTemplate.replace('{txHash}', txHash);
-    } else if (isMonad) {
-      explorerUrl = `https://testnet.monadexplorer.com/tx/${txHash}`;
-    } else if (isSolana) {
-      explorerUrl = `https://explorer.solana.com/tx/${txHash}?cluster=devnet`;
-    }
-  }
+  const explorerUrl: string | null =
+    txHash && !isConvert && !isPayout && chainCfg?.explorerTxUrlTemplate
+      ? chainCfg.explorerTxUrlTemplate.replace('{txHash}', txHash)
+      : null;
 
   const explorerLabel = chainCfg
     ? `View on ${chainCfg.explorerName || `${chainCfg.shortName} Explorer`}`
-    : isMonad
-      ? 'View on Monad Explorer'
-      : 'View on Solana Explorer';
+    : 'View on Explorer';
 
   const networkDisplayName = isConvert
     ? 'Instant FX Conversion'
     : chainCfg
       ? chainCfg.name
-      : isMonad
-        ? 'Monad Testnet'
-        : isSolana
-          ? 'Solana Network'
-          : isPayout
-            ? bankName || `${tokenSymbol} Bank Rail`
-            : 'Bank Transfer';
+      : isPayout
+        ? bankName || `${tokenSymbol} Bank Rail`
+        : 'Bank Transfer';
+
+  const handleShareReceipt = async () => {
+    if (sharingReceipt) return;
+    haptics.tap();
+    setSharingReceipt(true);
+
+    const buildFallbackText = () => {
+      const lines = [
+        'Kudi Transaction Receipt',
+        '------------------------',
+        `Type: ${isConvert ? 'Currency Conversion' : title}`,
+        `Amount: ${amount}`,
+        ...(secondaryAmount ? [`Details: ${secondaryAmount}`] : []),
+        `Status: ${status}`,
+        `${isPayout ? 'Rail' : 'Network'}: ${networkDisplayName}`,
+        ...(isConvert
+          ? [`Pair: ${fromAsset} → ${toAsset}`]
+          : [`Asset: ${tokenSymbol}`]),
+        `Date: ${date}`,
+        `Reference: ${ref}`,
+        ...(explorerUrl ? [`Explorer: ${explorerUrl}`] : []),
+      ];
+      return lines.join('\n');
+    };
+
+    try {
+      let receiptText = buildFallbackText();
+      if (ref && ref !== 'REF_UNKNOWN') {
+        try {
+          const html = await sdk.getReceiptHTML(ref);
+          if (typeof html === 'string' && html.trim().startsWith('<')) {
+            const stripped = html
+              .replace(/<style[\s\S]*?<\/style>/gi, '')
+              .replace(/<script[\s\S]*?<\/script>/gi, '')
+              .replace(/<(br|\/p|\/div|\/tr|\/li|\/h[1-6])[^>]*>/gi, '\n')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/&nbsp;/g, ' ')
+              .replace(/&amp;/g, '&')
+              .replace(/&#8358;/g, '₦')
+              .replace(/[ \t]+\n/g, '\n')
+              .replace(/\n{3,}/g, '\n\n')
+              .replace(/[ \t]{2,}/g, ' ')
+              .trim();
+            if (stripped.length > 20) {
+              receiptText = stripped;
+            }
+          }
+        } catch {
+          // Fall back cleanly to structured plain-text receipt
+        }
+      }
+      await Share.share({
+        title: `Kudi Receipt — ${ref}`,
+        message: receiptText,
+      });
+    } catch {
+      // User dismissed share sheet or share unavailable
+    } finally {
+      setSharingReceipt(false);
+    }
+  };
 
   const handleCopyRef = async () => {
     await Clipboard.setStringAsync(ref);
@@ -467,9 +521,36 @@ export default function TransactionDetailsScreen() {
           </View>
         </EnterSection>
 
-        {/* Actions: Optional Block Explorer CTA + Compact Need Help Pill */}
+        {/* Actions: Share Receipt + Optional Block Explorer CTA + Compact Need Help Pill */}
         <EnterSection index={3}>
           <View style={styles.actionsBlock}>
+            <TouchableOpacity
+              onPress={() => void handleShareReceipt()}
+              disabled={sharingReceipt}
+              activeOpacity={0.8}
+              style={[
+                styles.shareReceiptBtn,
+                {
+                  backgroundColor: explorerUrl ? palette.card : palette.text,
+                  borderColor: explorerUrl ? palette.border : palette.text,
+                },
+                sharingReceipt && { opacity: 0.7 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Share transaction receipt"
+            >
+              {sharingReceipt ? (
+                <ActivityIndicator size="small" color={explorerUrl ? palette.text : palette.bg} />
+              ) : (
+                <>
+                  <Share2 size={16} color={explorerUrl ? palette.text : palette.bg} />
+                  <Text style={[styles.t3, { fontSize: 14, color: explorerUrl ? palette.text : palette.bg }]}>
+                    Share Receipt
+                  </Text>
+                </>
+              )}
+            </TouchableOpacity>
+
             {!!explorerUrl && (
               <AnimatedPressable
                 onPress={handleOpenExplorer}
@@ -652,6 +733,15 @@ const styles = StyleSheet.create({
   explorerBtn: {
     height: 52,
     borderRadius: 999,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  shareReceiptBtn: {
+    height: 52,
+    borderRadius: 999,
+    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

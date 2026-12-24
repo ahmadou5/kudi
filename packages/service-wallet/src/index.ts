@@ -5,16 +5,28 @@
  * and custody provider selection following pila's pattern.
  */
 
-import { PrivyClient } from '@kudi/provider-privy';
+import { PrivyClient, type PrivyChainType } from '@kudi/provider-privy';
 import { AlchemyProvider } from '@kudi/provider-alchemy';
 import { SolanaProvider } from '@kudi/provider-solana';
 import { StellarProvider } from '@kudi/provider-stellar';
-import { validateCryptoAddress, formatUSDC, normalizeDecimalAmount } from '@kudi/provider-crypto';
-import { CustodyProvider, CustodyTrack, DepositWallet } from '@kudi/types';
+import {
+  validateChainAddress,
+  normalizeDecimalAmount
+} from '@kudi/provider-crypto';
+import { CustodyTrack } from '@kudi/types';
+
+export class NotSupportedError extends Error {
+  public readonly code = 'NOT_SUPPORTED';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'NotSupportedError';
+  }
+}
 
 export interface WalletConfig {
   userId: string;
-  chain: 'solana' | 'monad' | 'stellar';
+  chain: 'solana' | 'monad' | 'stellar' | string;
   custodyTrack: CustodyTrack;
 }
 
@@ -41,6 +53,32 @@ export interface ChainConfig {
   enabled: boolean;
 }
 
+const SOLANA_DEVNET_RPC = 'https://api.devnet.solana.com';
+const SOLANA_DEVNET_USDC_MINT = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU';
+const MONAD_TESTNET_RPC = 'https://testnet-rpc.monad.xyz';
+const MONAD_TESTNET_AUSD = '0x534b2f3A21130d7a60830c2Df862319e593943A3';
+
+function isProduction(): boolean {
+  return process.env.NODE_ENV === 'production';
+}
+
+function resolveStellarNetwork(): 'testnet' | 'public' {
+  if (process.env.STELLAR_NETWORK === 'public') return 'public';
+  if (process.env.STELLAR_NETWORK === 'testnet') return 'testnet';
+  return isProduction() ? 'public' : 'testnet';
+}
+
+function resolvePrivyChainType(chain: string): PrivyChainType {
+  const normalized = (chain || '').trim().toLowerCase();
+  if (normalized === 'solana' || normalized.startsWith('solana-')) {
+    return 'solana';
+  }
+  if (normalized === 'stellar' || normalized.startsWith('stellar-')) {
+    return 'stellar';
+  }
+  return 'ethereum';
+}
+
 export class WalletService {
   private privyClient: PrivyClient;
   private alchemyProvider: AlchemyProvider;
@@ -48,6 +86,7 @@ export class WalletService {
   private stellarProvider: StellarProvider;
 
   constructor() {
+    const prod = isProduction();
     this.privyClient = new PrivyClient({
       appID: process.env.PRIVY_APP_ID || '',
       appSecret: process.env.PRIVY_APP_SECRET || ''
@@ -57,14 +96,16 @@ export class WalletService {
       gasPolicyId: process.env.ALCHEMY_GAS_POLICY_ID || ''
     });
     this.solanaProvider = new SolanaProvider({
-      usdcMintAddress: process.env.USDC_MINT_ADDRESS || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
-      rpcUrl: process.env.SOLANA_RPC_URL || 'https://api.devnet.solana.com',
+      usdcMintAddress: process.env.USDC_MINT_ADDRESS || (prod ? '' : SOLANA_DEVNET_USDC_MINT),
+      rpcUrl: process.env.SOLANA_RPC_URL || (prod ? '' : SOLANA_DEVNET_RPC),
       rpcUrlFallback: process.env.SOLANA_RPC_URL_FALLBACK
     });
     this.stellarProvider = new StellarProvider({
       gasWalletId: process.env.PRIVY_STELLAR_GAS_WALLET_ID || '',
       gasWalletPubkey: process.env.PRIVY_STELLAR_GAS_WALLET_PUBKEY || '',
-      network: 'testnet'
+      network: resolveStellarNetwork(),
+      horizonUrl: process.env.STELLAR_HORIZON_URL,
+      horizonUrlFallback: process.env.STELLAR_HORIZON_URL_FALLBACK
     });
   }
 
@@ -80,17 +121,21 @@ export class WalletService {
 
     switch (custodyTrack) {
       case CustodyTrack.TRACK_A_SELF_CUSTODY: {
-        const wallet = await this.privyClient.createEmbeddedWallet(
-          chain === 'solana' ? 'solana' : 'ethereum',
-          userId
-        );
-        walletId = wallet.walletId || `wlt_${userId}_${chain}_${Date.now().toString(36)}`;
-        address = wallet.address || walletId;
+        const privyChainType = resolvePrivyChainType(chain);
+        const wallet = await this.privyClient.createEmbeddedWallet(privyChainType, userId);
+        if (!wallet.walletId || !wallet.address) {
+          throw new Error(
+            `[WalletService] Privy did not return a valid walletId/address for chain ${chain}.`
+          );
+        }
+        walletId = wallet.walletId;
+        address = wallet.address;
         break;
       }
       case CustodyTrack.TRACK_B_PARTNER:
-        // Partner custody would call VASP API
-        throw new Error('Partner custody wallet generation not yet implemented');
+        throw new NotSupportedError(
+          'Partner custody (TRACK_B_PARTNER) wallet generation is not supported until VASP partner custody keys are configured.'
+        );
       default:
         throw new Error(`Unsupported custody track: ${custodyTrack}`);
     }
@@ -106,41 +151,74 @@ export class WalletService {
 
   /**
    * Get chain configuration for the specified chain.
+   * Refuses silent devnet/testnet fallbacks when NODE_ENV === 'production'.
    */
   public getChainConfig(chain: 'solana' | 'monad' | 'stellar'): ChainConfig {
+    const prod = isProduction();
+
     switch (chain) {
-      case 'solana':
+      case 'solana': {
+        const rpcUrl = process.env.SOLANA_RPC_URL || (prod ? '' : SOLANA_DEVNET_RPC);
+        const usdcMintAddress =
+          process.env.USDC_MINT_ADDRESS || (prod ? '' : SOLANA_DEVNET_USDC_MINT);
+        if (prod && (!rpcUrl || !usdcMintAddress)) {
+          throw new Error(
+            '[WalletService] SOLANA_RPC_URL and USDC_MINT_ADDRESS must be explicitly configured in production.'
+          );
+        }
         return {
-          id: 'solana-devnet',
-          name: 'Solana Devnet',
+          id: prod ? 'solana' : 'solana-devnet',
+          name: prod ? 'Solana Mainnet' : 'Solana Devnet',
           type: 'solana',
-          rpcUrl: process.env.SOLANA_RPC_URL || 'https://api.devnet.solana.com',
-          usdcMintAddress: process.env.USDC_MINT_ADDRESS || '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
+          rpcUrl,
+          rpcUrlFallback: process.env.SOLANA_RPC_URL_FALLBACK,
+          usdcMintAddress,
           tokenSymbol: 'USDC',
           tokenDecimals: 6,
           confirmationThreshold: 1,
           enabled: true
         };
-      case 'monad':
+      }
+      case 'monad': {
+        const rpcUrl = process.env.MONAD_RPC_URL || (prod ? '' : MONAD_TESTNET_RPC);
+        const tokenAddress = process.env.AUSD_TOKEN_ADDRESS || (prod ? '' : MONAD_TESTNET_AUSD);
+        if (prod && (!rpcUrl || !tokenAddress)) {
+          throw new Error(
+            '[WalletService] MONAD_RPC_URL and AUSD_TOKEN_ADDRESS must be explicitly configured in production.'
+          );
+        }
         return {
-          id: 'monad-testnet',
-          name: 'Monad Testnet',
+          id: prod ? 'monad' : 'monad-testnet',
+          name: prod ? 'Monad Mainnet' : 'Monad Testnet',
           type: 'evm',
-          rpcUrl: process.env.MONAD_RPC_URL || 'https://testnet-rpc.monad.xyz',
-          tokenAddress: process.env.AUSD_TOKEN_ADDRESS || '0x534b2f3A21130d7a60830c2Df862319e593943A3',
+          rpcUrl,
+          rpcUrlFallback: process.env.MONAD_RPC_URL_FALLBACK,
+          tokenAddress,
           tokenSymbol: 'AUSD',
           tokenDecimals: 6,
           confirmationThreshold: 1,
           enabled: true
         };
-      case 'stellar':
+      }
+      case 'stellar': {
+        const network = resolveStellarNetwork();
         return {
-          id: 'stellar-testnet',
-          name: 'Stellar Testnet',
+          id: network === 'public' ? 'stellar' : 'stellar-testnet',
+          name: network === 'public' ? 'Stellar Public' : 'Stellar Testnet',
           type: 'stellar',
-          network: 'testnet',
+          rpcUrl:
+            process.env.STELLAR_HORIZON_URL ||
+            (network === 'public'
+              ? 'https://horizon.stellar.org'
+              : 'https://horizon-testnet.stellar.org'),
+          rpcUrlFallback: process.env.STELLAR_HORIZON_URL_FALLBACK,
+          network,
+          tokenSymbol: 'USDC',
+          tokenDecimals: 7,
+          confirmationThreshold: 1,
           enabled: true
         };
+      }
       default:
         throw new Error(`Unsupported chain: ${chain}`);
     }
@@ -149,13 +227,20 @@ export class WalletService {
   /**
    * Select the appropriate custody provider based on track and chain.
    */
-  public selectProvider(track: CustodyTrack, chain: 'solana' | 'monad' | 'stellar'): PrivyClient | AlchemyProvider | SolanaProvider | StellarProvider {
+  public selectProvider(
+    track: CustodyTrack,
+    chain: 'solana' | 'monad' | 'stellar'
+  ): PrivyClient | AlchemyProvider | SolanaProvider | StellarProvider {
     switch (track) {
       case CustodyTrack.TRACK_A_SELF_CUSTODY:
+        if (chain === 'solana') return this.solanaProvider;
+        if (chain === 'stellar') return this.stellarProvider;
+        if (chain === 'monad') return this.alchemyProvider;
         return this.privyClient;
       case CustodyTrack.TRACK_B_PARTNER:
-        // Return partner provider
-        throw new Error('Partner provider not yet implemented');
+        throw new NotSupportedError(
+          'Partner custody (TRACK_B_PARTNER) provider selection is not supported until VASP partner custody keys are configured.'
+        );
       default:
         throw new Error(`Unsupported custody track: ${track}`);
     }
@@ -169,9 +254,10 @@ export class WalletService {
   }
 
   /**
-   * Validate a crypto address for the specified chain.
+   * Validate a crypto address for any chain slug using @kudi/chains-core's
+   * authoritative validator (Solana, Stellar, and all EVM slugs).
    */
-  public validateAddress(address: string, chain: 'solana' | 'monad' | 'stellar'): boolean {
-    return validateCryptoAddress(address, chain);
+  public validateAddress(address: string, chain: string): boolean {
+    return validateChainAddress(address, chain);
   }
 }

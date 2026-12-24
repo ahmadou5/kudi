@@ -1,8 +1,28 @@
 import React from 'react';
-import { Image, StyleSheet, View } from 'react-native';
+import { Image, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, G, Line, Path, Rect } from 'react-native-svg';
 
-export type CurrencyCode = 'NGN' | 'USD' | 'EUR' | 'GBP' | 'USDC' | 'USDT' | 'AUSD';
+export type CurrencyCode =
+  | 'NGN'
+  | 'USD'
+  | 'EUR'
+  | 'GBP'
+  | 'JPY'
+  | 'CAD'
+  | 'CHF'
+  | 'AUD'
+  | 'CNY'
+  | 'USDC'
+  | 'USDT'
+  | 'AUSD';
+
+const FALLBACK_CURRENCY_BADGES: Record<string, { symbol: string; bg: string; fg: string }> = {
+  JPY: { symbol: '¥', bg: '#BC002D', fg: '#FFFFFF' },
+  CAD: { symbol: 'C$', bg: '#D80621', fg: '#FFFFFF' },
+  CHF: { symbol: 'Fr', bg: '#DA291C', fg: '#FFFFFF' },
+  AUD: { symbol: 'A$', bg: '#012169', fg: '#FFFFFF' },
+  CNY: { symbol: '¥', bg: '#DE2910', fg: '#FFDE00' },
+};
 
 interface CurrencyLogoProps {
   currency: CurrencyCode | string;
@@ -162,9 +182,35 @@ export const CurrencyLogo: React.FC<CurrencyLogoProps> = ({
     );
   }
 
+  const badge = FALLBACK_CURRENCY_BADGES[code];
+  const label = badge?.symbol || code.slice(0, 3) || '?';
+  const fontSize = Math.max(9, Math.round(size * (label.length > 2 ? 0.28 : label.length === 2 ? 0.36 : 0.46)));
+
   return (
-    <View style={[styles.wrap, { width: size, height: size, borderRadius: size / 2, borderColor: ringColor }]}>
-      <Image source={USDC_LOGO} style={{ width: size, height: size, borderRadius: size / 2 }} resizeMode="cover" />
+    <View
+      style={[
+        styles.wrap,
+        {
+          width: size,
+          height: size,
+          borderRadius: size / 2,
+          borderColor: ringColor,
+          backgroundColor: badge?.bg || '#334155',
+        },
+      ]}
+    >
+      <Text
+        style={{
+          color: badge?.fg || '#FFFFFF',
+          fontSize,
+          fontWeight: '700',
+          includeFontPadding: false,
+          textAlign: 'center',
+        }}
+        numberOfLines={1}
+      >
+        {label}
+      </Text>
     </View>
   );
 };

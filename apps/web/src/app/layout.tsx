@@ -4,6 +4,7 @@ import './globals.css';
 import { MotionProvider } from '@/components/motion-primitives';
 import { ThemeProvider } from '@/components/theme-provider';
 import { Analytics } from '@vercel/analytics/next';
+import { SITE_URL } from '@/lib/site-config';
 
 const spaceMono = Space_Mono({
   subsets: ['latin'],
@@ -13,8 +14,6 @@ const spaceMono = Space_Mono({
   fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
 });
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://kudi.app';
-
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
@@ -22,7 +21,7 @@ export const metadata: Metadata = {
     template: '%s | Kudi',
   },
   description:
-    'Deposit USDC or AUSD across Solana, Monad, and Stellar and pay any of 284 Nigerian bank accounts in seconds at live P2P rates. Download the Kudi Android APK.',
+    'Deposit USDC or AUSD across Solana, Monad, and Stellar and pay any of 284+ Nigerian bank accounts in seconds at live P2P rates.',
   alternates: {
     canonical: '/',
   },
@@ -31,14 +30,14 @@ export const metadata: Metadata = {
     siteName: 'Kudi',
     title: 'Kudi — Hold Stablecoins. Spend Naira to Any Bank.',
     description:
-      'Deposit Solana USDC or Monad AUSD and pay any of 284 Nigerian bank accounts in seconds at live P2P rates.',
+      'Deposit USDC or AUSD across Solana, Monad, and Stellar and pay any of 284+ Nigerian bank accounts in seconds at live P2P rates.',
     url: SITE_URL,
   },
   twitter: {
     card: 'summary_large_image',
     title: 'Kudi — Hold Stablecoins. Spend Naira to Any Bank.',
     description:
-      'Deposit Solana USDC or Monad AUSD and pay any of 284 Nigerian bank accounts in seconds at live P2P rates.',
+      'Deposit USDC or AUSD across Solana, Monad, and Stellar and pay any of 284+ Nigerian bank accounts in seconds at live P2P rates.',
   },
   icons: {
     icon: '/logos/kudi-icon.png',

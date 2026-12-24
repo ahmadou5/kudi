@@ -83,12 +83,28 @@ export function validateCryptoAddress(address: string, chain: string): boolean {
   if (!chain || typeof chain !== 'string') return false;
   const normalizedChain = chain.trim().toLowerCase();
   if (!normalizedChain) return false;
-  if (normalizedChain === 'solana' || normalizedChain.startsWith('solana-')) {
+  if (
+    normalizedChain === 'solana' ||
+    normalizedChain.startsWith('solana-') ||
+    normalizedChain.startsWith('solana_')
+  ) {
     return validateSolanaAddress(address);
   }
-  if (normalizedChain === 'stellar' || normalizedChain.startsWith('stellar-')) {
+  if (
+    normalizedChain === 'stellar' ||
+    normalizedChain.startsWith('stellar-') ||
+    normalizedChain.startsWith('stellar_')
+  ) {
     return validateStellarAddress(address);
   }
   // All other configured chains (monad, monad-testnet, base, polygon, arbitrum, optimism, ethereum, evm, etc.) are EVM
   return validateEVMAddress(address);
+}
+
+/**
+ * Alias for validateCryptoAddress — canonical chain-aware address validator
+ * consumed by @kudi/provider-crypto and downstream services.
+ */
+export function validateChainAddress(address: string, chain: string): boolean {
+  return validateCryptoAddress(address, chain);
 }

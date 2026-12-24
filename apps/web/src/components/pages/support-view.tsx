@@ -26,6 +26,7 @@ import {
   ScrollReveal,
 } from '@/components/motion-primitives';
 import { SiteFooter, SiteHeader } from '@/components/site-chrome';
+import { API_BASE_URL } from '@/lib/site-config';
 
 type TopicId = 'all' | 'getting-started' | 'deposits' | 'payouts' | 'rates' | 'kyc' | 'security';
 
@@ -77,7 +78,7 @@ const TOPICS: Topic[] = [
   {
     id: 'security',
     title: 'Security & Recovery',
-    description: 'Self-custody wallet protection, biometric lock, and avoiding phishing scams.',
+    description: 'Wallet architecture, biometric lock, transaction PIN safety, and avoiding phishing scams.',
     Icon: ShieldCheck,
   },
 ];
@@ -88,7 +89,7 @@ const ARTICLES: HelpArticle[] = [
     topic: 'getting-started',
     question: 'How do I install the Kudi Android APK?',
     answer:
-      'Visit the Download page and tap "Download Android APK" to save kudi-android.apk. Open the downloaded file from your notifications, enable "Install unknown apps" for your browser if Android prompts you, and launch Kudi.',
+      'Visit the Download page for the latest signed Android release or early access link. Once you download kudi-android.apk, open it from your notifications, enable "Install unknown apps" for your browser if prompted, and launch Kudi.',
   },
   {
     id: 'supported-chains',
@@ -109,7 +110,7 @@ const ARTICLES: HelpArticle[] = [
     topic: 'payouts',
     question: 'How long does a Naira bank payout take?',
     answer:
-      'Most transfers settle via NIBSS Instant Payment (NIP) in under 10 seconds. If our primary payout rail (Bachs VA) experiences bank-side latency, Kudi automatically fails over to Squad GTCO or safely reverses your balance.',
+      'Most transfers settle via NIBSS Instant Payment (NIP) in under 10 seconds. Kudi routes payouts across regulated settlement partners (such as Bachs VA, Squad GTCO, and Monnify) with automatic failover and balance reversal safety.',
   },
   {
     id: 'wrong-account',
@@ -130,14 +131,14 @@ const ARTICLES: HelpArticle[] = [
     topic: 'kyc',
     question: 'What are the KYC tiers and daily payout limits?',
     answer:
-      'Completing BVN or NIN verification with a quick selfie via our hosted compliance providers (Dojah or Sumsub) typically takes under 60 seconds and unlocks Tier 2 daily payout limits up to ₦10,000,000.',
+      'Tier 1 supports daily payouts up to ₦100,000. Completing BVN or NIN verification with a quick liveness check via our hosted compliance providers (Dojah or Sumsub) typically takes under 60 seconds and unlocks Tier 2 daily payout limits up to ₦5,000,000 (₦2,000,000 per transaction).',
   },
   {
-    id: 'self-custody',
+    id: 'wallet-custody',
     topic: 'security',
-    question: 'Who controls the funds in my Kudi wallet?',
+    question: 'How are deposits and wallets secured in Kudi?',
     answer:
-      'Your wallet is self-custodial. Kudi support will never ask for your recovery phrase, private keys, wallet PIN, or email OTP. If anyone asks for these on Telegram, X, or WhatsApp, it is a scam.',
+      'Kudi uses Privy embedded authentication for your wallet interface and Privy server-managed sweep wallets (Track A) with automated gas sponsorship to credit your unified balance across chains. Kudi support will never ask for your wallet PIN, email OTP, or external wallet recovery phrase — anyone asking on Telegram, X, or WhatsApp is a scammer.',
   },
 ];
 
@@ -172,8 +173,7 @@ export function SupportView() {
     setFormError('');
     setSubmitting(true);
     try {
-      const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'https://api.usekudi.fun').replace(/\/+$/, '');
-      const res = await fetch(`${apiBase}/api/v1/support/public/tickets`, {
+      const res = await fetch(`${API_BASE_URL}/api/v1/support/public/tickets`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

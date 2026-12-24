@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Menu, Moon, Sun, X } from 'lucide-react';
 import { useTheme } from './theme-provider';
-import { ApkDownloadButton, ApkDownloadModal } from './apk-download';
+import { APK_CONFIG, ApkDownloadButton, ApkDownloadModal } from './apk-download';
 import { KudiLogoMark } from './kudi-logo-pattern';
 import { ScrollProgressBar, SPRING_CRITICALLY_DAMPED } from './motion-primitives';
 
@@ -89,7 +89,7 @@ export function SiteHeader({ onOpenApk }: { onOpenApk?: () => void }) {
             <ApkDownloadButton
               onOpen={openModal}
               size="sm"
-              label="Get APK"
+              label={APK_CONFIG.isApkAvailable ? 'Get APK' : 'Early Access'}
               className="hidden sm:inline-flex"
             />
 
@@ -146,7 +146,7 @@ export function SiteHeader({ onOpenApk }: { onOpenApk?: () => void }) {
                       openModal();
                     }}
                     size="md"
-                    label="Download Android APK"
+                    label={APK_CONFIG.isApkAvailable ? 'Download Android APK' : 'Request Early Access'}
                     className="w-full"
                   />
                 </div>
@@ -166,7 +166,9 @@ export function SiteHeader({ onOpenApk }: { onOpenApk?: () => void }) {
   );
 }
 
-export function SiteFooter() {
+export function SiteFooter({ supportedBanksCount = 284 }: { supportedBanksCount?: number }) {
+  const banksCount = supportedBanksCount > 0 ? supportedBanksCount : 284;
+
   return (
     <footer className="border-t border-border bg-surface">
       <div className="mx-auto max-w-6xl px-5 sm:px-8 py-12">
@@ -180,8 +182,8 @@ export function SiteFooter() {
               <span className="text-sm font-bold text-foreground">Kudi</span>
             </Link>
             <p className="max-w-xs text-xs text-muted-foreground leading-relaxed">
-              Self-custodial stablecoin wallet built for instant Naira bank payouts across 284
-              Nigerian NIP banks.
+              Multi-chain stablecoin wallet built for instant Naira bank payouts across{' '}
+              {banksCount}+ Nigerian NIP banks.
             </p>
           </div>
 
@@ -284,4 +286,3 @@ export function SiteFooter() {
     </footer>
   );
 }
-

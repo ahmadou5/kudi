@@ -1,7 +1,9 @@
 import '../src/lib/polyfills';
 import React, { useEffect } from 'react';
 import { View, AppState } from 'react-native';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from '../src/lib/queryClient';
+import { useWalletRealtimeSync } from '../src/hooks/useKudiWallet';
 import { ThemeProvider } from '@react-navigation/native';
 import { Stack, router, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
@@ -33,9 +35,13 @@ configureReanimatedLogger({
 // Prevent splash screen from auto-hiding until fonts are loaded (Percel pattern)
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-const queryClient = new QueryClient();
 const PRIVY_APP_ID = process.env.EXPO_PUBLIC_PRIVY_APP_ID || 'cmtmzjobd00t30dl1qgujdr3q';
 const PRIVY_CLIENT_ID = process.env.EXPO_PUBLIC_PRIVY_CLIENT_ID || 'client-WY6d6pUg2dkvrS463vs1KCs3xcRyhb5D1N5o69okqGpzq';
+
+function WalletRealtimeBootstrap() {
+  useWalletRealtimeSync();
+  return null;
+}
 
 const TAB_ROUTES = new Set([
   '/(tabs)',
@@ -181,6 +187,7 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <PrivyProvider appId={PRIVY_APP_ID} clientId={PRIVY_CLIENT_ID}>
           <QueryClientProvider client={queryClient}>
+            <WalletRealtimeBootstrap />
             <ThemeProvider value={buildNavigationTheme(palette)}>
               <AppModalProvider>
                 <StatusBar style={isLight(palette.bg) ? 'dark' : 'light'} />

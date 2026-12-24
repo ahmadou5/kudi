@@ -1,230 +1,137 @@
-import React, { useState } from 'react';
-import {
-  StyleSheet,
-  Text,
-  View,
-  TouchableOpacity,
-  TextInput,
-  ScrollView,
-  Alert,
-  ActivityIndicator,
-  KeyboardAvoidingView,
-  Platform,
-  Image
-} from 'react-native';
+import React from 'react';
+import { StyleSheet, Text, View, Pressable } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ArrowLeft } from 'lucide-react-native';
-import { useAppPalette } from '../../src/lib/theme';
+import { ArrowLeft, Smartphone } from 'lucide-react-native';
+import { useAppPalette, hexToRgba } from '../../src/lib/theme';
 import { Typography } from '../../src/constants/typography';
-import { useAuthStore } from '../../src/store/auth.store';
-import { sdk } from '../../src/lib/sdk';
-import { AppModal, useAppModal } from '../../src/components/ui/AppModal';
+import { Spacing } from '../../src/constants/spacing';
 import { EnterSection } from '../../src/lib/animations';
 import { haptics } from '../../src/lib/haptics';
-
-const NETWORKS = [
-  { id: 'MTN', name: 'MTN Nigeria', logo: require('../../assets/logos/mtn.png') },
-  { id: 'AIRTEL', name: 'Airtel', logo: require('../../assets/logos/airtel.png') },
-  { id: 'GLO', name: 'Glo Mobile', logo: require('../../assets/logos/glo.png') },
-  { id: '9MOBILE', name: '9mobile', logo: require('../../assets/logos/9mobile.png') }
-];
 
 export default function AirtimeBillScreen() {
   const palette = useAppPalette();
   const insets = useSafeAreaInsets();
-  const user = useAuthStore(s => s.user);
-  const modal = useAppModal();
-
-  const [selectedNetwork, setSelectedNetwork] = useState('MTN');
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [amountNGN, setAmountNGN] = useState('1000');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const handlePurchase = async () => {
-    haptics.tap();
-    if (!phoneNumber || phoneNumber.length < 10) {
-      modal.alert('Invalid Phone Number', 'Please enter a valid recipient phone number.', 'warning');
-      return;
-    }
-    const amount = parseFloat(amountNGN);
-    if (!amount || amount < 100) {
-      modal.alert('Invalid Amount', 'Minimum airtime purchase is ₦100 NGN.', 'warning');
-      return;
-    }
-    if (!user?.id) {
-      modal.alert('Authentication Required', 'Please log in to purchase airtime.', 'error');
-      return;
-    }
-
-    setIsSubmitting(true);
-    try {
-      const res = await sdk.payBill({
-        userId: user.id,
-        billType: 'AIRTIME',
-        billerName: selectedNetwork,
-        recipientIdentifier: phoneNumber,
-        amountNGN: amount
-      });
-
-      setIsSubmitting(false);
-      if (res && res.success) {
-        modal.show({
-          title: 'Airtime Sent! 📱⚡',
-          description: `Successfully recharged ₦${amount.toLocaleString()} NGN airtime to ${phoneNumber} (${selectedNetwork}).`,
-          type: 'success',
-          primaryText: 'Done',
-          onPrimaryPress: () => {
-            modal.hide();
-            router.replace('/(tabs)');
-          }
-        });
-      } else {
-        const errorMsg = res?.error?.message || res?.message || 'Bill payment failed';
-        modal.alert('Purchase Failed', errorMsg, 'error');
-      }
-    } catch (err: any) {
-      setIsSubmitting(false);
-      modal.alert('Connection Error', err?.message || 'Could not process airtime purchase.', 'error');
-    }
-  };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
-      <ScrollView
-        style={[styles.container, { backgroundColor: palette.bg }]}
-        contentContainerStyle={{
-          paddingHorizontal: 20,
-          paddingTop: Math.max(insets.top + 12, 40),
-          paddingBottom: insets.bottom + 40
-        }}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-      {/* Header */}
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: palette.bg,
+          paddingTop: Math.max(insets.top + 12, 24),
+          paddingBottom: Math.max(insets.bottom + 24, 32),
+        },
+      ]}
+    >
       <View style={styles.header}>
-        <TouchableOpacity onPress={() => { haptics.tap(); router.back(); }} style={styles.backBtn}>
-          <ArrowLeft size={24} color={palette.text} />
-        </TouchableOpacity>
-        <Text style={[Typography.title2, { color: palette.text }]}>Buy Airtime</Text>
+        <Pressable
+          onPress={() => {
+            haptics.tap();
+            router.back();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          hitSlop={12}
+          style={({ pressed }) => [
+            styles.backBtn,
+            { backgroundColor: palette.card, borderColor: palette.border },
+            pressed && { opacity: 0.65 },
+          ]}
+        >
+          <ArrowLeft size={20} color={palette.text} />
+        </Pressable>
+        <Text style={[Typography.title2, { color: palette.text }]}>Bills & Airtime</Text>
       </View>
 
-      <EnterSection index={0}>
-        <Text style={[Typography.body, { color: palette.textSecondary, marginTop: 8 }]}>
-          Instantly top up mobile credit for any network in Nigeria using your USDC balance.
-        </Text>
-      </EnterSection>
+      <View style={styles.center}>
+        <EnterSection index={0}>
+          <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
+            <View style={[styles.iconWrap, { backgroundColor: hexToRgba(palette.primary, 0.14) }]}>
+              <Smartphone size={32} color={palette.primary} />
+            </View>
+            <View style={[styles.badge, { backgroundColor: hexToRgba(palette.warning, 0.14) }]}>
+              <Text style={[Typography.caption, { color: palette.warning, letterSpacing: 1 }]}>
+                COMING SOON
+              </Text>
+            </View>
+            <Text style={[Typography.title2, { color: palette.text, textAlign: 'center' }]}>
+              Bills & Airtime Coming Soon
+            </Text>
+            <Text style={[Typography.body, { color: palette.textSecondary, textAlign: 'center', lineHeight: 21 }]}>
+              Airtime, mobile data, and utility bill payments are launching in an upcoming release. In the meantime, you can send NGN instantly to any Nigerian bank account.
+            </Text>
 
-      {/* Network Picker */}
-      <EnterSection index={1}>
-        <View style={{ marginTop: 24 }}>
-          <Text style={[Typography.bodyBold, { color: palette.text, marginBottom: 12 }]}>Select Network</Text>
-          <View style={styles.networkGrid}>
-            {NETWORKS.map(net => {
-              const isSelected = selectedNetwork === net.id;
-              return (
-                <TouchableOpacity
-                  key={net.id}
-                  onPress={() => { haptics.tap(); setSelectedNetwork(net.id); }}
-                  style={[
-                    styles.networkCard,
-                    {
-                      backgroundColor: isSelected ? palette.card : 'transparent',
-                      borderColor: isSelected ? palette.text : palette.border
-                    }
-                  ]}
-                  activeOpacity={0.7}
-                >
-                  <Image source={net.logo} style={styles.logoImage} resizeMode="contain" />
-                  <Text style={[Typography.caption, { color: palette.text }]}>{net.id}</Text>
-
-                </TouchableOpacity>
-              );
-            })}
+            <Pressable
+              onPress={() => {
+                haptics.tap();
+                router.replace('/(tabs)');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Back to Home"
+              style={({ pressed }) => [
+                styles.ctaBtn,
+                { backgroundColor: palette.text },
+                pressed && { opacity: 0.85 },
+              ]}
+            >
+              <Text style={[Typography.bodyBold, { color: palette.bg }]}>Back to Home</Text>
+            </Pressable>
           </View>
-        </View>
-      </EnterSection>
-
-      {/* Input Fields */}
-      <EnterSection index={2}>
-        <View style={{ gap: 16, marginTop: 24 }}>
-          <View>
-            <Text style={[Typography.caption, { color: palette.textSecondary, marginBottom: 6 }]}>Mobile Number</Text>
-            <TextInput
-              placeholder="e.g. 08031234567"
-              placeholderTextColor={palette.textSecondary}
-              value={phoneNumber}
-              onChangeText={setPhoneNumber}
-              keyboardType="phone-pad"
-              style={[styles.input, { backgroundColor: palette.card, color: palette.text, borderColor: palette.border }]}
-            />
-          </View>
-
-          <View>
-            <Text style={[Typography.caption, { color: palette.textSecondary, marginBottom: 6 }]}>Amount (NGN)</Text>
-            <TextInput
-              placeholder="1000"
-              placeholderTextColor={palette.textSecondary}
-              value={amountNGN}
-              onChangeText={setAmountNGN}
-              keyboardType="number-pad"
-              style={[styles.input, { backgroundColor: palette.card, color: palette.text, borderColor: palette.border }]}
-            />
-          </View>
-
-          {/* Quick Amount Chips */}
-          <View style={styles.chipRow}>
-            {['500', '1000', '2000', '5000'].map(val => (
-              <TouchableOpacity
-                key={val}
-                onPress={() => { haptics.tap(); setAmountNGN(val); }}
-                style={[styles.chip, { backgroundColor: palette.card, borderColor: palette.border }]}
-              >
-                <Text style={[Typography.caption, { color: palette.text }]}>₦{val}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-      </EnterSection>
-
-      {/* Pay Button */}
-      <EnterSection index={3}>
-        <TouchableOpacity
-          onPress={handlePurchase}
-          disabled={isSubmitting}
-          style={[styles.submitBtn, { backgroundColor: palette.text, marginTop: 32 }]}
-          activeOpacity={0.8}
-        >
-          {isSubmitting ? (
-            <ActivityIndicator color={palette.bg} />
-          ) : (
-            <Text style={[Typography.bodyBold, { color: palette.bg }]}>Purchase Airtime</Text>
-          )}
-        </TouchableOpacity>
-      </EnterSection>
-      <AppModal config={modal.config} onClose={modal.hide} />
-    </ScrollView>
-  </KeyboardAvoidingView>
+        </EnterSection>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  backBtn: { padding: 4 },
-  networkGrid: { flexDirection: 'row', gap: 10 },
-  networkCard: {
+  container: {
     flex: 1,
-    height: 72,
-    borderRadius: 16,
+    paddingHorizontal: Spacing.md,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4
   },
-  logoImage: { width: 32, height: 32, borderRadius: 8 },
-  input: { height: 52, borderRadius: 12, borderWidth: 1, paddingHorizontal: 16, fontSize: 16 },
-  chipRow: { flexDirection: 'row', gap: 8 },
-  chip: { flex: 1, height: 38, borderRadius: 19, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  submitBtn: { height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center' }
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  card: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 24,
+    alignItems: 'center',
+    gap: 12,
+  },
+  iconWrap: {
+    width: 68,
+    height: 68,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  badge: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  ctaBtn: {
+    marginTop: 8,
+    width: '100%',
+    height: 50,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
 });

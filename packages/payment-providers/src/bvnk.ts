@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import {
   GlobalFiatCurrency,
   GlobalFiatProvider,
@@ -7,12 +8,62 @@ import {
   GlobalVirtualAccountDetails,
   GlobalVirtualAccountRequest,
 } from '@kudi/types';
+import { PROVIDER_REQUEST_TIMEOUT_MS, isRealCredential } from './bankCodes';
 
-const BVNK_DEFAULT_BASE_URL = 'https://api.sandbox.bvnk.com';
+const BVNK_BASE_URL_LIVE = 'https://api.bvnk.com';
+const BVNK_BASE_URL_SANDBOX = 'https://api.sandbox.bvnk.com';
+
+const BVNK_SUCCESS_STATUSES = new Set(['COMPLETE', 'COMPLETED', 'PAID', 'SETTLED', 'SUCCESS']);
+const BVNK_FAILED_STATUSES = new Set([
+  'FAILED',
+  'REJECTED',
+  'CANCELLED',
+  'CANCELED',
+  'EXPIRED',
+  'RETURNED',
+]);
+
+export interface HawkHeaderParams {
+  id: string;
+  secret: string;
+  method: string;
+  url: string;
+  ts?: string;
+  nonce?: string;
+}
+
+/**
+ * Builds an RFC-compliant Hawk v1 HMAC-SHA256 Authorization header:
+ * `Authorization: Hawk id="...", ts="...", nonce="...", mac="..."`
+ * computed over the normalized payload string:
+ * `hawk.1.header\n<ts>\n<nonce>\n<METHOD>\n<path>\n<host>\n<port>\n\n\n`
+ */
+export function buildHawkAuthHeader(params: HawkHeaderParams): string {
+  const parsed = new URL(params.url);
+  const ts = params.ts ?? Math.floor(Date.now() / 1000).toString();
+  const nonce = params.nonce ?? randomBytes(8).toString('hex');
+  const method = params.method.toUpperCase();
+  const resource = `${parsed.pathname}${parsed.search}`;
+  const host = parsed.hostname.toLowerCase();
+  const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+
+  const normalized = `hawk.1.header\n${ts}\n${nonce}\n${method}\n${resource}\n${host}\n${port}\n\n\n`;
+  const mac = createHmac('sha256', params.secret).update(normalized, 'utf8').digest('base64');
+
+  return `Hawk id="${params.id}", ts="${ts}", nonce="${nonce}", mac="${mac}"`;
+}
+
+export function mapBvnkStatus(rawStatus: unknown): 'success' | 'failed' | 'pending' {
+  const normalized = String(rawStatus ?? '').trim().toUpperCase();
+  if (BVNK_SUCCESS_STATUSES.has(normalized)) return 'success';
+  if (BVNK_FAILED_STATUSES.has(normalized)) return 'failed';
+  return 'pending';
+}
 
 /**
  * BVNK Global Fiat & Stablecoin Provider
  * Supports USD (ACH / Wire), GBP (Faster Payments), and EUR (SEPA).
+ * Uses Hawk HMAC-SHA256 request authentication.
  * Docs: https://docs.bvnk.com
  */
 export class BvnkProvider implements GlobalFiatProvider {
@@ -23,37 +74,51 @@ export class BvnkProvider implements GlobalFiatProvider {
   private readonly apiKey: string;
   private readonly apiSecret: string;
   private readonly baseUrl: string;
+  private readonly merchantId: string;
 
-  constructor(apiKey?: string, apiSecret?: string, baseUrl?: string) {
+  constructor(apiKey?: string, apiSecret?: string, baseUrl?: string, merchantId?: string) {
     this.apiKey = (apiKey || process.env.BVNK_API_KEY || '').trim();
     this.apiSecret = (apiSecret || process.env.BVNK_API_SECRET || '').trim();
-    this.baseUrl = (baseUrl || process.env.BVNK_BASE_URL || BVNK_DEFAULT_BASE_URL).replace(/\/$/, '');
+    this.merchantId = (merchantId || process.env.BVNK_MERCHANT_ID || '').trim();
+    const defaultBaseUrl =
+      process.env.NODE_ENV === 'production' ? BVNK_BASE_URL_LIVE : BVNK_BASE_URL_SANDBOX;
+    this.baseUrl = (baseUrl || process.env.BVNK_BASE_URL || defaultBaseUrl).replace(/\/$/, '');
   }
 
   public isConfigured(): boolean {
-    return this.apiKey.length > 0;
+    return isRealCredential(this.apiKey) && isRealCredential(this.apiSecret);
+  }
+
+  public getBaseUrl(): string {
+    return this.baseUrl;
   }
 
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     if (!this.isConfigured()) {
-      throw new Error('BVNK API key (BVNK_API_KEY) is not configured.');
+      throw new Error('BVNK credentials (BVNK_API_KEY / BVNK_API_SECRET) are not configured.');
     }
 
+    const fullUrl = `${this.baseUrl}${path}`;
+    const authorization = buildHawkAuthHeader({
+      id: this.apiKey,
+      secret: this.apiSecret,
+      method,
+      url: fullUrl,
+    });
+
     const headers: Record<string, string> = {
-      Authorization: `Hawk id="${this.apiKey}"`,
-      'X-Api-Key': this.apiKey,
+      Authorization: authorization,
       'Content-Type': 'application/json',
       Accept: 'application/json',
     };
-    if (this.apiSecret) {
-      headers['X-Api-Secret'] = this.apiSecret;
-    }
 
-    const res = await fetch(`${this.baseUrl}${path}`, {
+    const res = await fetch(fullUrl, {
       method,
       headers,
-      body: body ? JSON.stringify(body) : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(PROVIDER_REQUEST_TIMEOUT_MS),
     });
+
     const json = (await res.json().catch(() => ({}))) as any;
     if (!res.ok) {
       throw new Error(json?.message || json?.error || `BVNK HTTP ${res.status}`);
@@ -61,15 +126,22 @@ export class BvnkProvider implements GlobalFiatProvider {
     return json as T;
   }
 
-  public async provisionVirtualAccount(req: GlobalVirtualAccountRequest): Promise<GlobalVirtualAccountDetails> {
-    const data = await this.request<any>('POST', '/api/v2/channel', {
-      currency: req.currency,
+  public async provisionVirtualAccount(
+    req: GlobalVirtualAccountRequest
+  ): Promise<GlobalVirtualAccountDetails> {
+    const channelPayload: Record<string, unknown> = {
+      ...(this.merchantId ? { merchantId: this.merchantId } : {}),
+      payCurrency: req.currency,
+      displayCurrency: req.currency,
       reference: `kudi-${req.userId}-${req.currency}`,
       customer: {
         name: req.fullName,
         email: req.email,
+        ...(req.country ? { country: req.country } : {}),
       },
-    });
+    };
+
+    const data = await this.request<any>('POST', '/api/v2/channel', channelPayload);
 
     const bank = data?.bankDetails || data?.depositDetails || {};
     const railMap: Record<GlobalFiatCurrency, string> = {
@@ -93,35 +165,43 @@ export class BvnkProvider implements GlobalFiatProvider {
       iban: bank.iban || undefined,
       bic: bank.bic || undefined,
       sortCode: bank.sortCode || undefined,
+      bankAddress: bank.bankAddress || bank.address || undefined,
       externalAccountId: data?.uuid || data?.id,
+      metadata: {
+        ...(this.merchantId ? { merchantId: this.merchantId } : {}),
+        ...(data?.uuid || data?.id ? { channelId: data?.uuid || data?.id } : {}),
+      },
     };
   }
 
   public async initiatePayout(req: GlobalPayoutRequest): Promise<GlobalPayoutResponse> {
-    try {
-      const data = await this.request<any>('POST', '/api/v1/payout', {
-        reference: req.reference,
-        currency: req.currency,
-        amount: Number(req.amount.toFixed(2)),
-        beneficiary: {
-          name: req.recipientName,
-          accountNumber: req.accountNumber,
-          routingNumber: req.routingNumber,
-          accountType: req.accountType,
-          bankName: req.bankName,
-          sortCode: req.sortCode,
-          iban: req.iban,
-          bic: req.bic,
-        },
-        description: req.narration || `Kudi ${req.currency} payout`,
-      });
+    const payoutPayload: Record<string, unknown> = {
+      ...(this.merchantId ? { merchantId: this.merchantId } : {}),
+      reference: req.reference,
+      currency: req.currency,
+      payCurrency: req.currency,
+      displayCurrency: req.currency,
+      amount: Number(req.amount.toFixed(2)),
+      beneficiary: {
+        name: req.recipientName,
+        ...(req.accountNumber ? { accountNumber: req.accountNumber } : {}),
+        ...(req.routingNumber ? { routingNumber: req.routingNumber } : {}),
+        ...(req.accountType ? { accountType: req.accountType } : {}),
+        ...(req.bankName ? { bankName: req.bankName } : {}),
+        ...(req.sortCode ? { sortCode: req.sortCode } : {}),
+        ...(req.iban ? { iban: req.iban } : {}),
+        ...(req.bic ? { bic: req.bic } : {}),
+      },
+      description: req.narration || `Kudi ${req.currency} payout`,
+    };
 
-      const statusRaw = String(data?.status || '').toUpperCase();
+    try {
+      const data = await this.request<any>('POST', '/api/v1/payout', payoutPayload);
       return {
         reference: req.reference,
         provider: this.id,
         providerReference: data?.uuid || data?.id || req.reference,
-        status: statusRaw === 'COMPLETE' || statusRaw === 'COMPLETED' ? 'success' : statusRaw === 'FAILED' || statusRaw === 'REJECTED' ? 'failed' : 'pending',
+        status: mapBvnkStatus(data?.status),
         message: data?.status || 'Payout initiated via BVNK',
       };
     } catch (err: any) {
@@ -137,12 +217,11 @@ export class BvnkProvider implements GlobalFiatProvider {
   public async checkPayoutStatus(reference: string): Promise<GlobalPayoutResponse> {
     try {
       const data = await this.request<any>('GET', `/api/v1/payout/${encodeURIComponent(reference)}`);
-      const statusRaw = String(data?.status || '').toUpperCase();
       return {
         reference,
         provider: this.id,
-        providerReference: data?.uuid || reference,
-        status: statusRaw === 'COMPLETE' || statusRaw === 'COMPLETED' ? 'success' : statusRaw === 'FAILED' || statusRaw === 'REJECTED' ? 'failed' : 'pending',
+        providerReference: data?.uuid || data?.id || reference,
+        status: mapBvnkStatus(data?.status),
         message: data?.status,
       };
     } catch (err: any) {
@@ -155,4 +234,3 @@ export class BvnkProvider implements GlobalFiatProvider {
     }
   }
 }
-

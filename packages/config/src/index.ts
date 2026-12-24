@@ -8,109 +8,245 @@ const emptyStringToUndefined = (value: unknown) =>
 const stripWrappingQuotes = (value: unknown) =>
   typeof value === 'string' ? value.trim().replace(/^['"]|['"]$/g, '') : value;
 
-const sanitizedString = z.preprocess(stripWrappingQuotes, z.string());
-
-const optionalUrl = z.preprocess(emptyStringToUndefined, z.string().url().optional());
+const optionalString = z.preprocess(emptyStringToUndefined, z.string().optional());
+const optionalSanitizedString = z.preprocess(
+  (value) => emptyStringToUndefined(stripWrappingQuotes(value)),
+  z.string().optional()
+);
+const optionalUrl = z.preprocess(
+  (value) => emptyStringToUndefined(stripWrappingQuotes(value)),
+  z.string().url().optional()
+);
 
 const evmAddressSchema = z.string().regex(/^0x[0-9a-fA-F]{40}$/, 'Invalid EVM address');
 const solanaAddressSchema = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, 'Invalid Solana address');
 const stellarAddressSchema = z.string().regex(/^G[A-Z2-7]{55}$/, 'Invalid Stellar address');
 const stellarOrLegacyPubkeySchema = z.union([stellarAddressSchema, solanaAddressSchema]);
 
-const apiEnvSchema = z
+const optionalSolanaAddress = z.preprocess(emptyStringToUndefined, solanaAddressSchema.optional());
+const optionalStellarAddress = z.preprocess(emptyStringToUndefined, stellarAddressSchema.optional());
+const optionalStellarOrLegacyPubkey = z.preprocess(
+  emptyStringToUndefined,
+  stellarOrLegacyPubkeySchema.optional()
+);
+
+const activePaymentProviderSchema = z.preprocess(
+  (value) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim().toUpperCase();
+    return trimmed === '' ? undefined : trimmed;
+  },
+  z.enum(['MONNIFY', 'SQUAD', 'BACHS']).default('BACHS')
+);
+
+const gasPaymentModeSchema = z.preprocess(
+  emptyStringToUndefined,
+  z.enum(['PRIVY_SPONSOR', 'TREASURY_FEE_PAYER', 'USER_PAYS']).default('PRIVY_SPONSOR')
+);
+
+const DEV_DEFAULTS = {
+  SOLANA_RPC_URL: 'https://api.devnet.solana.com',
+  MONAD_RPC_URL: 'https://testnet-rpc.monad.xyz',
+  MONAD_CHAIN_ID: 10143,
+  SOLANA_CAIP2_DEVNET: 'solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1',
+  SOLANA_CAIP2_MAINNET: 'solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp',
+  STELLAR_HORIZON_URL: 'https://horizon-testnet.stellar.org',
+  STELLAR_USDC_ISSUER_TESTNET: 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+  STELLAR_USDC_ISSUER_MAINNET: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN',
+  MONNIFY_BASE_URL: 'https://sandbox.monnify.com',
+  SQUAD_BASE_URL: 'https://sandbox-api-d.squadco.com',
+  BACHS_BASE_URL: 'https://sandbox-api.bachs.io',
+  BRIDGE_BASE_URL: 'https://api.bridge.xyz',
+  BVNK_BASE_URL: 'https://api.sandbox.bvnk.com',
+  CLEAR_JUNCTION_BASE_URL: 'https://sandbox.clearjunction.com'
+} as const;
+
+/**
+ * Returns true if a URL targets a known testnet, devnet, or sandbox environment.
+ * Used to reject non-production endpoints when NODE_ENV === 'production'.
+ */
+export function isTestnetOrSandboxUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname.toLowerCase();
+    return (
+      /(^|[.-])(devnet|testnet|sandbox)([.-]|$)/.test(host) ||
+      /\/(devnet|testnet|sandbox)(\/|$)/.test(pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function enforceProductionUrl(
+  ctx: z.RefinementCtx,
+  field: string,
+  value: string | undefined,
+  required: boolean,
+  label: string
+): void {
+  if (required && !value) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [field],
+      message: `${field} is required in production (no testnet/sandbox fallback)`
+    });
+    return;
+  }
+  if (value && isTestnetOrSandboxUrl(value)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [field],
+      message: `${field} must not point to a ${label} testnet/devnet/sandbox URL in production`
+    });
+  }
+}
+
+function enforceProductionPrivyVars(
+  ctx: z.RefinementCtx,
+  env: {
+    PRIVY_APP_ID?: string;
+    PRIVY_APP_SECRET?: string;
+    PRIVY_VERIFICATION_KEY_PEM?: string;
+    PRIVY_WALLET_OWNER_KEY_QUORUM_ID?: string;
+    PRIVY_AUTHORIZATION_PRIVATE_KEY_B64?: string;
+    PRIVY_AUTHORIZATION_KEY_ID?: string;
+    PRIVY_SOLANA_GAS_WALLET_ID?: string;
+    PRIVY_SOLANA_GAS_WALLET_PUBKEY?: string;
+    PRIVY_STELLAR_GAS_WALLET_ID?: string;
+    PRIVY_STELLAR_GAS_WALLET_PUBKEY?: string;
+    PRIVY_EVM_GAS_WALLET_ID?: string;
+    PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID?: string;
+    PRIVY_EVM_FEES_WALLET_ID?: string;
+  }
+): void {
+  const requiredFields = [
+    'PRIVY_APP_ID',
+    'PRIVY_APP_SECRET',
+    'PRIVY_VERIFICATION_KEY_PEM',
+    'PRIVY_WALLET_OWNER_KEY_QUORUM_ID',
+    'PRIVY_AUTHORIZATION_PRIVATE_KEY_B64',
+    'PRIVY_AUTHORIZATION_KEY_ID',
+    'PRIVY_SOLANA_GAS_WALLET_ID',
+    'PRIVY_SOLANA_GAS_WALLET_PUBKEY',
+    'PRIVY_STELLAR_GAS_WALLET_ID',
+    'PRIVY_STELLAR_GAS_WALLET_PUBKEY',
+    'PRIVY_EVM_GAS_WALLET_ID',
+    'PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID',
+    'PRIVY_EVM_FEES_WALLET_ID'
+  ] as const;
+
+  for (const field of requiredFields) {
+    if (!env[field]) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [field],
+        message: `${field} is required in production`
+      });
+    }
+  }
+}
+
+export const apiEnvSchema = z
   .object({
     NODE_ENV: nodeEnvSchema,
     PORT: z.coerce.number().int().positive().default(4000),
-    JWT_SECRET: z.string().optional(),
-    ADMIN_API_KEY: z.string().optional(),
-    CORS_ORIGIN: z.string().optional(),
-    REDIS_URL: z.string().optional(),
+    DATABASE_URL: optionalString,
+    JWT_SECRET: optionalString,
+    ADMIN_API_KEY: optionalString,
+    CORS_ORIGIN: optionalString,
+    REDIS_URL: optionalString,
     ENABLE_REDIS: z.enum(['true', 'false']).default('false'),
     SENTRY_DSN: optionalUrl,
 
-    // Core chain config
-    SOLANA_RPC_URL: z.string().url().default('https://api.devnet.solana.com'),
+    // Core chain config (no dev/testnet defaults before production validation)
+    SOLANA_RPC_URL: optionalUrl,
     SOLANA_RPC_URL_FALLBACK: optionalUrl,
-    MONAD_RPC_URL: z.string().url().default('https://testnet-rpc.monad.xyz'),
+    MONAD_RPC_URL: optionalUrl,
     MONAD_RPC_URL_FALLBACK: optionalUrl,
     USDC_MINT_ADDRESS: solanaAddressSchema,
-    USDT_MINT_ADDRESS: z.preprocess(emptyStringToUndefined, solanaAddressSchema.optional()),
+    USDT_MINT_ADDRESS: optionalSolanaAddress,
     AUSD_TOKEN_ADDRESS: evmAddressSchema,
-    MONAD_CHAIN_ID: z.coerce.number().int().positive().default(10143),
-    SOLANA_CAIP2: z.string().default('solana:EtWTRABZaYq6iMfeYKouRu166VU2xqa1'),
+    MONAD_CHAIN_ID: z.preprocess(emptyStringToUndefined, z.coerce.number().int().positive().optional()),
+    SOLANA_CAIP2: optionalString,
 
     // Stellar network config
-    STELLAR_HORIZON_URL: z.string().url().default('https://horizon-testnet.stellar.org'),
+    STELLAR_HORIZON_URL: optionalUrl,
     STELLAR_HORIZON_URL_FALLBACK: optionalUrl,
-    STELLAR_NETWORK: z.enum(['testnet', 'public']).default('testnet'),
-    STELLAR_USDC_ISSUER: z.preprocess(
-      emptyStringToUndefined,
-      stellarAddressSchema.default('GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5')
-    ),
-    KUDI_TREASURY_STELLAR_ADDRESS: z.preprocess(emptyStringToUndefined, stellarAddressSchema.optional()),
-    KUDI_STELLAR_TREASURY_WALLET_ID: z.string().optional(),
+    STELLAR_NETWORK: z.preprocess(emptyStringToUndefined, z.enum(['testnet', 'public']).optional()),
+    STELLAR_USDC_ISSUER: optionalStellarAddress,
+    KUDI_TREASURY_STELLAR_ADDRESS: optionalStellarAddress,
+    KUDI_STELLAR_TREASURY_WALLET_ID: optionalString,
 
-    // Three-chain sponsorship configuration (pila pattern)
-    PRIVY_SOLANA_GAS_WALLET_ID: z.string(),
-    PRIVY_SOLANA_GAS_WALLET_PUBKEY: solanaAddressSchema,
-    PRIVY_STELLAR_GAS_WALLET_ID: z.string(),
-    PRIVY_STELLAR_GAS_WALLET_PUBKEY: stellarOrLegacyPubkeySchema,
-    PRIVY_EVM_GAS_WALLET_ID: z.string(),
-    PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID: z.string(),
-    PRIVY_EVM_FEES_WALLET_ID: z.string(),
+    // Three-chain sponsorship configuration (optional outside production)
+    PRIVY_SOLANA_GAS_WALLET_ID: optionalSanitizedString,
+    PRIVY_SOLANA_GAS_WALLET_PUBKEY: optionalSolanaAddress,
+    PRIVY_STELLAR_GAS_WALLET_ID: optionalSanitizedString,
+    PRIVY_STELLAR_GAS_WALLET_PUBKEY: optionalStellarOrLegacyPubkey,
+    PRIVY_EVM_GAS_WALLET_ID: optionalSanitizedString,
+    PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID: optionalSanitizedString,
+    PRIVY_EVM_FEES_WALLET_ID: optionalSanitizedString,
 
-    // Privy key quorum (pila pattern - no production fallbacks)
-    PRIVY_APP_ID: sanitizedString,
-    PRIVY_APP_SECRET: sanitizedString,
-    PRIVY_VERIFICATION_KEY_PEM: sanitizedString,
-    PRIVY_WALLET_OWNER_KEY_QUORUM_ID: sanitizedString,
-    PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: sanitizedString,
-    PRIVY_AUTHORIZATION_KEY_ID: sanitizedString,
+    // Privy app & key quorum credentials (required in production, optional in dev/test)
+    PRIVY_APP_ID: optionalSanitizedString,
+    PRIVY_APP_SECRET: optionalSanitizedString,
+    PRIVY_VERIFICATION_KEY_PEM: optionalSanitizedString,
+    PRIVY_WALLET_OWNER_KEY_QUORUM_ID: optionalSanitizedString,
+    PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: optionalSanitizedString,
+    PRIVY_AUTHORIZATION_KEY_ID: optionalSanitizedString,
 
     // Gas payment mode
-    GAS_PAYMENT_MODE: z.enum(['PRIVY_SPONSOR', 'TREASURY_FEE_PAYER', 'USER_PAYS']),
+    GAS_PAYMENT_MODE: gasPaymentModeSchema,
 
     // Treasury addresses (required by API/worker startup validation)
-    KUDI_TREASURY_SOLANA_ADDRESS: z.string().optional(),
-    KUDI_TREASURY_EVM_ADDRESS: z.string().optional(),
+    KUDI_TREASURY_SOLANA_ADDRESS: optionalString,
+    KUDI_TREASURY_EVM_ADDRESS: optionalString,
 
     // Alchemy gas manager (EVM sponsorship)
-    ALCHEMY_API_KEY: z.string().optional(),
-    ALCHEMY_GAS_POLICY_ID: z.string().optional(),
+    ALCHEMY_API_KEY: optionalString,
+    ALCHEMY_GAS_POLICY_ID: optionalString,
 
-    // Fiat payout providers (NGN off-ramp)
-    SQUAD_SECRET_KEY: z.string().optional(),
-    SQUAD_BASE_URL: z.string().url().default('https://api-d.squadco.com'),
-    SQUAD_BENEFICIARY_ACCOUNT: z.string().optional(),
-    BACHS_SECRET_KEY: z.string().optional(),
-    BACHS_BASE_URL: z.string().url().default('https://sandbox-api.bachs.io'),
-    BACHS_WEBHOOK_SIGNING_SECRET: z.string().optional(),
+    // Fiat payout providers (NGN off-ramp: MONNIFY | SQUAD | BACHS)
+    MONNIFY_API_KEY: optionalString,
+    MONNIFY_SECRET_KEY: optionalString,
+    MONNIFY_CONTRACT_CODE: optionalString,
+    MONNIFY_BASE_URL: optionalUrl,
+    MONNIFY_SOURCE_ACCOUNT: optionalString,
+    MONNIFY_WEBHOOK_SECRET: optionalString,
+    SQUAD_SECRET_KEY: optionalString,
+    SQUAD_BASE_URL: optionalUrl,
+    SQUAD_BENEFICIARY_ACCOUNT: optionalString,
+    BACHS_SECRET_KEY: optionalString,
+    BACHS_BASE_URL: optionalUrl,
+    BACHS_WEBHOOK_SIGNING_SECRET: optionalString,
 
-    // Virtual-account provisioning provider (SQUAD | BACHS)
-    ACTIVE_PAYMENT_PROVIDER: z.string().optional().default('BACHS'),
+    // Virtual-account & payout provider (MONNIFY | SQUAD | BACHS)
+    ACTIVE_PAYMENT_PROVIDER: activePaymentProviderSchema,
 
     // Global fiat BaaS providers (USD / GBP / EUR virtual accounts & payouts)
-    BRIDGE_API_KEY: z.string().optional(),
-    BRIDGE_BASE_URL: z.string().url().default('https://api.bridge.xyz'),
-    BVNK_API_KEY: z.string().optional(),
-    BVNK_API_SECRET: z.string().optional(),
-    BVNK_BASE_URL: z.string().url().default('https://api.sandbox.bvnk.com'),
-    CLEAR_JUNCTION_API_KEY: z.string().optional(),
-    CLEAR_JUNCTION_API_PASSWORD: z.string().optional(),
-    CLEAR_JUNCTION_BASE_URL: z.string().url().default('https://sandbox.clearjunction.com'),
+    BRIDGE_API_KEY: optionalString,
+    BRIDGE_BASE_URL: optionalUrl,
+    BVNK_API_KEY: optionalString,
+    BVNK_API_SECRET: optionalString,
+    BVNK_BASE_URL: optionalUrl,
+    CLEAR_JUNCTION_API_KEY: optionalString,
+    CLEAR_JUNCTION_API_PASSWORD: optionalString,
+    CLEAR_JUNCTION_BASE_URL: optionalUrl,
     ACTIVE_GLOBAL_PROVIDER_USD: z.string().optional().default('bridge'),
     ACTIVE_GLOBAL_PROVIDER_GBP: z.string().optional().default('clear_junction'),
     ACTIVE_GLOBAL_PROVIDER_EUR: z.string().optional().default('clear_junction'),
 
     // Identity verification simulation (never enable in production)
-    IDENTITY_SIMULATE: z.string().optional(),
+    IDENTITY_SIMULATE: optionalString,
 
     // Token config
     EIP712_TOKEN_NAME: z.string().default('USDC'),
     EIP712_TOKEN_VERSION: z.string().default('2'),
 
     // VASP partner
-    VASP_PARTNER_API_KEY: z.string().optional(),
+    VASP_PARTNER_API_KEY: optionalString,
     VASP_PARTNER_API_URL: z.string().url().default('https://api.busha.co/v1'),
 
     // Monitoring
@@ -118,138 +254,289 @@ const apiEnvSchema = z
     USDC_FEE: z.coerce.number().positive().default(0.01)
   })
   .superRefine((env, ctx) => {
-    // Production: every required var must be present - no fallbacks (pila hard-errors if missing)
+    // Production: every required secret & live URL must be explicitly provided — zero testnet/sandbox defaults
     if (env.NODE_ENV === 'production') {
-      // Core
       if (!env.JWT_SECRET) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['JWT_SECRET'], message: 'JWT_SECRET is required in production' });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['JWT_SECRET'],
+          message: 'JWT_SECRET is required in production'
+        });
       }
       if (!env.ADMIN_API_KEY) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['ADMIN_API_KEY'], message: 'ADMIN_API_KEY is required in production' });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['ADMIN_API_KEY'],
+          message: 'ADMIN_API_KEY is required in production'
+        });
       }
-      if (!env.PRIVY_APP_ID) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_APP_ID'], message: 'PRIVY_APP_ID is required in production' });
+
+      enforceProductionPrivyVars(ctx, env);
+
+      // Core blockchain RPC / Horizon URLs must be explicit and non-testnet
+      enforceProductionUrl(ctx, 'SOLANA_RPC_URL', env.SOLANA_RPC_URL, true, 'Solana');
+      enforceProductionUrl(ctx, 'SOLANA_RPC_URL_FALLBACK', env.SOLANA_RPC_URL_FALLBACK, false, 'Solana');
+      enforceProductionUrl(ctx, 'MONAD_RPC_URL', env.MONAD_RPC_URL, true, 'Monad');
+      enforceProductionUrl(ctx, 'MONAD_RPC_URL_FALLBACK', env.MONAD_RPC_URL_FALLBACK, false, 'Monad');
+      enforceProductionUrl(ctx, 'STELLAR_HORIZON_URL', env.STELLAR_HORIZON_URL, true, 'Stellar');
+      enforceProductionUrl(ctx, 'STELLAR_HORIZON_URL_FALLBACK', env.STELLAR_HORIZON_URL_FALLBACK, false, 'Stellar');
+
+      if (!env.MONAD_CHAIN_ID) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['MONAD_CHAIN_ID'],
+          message: 'MONAD_CHAIN_ID is required in production'
+        });
       }
-      if (!env.PRIVY_APP_SECRET) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_APP_SECRET'], message: 'PRIVY_APP_SECRET is required in production' });
+      if (env.STELLAR_NETWORK === 'testnet') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['STELLAR_NETWORK'],
+          message: 'STELLAR_NETWORK must be "public" in production'
+        });
       }
-      if (!env.PRIVY_VERIFICATION_KEY_PEM) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_VERIFICATION_KEY_PEM'], message: 'PRIVY_VERIFICATION_KEY_PEM is required in production' });
+      if (env.STELLAR_USDC_ISSUER === DEV_DEFAULTS.STELLAR_USDC_ISSUER_TESTNET) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['STELLAR_USDC_ISSUER'],
+          message: 'STELLAR_USDC_ISSUER must not use the testnet USDC issuer in production'
+        });
       }
-      if (!env.PRIVY_WALLET_OWNER_KEY_QUORUM_ID) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_WALLET_OWNER_KEY_QUORUM_ID'], message: 'PRIVY_WALLET_OWNER_KEY_QUORUM_ID is required in production' });
+      if (env.SOLANA_CAIP2 === DEV_DEFAULTS.SOLANA_CAIP2_DEVNET) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['SOLANA_CAIP2'],
+          message: 'SOLANA_CAIP2 must not use the Solana devnet genesis hash in production'
+        });
       }
-      if (!env.PRIVY_AUTHORIZATION_PRIVATE_KEY_B64) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_AUTHORIZATION_PRIVATE_KEY_B64'], message: 'PRIVY_AUTHORIZATION_PRIVATE_KEY_B64 is required in production' });
-      }
-      if (!env.PRIVY_AUTHORIZATION_KEY_ID) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_AUTHORIZATION_KEY_ID'], message: 'PRIVY_AUTHORIZATION_KEY_ID is required in production' });
-      }
-      if (!env.PRIVY_SOLANA_GAS_WALLET_ID) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_SOLANA_GAS_WALLET_ID'], message: 'PRIVY_SOLANA_GAS_WALLET_ID is required in production' });
-      }
-      if (!env.PRIVY_SOLANA_GAS_WALLET_PUBKEY) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_SOLANA_GAS_WALLET_PUBKEY'], message: 'PRIVY_SOLANA_GAS_WALLET_PUBKEY is required in production' });
-      }
-      if (!env.PRIVY_STELLAR_GAS_WALLET_ID) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_STELLAR_GAS_WALLET_ID'], message: 'PRIVY_STELLAR_GAS_WALLET_ID is required in production' });
-      }
-      if (!env.PRIVY_STELLAR_GAS_WALLET_PUBKEY) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_STELLAR_GAS_WALLET_PUBKEY'], message: 'PRIVY_STELLAR_GAS_WALLET_PUBKEY is required in production' });
-      }
-      if (!env.PRIVY_EVM_GAS_WALLET_ID) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_EVM_GAS_WALLET_ID'], message: 'PRIVY_EVM_GAS_WALLET_ID is required in production' });
-      }
-      if (!env.PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID'], message: 'PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID is required in production' });
-      }
-      if (!env.PRIVY_EVM_FEES_WALLET_ID) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_EVM_FEES_WALLET_ID'], message: 'PRIVY_EVM_FEES_WALLET_ID is required in production' });
-      }
-      if (!env.SOLANA_RPC_URL) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['SOLANA_RPC_URL'], message: 'SOLANA_RPC_URL is required in production' });
-      }
-      if (!env.MONAD_RPC_URL) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['MONAD_RPC_URL'], message: 'MONAD_RPC_URL is required in production' });
-      }
-      if (!env.USDC_MINT_ADDRESS) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['USDC_MINT_ADDRESS'], message: 'USDC_MINT_ADDRESS is required in production' });
-      }
-      if (!env.AUSD_TOKEN_ADDRESS) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['AUSD_TOKEN_ADDRESS'], message: 'AUSD_TOKEN_ADDRESS is required in production' });
-      }
+
+      // Payment & global BaaS URLs: never allow sandbox URLs in production, and require
+      // an explicit live URL whenever a provider is active or has credentials configured.
+      const monnifyEnabled =
+        env.ACTIVE_PAYMENT_PROVIDER === 'MONNIFY' || Boolean(env.MONNIFY_API_KEY || env.MONNIFY_SECRET_KEY);
+      const squadEnabled =
+        env.ACTIVE_PAYMENT_PROVIDER === 'SQUAD' || Boolean(env.SQUAD_SECRET_KEY);
+      const bachsEnabled =
+        env.ACTIVE_PAYMENT_PROVIDER === 'BACHS' || Boolean(env.BACHS_SECRET_KEY);
+      const bridgeEnabled = Boolean(env.BRIDGE_API_KEY);
+      const bvnkEnabled = Boolean(env.BVNK_API_KEY || env.BVNK_API_SECRET);
+      const clearJunctionEnabled = Boolean(env.CLEAR_JUNCTION_API_KEY || env.CLEAR_JUNCTION_API_PASSWORD);
+
+      enforceProductionUrl(ctx, 'MONNIFY_BASE_URL', env.MONNIFY_BASE_URL, monnifyEnabled, 'Monnify');
+      enforceProductionUrl(ctx, 'SQUAD_BASE_URL', env.SQUAD_BASE_URL, squadEnabled, 'Squad');
+      enforceProductionUrl(ctx, 'BACHS_BASE_URL', env.BACHS_BASE_URL, bachsEnabled, 'Bachs');
+      enforceProductionUrl(ctx, 'BRIDGE_BASE_URL', env.BRIDGE_BASE_URL, bridgeEnabled, 'Bridge');
+      enforceProductionUrl(ctx, 'BVNK_BASE_URL', env.BVNK_BASE_URL, bvnkEnabled, 'BVNK');
+      enforceProductionUrl(
+        ctx,
+        'CLEAR_JUNCTION_BASE_URL',
+        env.CLEAR_JUNCTION_BASE_URL,
+        clearJunctionEnabled,
+        'Clear Junction'
+      );
+
       if (env.IDENTITY_SIMULATE === 'true') {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['IDENTITY_SIMULATE'], message: 'IDENTITY_SIMULATE must not be enabled in production' });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['IDENTITY_SIMULATE'],
+          message: 'IDENTITY_SIMULATE must not be enabled in production'
+        });
       }
     }
+  })
+  .transform((env) => {
+    const isProd = env.NODE_ENV === 'production';
+    return {
+      ...env,
+      SOLANA_RPC_URL: env.SOLANA_RPC_URL ?? DEV_DEFAULTS.SOLANA_RPC_URL,
+      MONAD_RPC_URL: env.MONAD_RPC_URL ?? DEV_DEFAULTS.MONAD_RPC_URL,
+      MONAD_CHAIN_ID: env.MONAD_CHAIN_ID ?? DEV_DEFAULTS.MONAD_CHAIN_ID,
+      SOLANA_CAIP2:
+        env.SOLANA_CAIP2 ?? (isProd ? DEV_DEFAULTS.SOLANA_CAIP2_MAINNET : DEV_DEFAULTS.SOLANA_CAIP2_DEVNET),
+      STELLAR_HORIZON_URL: env.STELLAR_HORIZON_URL ?? DEV_DEFAULTS.STELLAR_HORIZON_URL,
+      STELLAR_NETWORK: (env.STELLAR_NETWORK ?? (isProd ? 'public' : 'testnet')) as 'testnet' | 'public',
+      STELLAR_USDC_ISSUER:
+        env.STELLAR_USDC_ISSUER ??
+        (isProd ? DEV_DEFAULTS.STELLAR_USDC_ISSUER_MAINNET : DEV_DEFAULTS.STELLAR_USDC_ISSUER_TESTNET),
+
+      // Dev/test sandbox defaults NEVER apply in production
+      MONNIFY_BASE_URL: isProd ? env.MONNIFY_BASE_URL : (env.MONNIFY_BASE_URL ?? DEV_DEFAULTS.MONNIFY_BASE_URL),
+      SQUAD_BASE_URL: isProd ? env.SQUAD_BASE_URL : (env.SQUAD_BASE_URL ?? DEV_DEFAULTS.SQUAD_BASE_URL),
+      BACHS_BASE_URL: isProd ? env.BACHS_BASE_URL : (env.BACHS_BASE_URL ?? DEV_DEFAULTS.BACHS_BASE_URL),
+      BRIDGE_BASE_URL: isProd ? env.BRIDGE_BASE_URL : (env.BRIDGE_BASE_URL ?? DEV_DEFAULTS.BRIDGE_BASE_URL),
+      BVNK_BASE_URL: isProd ? env.BVNK_BASE_URL : (env.BVNK_BASE_URL ?? DEV_DEFAULTS.BVNK_BASE_URL),
+      CLEAR_JUNCTION_BASE_URL: isProd
+        ? env.CLEAR_JUNCTION_BASE_URL
+        : (env.CLEAR_JUNCTION_BASE_URL ?? DEV_DEFAULTS.CLEAR_JUNCTION_BASE_URL),
+
+      // Preserve string types for callers while keeping Privy gas/quorum vars optional outside production
+      PRIVY_APP_ID: env.PRIVY_APP_ID ?? '',
+      PRIVY_APP_SECRET: env.PRIVY_APP_SECRET ?? '',
+      PRIVY_VERIFICATION_KEY_PEM: env.PRIVY_VERIFICATION_KEY_PEM ?? '',
+      PRIVY_WALLET_OWNER_KEY_QUORUM_ID: env.PRIVY_WALLET_OWNER_KEY_QUORUM_ID ?? '',
+      PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: env.PRIVY_AUTHORIZATION_PRIVATE_KEY_B64 ?? '',
+      PRIVY_AUTHORIZATION_KEY_ID: env.PRIVY_AUTHORIZATION_KEY_ID ?? '',
+      PRIVY_SOLANA_GAS_WALLET_ID: env.PRIVY_SOLANA_GAS_WALLET_ID ?? '',
+      PRIVY_SOLANA_GAS_WALLET_PUBKEY: env.PRIVY_SOLANA_GAS_WALLET_PUBKEY ?? '',
+      PRIVY_STELLAR_GAS_WALLET_ID: env.PRIVY_STELLAR_GAS_WALLET_ID ?? '',
+      PRIVY_STELLAR_GAS_WALLET_PUBKEY: env.PRIVY_STELLAR_GAS_WALLET_PUBKEY ?? '',
+      PRIVY_EVM_GAS_WALLET_ID: env.PRIVY_EVM_GAS_WALLET_ID ?? '',
+      PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID: env.PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID ?? '',
+      PRIVY_EVM_FEES_WALLET_ID: env.PRIVY_EVM_FEES_WALLET_ID ?? ''
+    };
   });
 
-const workerEnvSchema = z.object({
-  NODE_ENV: nodeEnvSchema,
-  HOSTNAME: z.string().optional(),
-  MONAD_RPC_URL: z.string().url().default('https://testnet-rpc.monad.xyz'),
-  MONAD_RPC_URL_FALLBACK: optionalUrl,
-  USDC_MINT_ADDRESS: solanaAddressSchema,
-  USDT_MINT_ADDRESS: z.preprocess(emptyStringToUndefined, solanaAddressSchema.optional()),
-  AUSD_TOKEN_ADDRESS: evmAddressSchema,
-  MONAD_CHAIN_ID: z.coerce.number().int().positive().default(10143),
-  SOLANA_RPC_URL: z.string().url().default('https://api.devnet.solana.com'),
-  SOLANA_RPC_URL_FALLBACK: optionalUrl,
-  STELLAR_HORIZON_URL: z.string().url().default('https://horizon-testnet.stellar.org'),
-  STELLAR_HORIZON_URL_FALLBACK: optionalUrl,
-  STELLAR_NETWORK: z.enum(['testnet', 'public']).default('testnet'),
-  STELLAR_USDC_ISSUER: z.preprocess(
-    emptyStringToUndefined,
-    stellarAddressSchema.default('GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5')
-  ),
-  KUDI_TREASURY_STELLAR_ADDRESS: z.preprocess(emptyStringToUndefined, stellarAddressSchema.optional()),
-  KUDI_STELLAR_TREASURY_WALLET_ID: z.string().optional(),
-  PRIVY_SOLANA_GAS_WALLET_ID: z.string(),
-  PRIVY_SOLANA_GAS_WALLET_PUBKEY: solanaAddressSchema,
-  PRIVY_STELLAR_GAS_WALLET_ID: z.string(),
-  PRIVY_STELLAR_GAS_WALLET_PUBKEY: stellarOrLegacyPubkeySchema,
-  PRIVY_EVM_GAS_WALLET_ID: z.string(),
-  PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID: z.string(),
-  PRIVY_EVM_FEES_WALLET_ID: z.string(),
-  KUDI_TREASURY_SOLANA_ADDRESS: z.string().optional(),
-  KUDI_TREASURY_EVM_ADDRESS: z.string().optional(),
-  KUDI_SOLANA_TREASURY_WALLET_ID: z.string().optional(),
-  KUDI_EVM_TREASURY_WALLET_ID: z.string().optional(),
-  PRIVY_APP_ID: sanitizedString,
-  PRIVY_APP_SECRET: sanitizedString,
-  PRIVY_VERIFICATION_KEY_PEM: sanitizedString,
-  PRIVY_WALLET_OWNER_KEY_QUORUM_ID: sanitizedString,
-  PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: sanitizedString,
-  PRIVY_AUTHORIZATION_KEY_ID: sanitizedString,
-  GAS_PAYMENT_MODE: z.enum(['PRIVY_SPONSOR', 'TREASURY_FEE_PAYER', 'USER_PAYS']),
-  EIP712_TOKEN_NAME: z.string().default('USDC'),
-  EIP712_TOKEN_VERSION: z.string().default('2'),
-  RECONCILIATION_ALERT_THRESHOLD_USDC: z.coerce.number().int().positive().default(10000),
-  USDC_FEE: z.coerce.number().positive().default(0.01)
-})
+export const workerEnvSchema = z
+  .object({
+    NODE_ENV: nodeEnvSchema,
+    HOSTNAME: optionalString,
+    DATABASE_URL: optionalString,
+    REDIS_URL: optionalString,
+    ALCHEMY_API_KEY: optionalString,
+    ALCHEMY_GAS_POLICY_ID: optionalString,
+    MONAD_RPC_URL: optionalUrl,
+    MONAD_RPC_URL_FALLBACK: optionalUrl,
+    USDC_MINT_ADDRESS: solanaAddressSchema,
+    USDT_MINT_ADDRESS: optionalSolanaAddress,
+    AUSD_TOKEN_ADDRESS: evmAddressSchema,
+    MONAD_CHAIN_ID: z.preprocess(emptyStringToUndefined, z.coerce.number().int().positive().optional()),
+    SOLANA_RPC_URL: optionalUrl,
+    SOLANA_RPC_URL_FALLBACK: optionalUrl,
+    STELLAR_HORIZON_URL: optionalUrl,
+    STELLAR_HORIZON_URL_FALLBACK: optionalUrl,
+    STELLAR_NETWORK: z.preprocess(emptyStringToUndefined, z.enum(['testnet', 'public']).optional()),
+    STELLAR_USDC_ISSUER: optionalStellarAddress,
+    KUDI_TREASURY_STELLAR_ADDRESS: optionalStellarAddress,
+    KUDI_STELLAR_TREASURY_WALLET_ID: optionalString,
+    PRIVY_SOLANA_GAS_WALLET_ID: optionalSanitizedString,
+    PRIVY_SOLANA_GAS_WALLET_PUBKEY: optionalSolanaAddress,
+    PRIVY_STELLAR_GAS_WALLET_ID: optionalSanitizedString,
+    PRIVY_STELLAR_GAS_WALLET_PUBKEY: optionalStellarOrLegacyPubkey,
+    PRIVY_EVM_GAS_WALLET_ID: optionalSanitizedString,
+    PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID: optionalSanitizedString,
+    PRIVY_EVM_FEES_WALLET_ID: optionalSanitizedString,
+    KUDI_TREASURY_SOLANA_ADDRESS: optionalString,
+    KUDI_TREASURY_EVM_ADDRESS: optionalString,
+    KUDI_SOLANA_TREASURY_WALLET_ID: optionalString,
+    KUDI_EVM_TREASURY_WALLET_ID: optionalString,
+    PRIVY_APP_ID: optionalSanitizedString,
+    PRIVY_APP_SECRET: optionalSanitizedString,
+    PRIVY_VERIFICATION_KEY_PEM: optionalSanitizedString,
+    PRIVY_WALLET_OWNER_KEY_QUORUM_ID: optionalSanitizedString,
+    PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: optionalSanitizedString,
+    PRIVY_AUTHORIZATION_KEY_ID: optionalSanitizedString,
+    GAS_PAYMENT_MODE: gasPaymentModeSchema,
+    EIP712_TOKEN_NAME: z.string().default('USDC'),
+    EIP712_TOKEN_VERSION: z.string().default('2'),
+    RECONCILIATION_ALERT_THRESHOLD_USDC: z.coerce.number().int().positive().default(10000),
+    USDC_FEE: z.coerce.number().positive().default(0.01)
+  })
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'production') {
+      if (!env.DATABASE_URL) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['DATABASE_URL'],
+          message: 'DATABASE_URL is required in production'
+        });
+      }
+      if (!env.REDIS_URL) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['REDIS_URL'],
+          message: 'REDIS_URL is required in production'
+        });
+      }
       if (!env.KUDI_TREASURY_SOLANA_ADDRESS) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['KUDI_TREASURY_SOLANA_ADDRESS'], message: 'KUDI_TREASURY_SOLANA_ADDRESS is required in production' });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['KUDI_TREASURY_SOLANA_ADDRESS'],
+          message: 'KUDI_TREASURY_SOLANA_ADDRESS is required in production'
+        });
       }
       if (!env.KUDI_TREASURY_EVM_ADDRESS) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['KUDI_TREASURY_EVM_ADDRESS'], message: 'KUDI_TREASURY_EVM_ADDRESS is required in production' });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['KUDI_TREASURY_EVM_ADDRESS'],
+          message: 'KUDI_TREASURY_EVM_ADDRESS is required in production'
+        });
       }
-      if (!env.PRIVY_APP_ID) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_APP_ID'], message: 'PRIVY_APP_ID is required in production' });
+
+      enforceProductionPrivyVars(ctx, env);
+
+      enforceProductionUrl(ctx, 'SOLANA_RPC_URL', env.SOLANA_RPC_URL, true, 'Solana');
+      enforceProductionUrl(ctx, 'SOLANA_RPC_URL_FALLBACK', env.SOLANA_RPC_URL_FALLBACK, false, 'Solana');
+      enforceProductionUrl(ctx, 'MONAD_RPC_URL', env.MONAD_RPC_URL, true, 'Monad');
+      enforceProductionUrl(ctx, 'MONAD_RPC_URL_FALLBACK', env.MONAD_RPC_URL_FALLBACK, false, 'Monad');
+      enforceProductionUrl(ctx, 'STELLAR_HORIZON_URL', env.STELLAR_HORIZON_URL, true, 'Stellar');
+      enforceProductionUrl(ctx, 'STELLAR_HORIZON_URL_FALLBACK', env.STELLAR_HORIZON_URL_FALLBACK, false, 'Stellar');
+
+      if (!env.MONAD_CHAIN_ID) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['MONAD_CHAIN_ID'],
+          message: 'MONAD_CHAIN_ID is required in production'
+        });
       }
-      if (!env.PRIVY_APP_SECRET) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['PRIVY_APP_SECRET'], message: 'PRIVY_APP_SECRET is required in production' });
+      if (env.STELLAR_NETWORK === 'testnet') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['STELLAR_NETWORK'],
+          message: 'STELLAR_NETWORK must be "public" in production'
+        });
       }
+      if (env.STELLAR_USDC_ISSUER === DEV_DEFAULTS.STELLAR_USDC_ISSUER_TESTNET) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['STELLAR_USDC_ISSUER'],
+          message: 'STELLAR_USDC_ISSUER must not use the testnet USDC issuer in production'
+        });
+      }
+
       if (env.GAS_PAYMENT_MODE === 'TREASURY_FEE_PAYER') {
         if (!env.KUDI_SOLANA_TREASURY_WALLET_ID) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['KUDI_SOLANA_TREASURY_WALLET_ID'], message: 'KUDI_SOLANA_TREASURY_WALLET_ID is required when GAS_PAYMENT_MODE=TREASURY_FEE_PAYER' });
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['KUDI_SOLANA_TREASURY_WALLET_ID'],
+            message: 'KUDI_SOLANA_TREASURY_WALLET_ID is required when GAS_PAYMENT_MODE=TREASURY_FEE_PAYER'
+          });
         }
         if (!env.KUDI_EVM_TREASURY_WALLET_ID) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['KUDI_EVM_TREASURY_WALLET_ID'], message: 'KUDI_EVM_TREASURY_WALLET_ID is required when GAS_PAYMENT_MODE=TREASURY_FEE_PAYER' });
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['KUDI_EVM_TREASURY_WALLET_ID'],
+            message: 'KUDI_EVM_TREASURY_WALLET_ID is required when GAS_PAYMENT_MODE=TREASURY_FEE_PAYER'
+          });
         }
       }
     }
+  })
+  .transform((env) => {
+    const isProd = env.NODE_ENV === 'production';
+    return {
+      ...env,
+      SOLANA_RPC_URL: env.SOLANA_RPC_URL ?? DEV_DEFAULTS.SOLANA_RPC_URL,
+      MONAD_RPC_URL: env.MONAD_RPC_URL ?? DEV_DEFAULTS.MONAD_RPC_URL,
+      MONAD_CHAIN_ID: env.MONAD_CHAIN_ID ?? DEV_DEFAULTS.MONAD_CHAIN_ID,
+      STELLAR_HORIZON_URL: env.STELLAR_HORIZON_URL ?? DEV_DEFAULTS.STELLAR_HORIZON_URL,
+      STELLAR_NETWORK: (env.STELLAR_NETWORK ?? (isProd ? 'public' : 'testnet')) as 'testnet' | 'public',
+      STELLAR_USDC_ISSUER:
+        env.STELLAR_USDC_ISSUER ??
+        (isProd ? DEV_DEFAULTS.STELLAR_USDC_ISSUER_MAINNET : DEV_DEFAULTS.STELLAR_USDC_ISSUER_TESTNET),
+      PRIVY_APP_ID: env.PRIVY_APP_ID ?? '',
+      PRIVY_APP_SECRET: env.PRIVY_APP_SECRET ?? '',
+      PRIVY_VERIFICATION_KEY_PEM: env.PRIVY_VERIFICATION_KEY_PEM ?? '',
+      PRIVY_WALLET_OWNER_KEY_QUORUM_ID: env.PRIVY_WALLET_OWNER_KEY_QUORUM_ID ?? '',
+      PRIVY_AUTHORIZATION_PRIVATE_KEY_B64: env.PRIVY_AUTHORIZATION_PRIVATE_KEY_B64 ?? '',
+      PRIVY_AUTHORIZATION_KEY_ID: env.PRIVY_AUTHORIZATION_KEY_ID ?? '',
+      PRIVY_SOLANA_GAS_WALLET_ID: env.PRIVY_SOLANA_GAS_WALLET_ID ?? '',
+      PRIVY_SOLANA_GAS_WALLET_PUBKEY: env.PRIVY_SOLANA_GAS_WALLET_PUBKEY ?? '',
+      PRIVY_STELLAR_GAS_WALLET_ID: env.PRIVY_STELLAR_GAS_WALLET_ID ?? '',
+      PRIVY_STELLAR_GAS_WALLET_PUBKEY: env.PRIVY_STELLAR_GAS_WALLET_PUBKEY ?? '',
+      PRIVY_EVM_GAS_WALLET_ID: env.PRIVY_EVM_GAS_WALLET_ID ?? '',
+      PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID: env.PRIVY_EVM_SETTLEMENT_LIQUIDITY_WALLET_ID ?? '',
+      PRIVY_EVM_FEES_WALLET_ID: env.PRIVY_EVM_FEES_WALLET_ID ?? ''
+    };
   });
 
 const adminEnvSchema = z.object({
@@ -341,16 +628,16 @@ function base58ToBytes(value: string): Uint8Array | undefined {
     }
   }
   let leadingZeros = 0;
-    for (const char of value) {
-      if (char !== '1') break;
-      leadingZeros++;
-    }
-    const decoded = new Uint8Array(leadingZeros + bytes.length);
-    for (let i = 0; i < bytes.length; i++) {
-      decoded[decoded.length - 1 - i] = bytes[i];
-    }
-    return decoded;
+  for (const char of value) {
+    if (char !== '1') break;
+    leadingZeros++;
   }
+  const decoded = new Uint8Array(leadingZeros + bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    decoded[decoded.length - 1 - i] = bytes[i];
+  }
+  return decoded;
+}
 
 /** True for a real Solana pubkey: base58 decoding to exactly 32 bytes. */
 export function isValidSolanaAddress(value: string | undefined): value is string {
@@ -369,12 +656,20 @@ export function isValidStellarAddress(value: string | undefined): value is strin
   return !!value && /^G[A-Z2-7]{55}$/.test(value.trim());
 }
 
-const PLACEHOLDER_HINT = /(\.\.\.|kudi|treasury|ausd|xxxx|your_|example|placeholder|test_|todo|changeme)/i;
+/**
+ * Matches explicit placeholder tokens/prefixes (e.g. `KudiTreasury...`, `0x...`,
+ * `your_`, `placeholder`, `changeme`, `xxxx`, trailing/delimited `xxx`) without
+ * false-positiving on short substrings (like `ausd` or `kudi`) that naturally
+ * occur in valid random base58 Solana public keys.
+ */
+const PLACEHOLDER_HINT =
+  /(\.\.\.|…|kuditreasury|your_|test_|todo_|sample_|fake_|mock_|replace_|insert_|_here|placeholder|changeme|example|dummy|xxxx|(?:^|[^a-zA-Z0-9])xxx(?:[^a-zA-Z0-9]|$)|xxx$)/i;
 
 /** Catches dev placeholders (KudiTreasury..., 0x...AUSD, 0xYOUR_...) even if format-adjacent. */
 export function looksLikePlaceholderAddress(value: string | undefined): boolean {
-  if (!value) return true;
-  return value.includes('...') || PLACEHOLDER_HINT.test(value);
+  if (!value || !value.trim()) return true;
+  const trimmed = value.trim();
+  return trimmed.includes('...') || /^0x\.{2,}/i.test(trimmed) || PLACEHOLDER_HINT.test(trimmed);
 }
 
 export interface ChainRuntimeConfigInput {
@@ -452,7 +747,10 @@ export function validateChainRuntimeConfig(input: ChainRuntimeConfigInput, servi
   // but don't hard-fail (backward-compatible).
   if (
     input.nodeEnv !== 'production' &&
-    (!input.privyVerificationKeyPEM || !input.privyWalletOwnerKeyQuorumID || !input.privyAuthorizationPrivateKeyB64 || !input.privyAuthorizationKeyID)
+    (!input.privyVerificationKeyPEM ||
+      !input.privyWalletOwnerKeyQuorumID ||
+      !input.privyAuthorizationPrivateKeyB64 ||
+      !input.privyAuthorizationKeyID)
   ) {
     console.warn(
       '[Config] Starting without pila Privy key quorum variables (PRIVY_VERIFICATION_KEY_PEM, PRIVY_WALLET_OWNER_KEY_QUORUM_ID, PRIVY_AUTHORIZATION_PRIVATE_KEY_B64, PRIVY_AUTHORIZATION_KEY_ID). ' +
@@ -521,7 +819,9 @@ export async function fetchJsonWithRpcFallback(
       return (await res.json()) as unknown;
     } catch (err) {
       lastError = err;
-      console.warn(`[${label}] RPC endpoint failed (${redactRpcUrl(url)}): ${err instanceof Error ? err.message : String(err)} — trying next`);
+      console.warn(
+        `[${label}] RPC endpoint failed (${redactRpcUrl(url)}): ${err instanceof Error ? err.message : String(err)} — trying next`
+      );
     }
   }
   throw lastError instanceof Error ? lastError : new Error(`[${label}] All RPC endpoints failed`);

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
+import { Linking, StyleSheet, Text, View, TouchableOpacity } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { LogOut, HelpCircle } from 'lucide-react-native';
@@ -12,18 +12,22 @@ import { restoreLastRoute, clearLastRoute } from '../src/lib/lastRoute';
 import { haptics } from '../src/lib/haptics';
 import { Avatar, userAvatarSeed } from '../src/components/Avatar';
 import { KudiLogo } from '../src/components/ui/KudiLogo';
+import { useGlobalAlert } from '../src/components/ui/AppModal';
 import { Typography } from '../src/constants/typography';
 
 export default function AuthLockScreen() {
   const palette = useAppPalette();
   const insets = useSafeAreaInsets();
+  const { showAlert } = useGlobalAlert();
   const user = useAuthStore((s: AuthState) => s.user);
   const isAuthenticated = useAuthStore((s: AuthState) => s.isAuthenticated);
   const isUnlocked = useAuthStore((s: AuthState) => s.isUnlocked);
   const hasPin = useAuthStore((s: AuthState) => s.hasPin);
   const unlock = useAuthStore((s: AuthState) => s.unlock);
   const logout = useAuthStore((s: AuthState) => s.logout);
+  const clearPin = useAuthStore((s: AuthState) => s.clearPin);
   const verifyPin = useAuthStore((s: AuthState) => s.verifyPin);
+  const appLockEnabled = usePreferencesStore((s: PreferencesState) => s.appLockEnabled);
   const biometricsEnabled = usePreferencesStore((s: PreferencesState) => s.biometricsEnabled);
 
   const [pin, setPin] = useState('');
@@ -44,10 +48,11 @@ export default function AuthLockScreen() {
   useEffect(() => {
     if (!isAuthenticated) {
       router.replace('/(auth)/welcome');
-    } else if (isUnlocked || !hasPin) {
+    } else if (isUnlocked || !hasPin || !appLockEnabled) {
+      if (!isUnlocked) unlock();
       void navigateBackToSession();
     }
-  }, [isAuthenticated, isUnlocked, hasPin, navigateBackToSession]);
+  }, [isAuthenticated, isUnlocked, hasPin, appLockEnabled, unlock, navigateBackToSession]);
 
   const handleBiometric = useCallback(async () => {
     const success = await authenticateBiometric('Unlock Kudi Wallet');
@@ -94,6 +99,47 @@ export default function AuthLockScreen() {
     }
   };
 
+  const handleHelp = () => {
+    haptics.tap();
+    showAlert({
+      title: 'Need Help Unlocking?',
+      description: 'Reach Kudi Support at support@kudi.app if you need help accessing your account.',
+      type: 'info',
+      primaryText: 'Email Support',
+      secondaryText: 'Close',
+      onPrimaryPress: () => {
+        void Linking.openURL('mailto:support@kudi.app?subject=Kudi%20Unlock%20Help').catch(() => {
+          showAlert({
+            title: 'Support Email',
+            description: 'Please email support@kudi.app from your mail app for assistance.',
+            type: 'info',
+            primaryText: 'OK',
+          });
+        });
+      },
+    });
+  };
+
+  const handleForgotPin = () => {
+    haptics.tap();
+    showAlert({
+      title: 'Forgot Your PIN?',
+      description:
+        'To reset your 4-digit PIN, sign out and sign back in with your email verification code. Once signed in, you can set a new PIN in Security settings.',
+      type: 'warning',
+      primaryText: 'Sign Out',
+      secondaryText: 'Cancel',
+      onPrimaryPress: () => {
+        void (async () => {
+          await clearPin();
+          await clearLastRoute();
+          await logout();
+          router.replace('/(auth)/welcome');
+        })();
+      },
+    });
+  };
+
   return (
     <View
       style={[
@@ -125,9 +171,11 @@ export default function AuthLockScreen() {
         <KudiLogo size={28} mode="assemble" />
 
         <TouchableOpacity
-          onPress={() => haptics.tap()}
+          onPress={handleHelp}
           style={[styles.helpPill, { backgroundColor: palette.card, borderColor: palette.border }]}
           activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Help"
         >
           <HelpCircle size={16} color={palette.text} />
           <Text style={[styles.helpText, { color: palette.text }]}>Help</Text>
@@ -181,7 +229,13 @@ export default function AuthLockScreen() {
           />
         </View>
 
-        <TouchableOpacity onPress={() => haptics.tap()} style={{ marginTop: 12 }} activeOpacity={0.7}>
+        <TouchableOpacity
+          onPress={handleForgotPin}
+          style={{ marginTop: 12 }}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel="Forgot PIN"
+        >
           <Text style={[styles.forgot, { color: palette.textSecondary }]}>Forgot PIN?</Text>
         </TouchableOpacity>
       </View>
