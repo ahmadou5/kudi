@@ -411,15 +411,6 @@ importers:
 
   apps/web:
     dependencies:
-      '@kudi/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
-      '@kudi/types':
-        specifier: workspace:*
-        version: link:../../packages/types
-      '@kudi/ui':
-        specifier: workspace:*
-        version: link:../../packages/ui
       '@vercel/analytics':
         specifier: ^2.0.1
         version: 2.0.1(next@14.2.35)(react@18.2.0)
@@ -659,6 +650,9 @@ importers:
 
   packages/provider-crypto:
     dependencies:
+      '@kudi/chains-core':
+        specifier: workspace:*
+        version: link:../chains-core
       '@kudi/types':
         specifier: workspace:*
         version: link:../types

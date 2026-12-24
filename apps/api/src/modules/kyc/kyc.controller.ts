@@ -49,11 +49,15 @@ function requestOrigin(request: FastifyRequest): string {
 }
 
 export function hashIdentityNumber(idType: 'BVN' | 'NIN', idNumber: string): string {
-  const salt = (process.env.KYC_HASH_SALT || process.env.JWT_SECRET || 'kudi-kyc-hash-v1').trim();
-  return crypto
-    .createHmac('sha256', salt)
-    .update(`${idType}:${String(idNumber).trim()}`)
-    .digest('hex');
+  const secret = (process.env.KYC_HASH_SALT || process.env.JWT_SECRET || '').trim();
+  const payload = `${idType}:${String(idNumber).trim()}`;
+  if (secret) {
+    return crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('KYC_HASH_SALT or JWT_SECRET must be configured in production');
+  }
+  return crypto.createHash('sha256').update(payload).digest('hex');
 }
 
 export class KYCController {

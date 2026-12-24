@@ -3,6 +3,7 @@ name: Deploy API & Worker to VPS
 on:
   push:
     branches:
+      - master
       - main
     paths:
       - 'apps/api/**'
