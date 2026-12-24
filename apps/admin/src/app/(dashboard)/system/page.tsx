@@ -366,7 +366,8 @@ export default function SystemHealthPage() {
   };
 
   const primaryHeartbeat =
-    status?.heartbeats?.find((hb) => hb.id === 'kudi-background-worker') ||
+    status?.heartbeats?.find((hb) => hb.id === 'worker-main') ||
+    status?.heartbeats?.find((hb) => hb.healthy) ||
     status?.heartbeats?.[0] ||
     null;
 
