@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { CurrencyLogo } from './currency-logo';
 
 export type CardPatternVariant = 'chains' | 'rails' | 'fx' | 'banks' | 'compliance';
 
@@ -149,22 +150,27 @@ export function CardLogoPattern({
       <div
         aria-hidden="true"
         style={maskStyle}
-        className={`pointer-events-none absolute inset-x-0 top-0 bottom-14 overflow-hidden select-none opacity-[0.38] dark:opacity-[0.46] transition-transform duration-500 ease-out group-hover:scale-[1.03] ${className}`}
+        className={`pointer-events-none absolute inset-x-0 top-0 bottom-14 overflow-hidden select-none opacity-[0.42] dark:opacity-[0.5] transition-transform duration-500 ease-out group-hover:scale-[1.03] ${className}`}
       >
         <div className="absolute -right-12 -bottom-14 h-64 w-64 rounded-full border border-dashed border-border" />
-        <div className="absolute right-3 bottom-3 flex items-center gap-2.5 -rotate-6">
-          <div className="grid h-16 w-16 sm:h-20 sm:w-20 place-items-center rounded-full border border-border bg-background/95 p-2.5 shadow-xl">
-            <img src="/logos/usdc.png" alt="" className="h-full w-full rounded-full object-cover" />
+        <div className="absolute right-3 bottom-3 grid grid-cols-3 gap-2 -rotate-6">
+          <div className="grid h-14 w-14 sm:h-16 sm:w-16 place-items-center rounded-full border border-border bg-background/95 p-2 shadow-xl">
+            <CurrencyLogo currency="USDC" size={40} />
           </div>
-          <div className="grid h-16 w-16 sm:h-20 sm:w-20 -translate-y-5 place-items-center rounded-full border border-border bg-background/95 p-2.5 shadow-xl">
-            <img src="/logos/ausd.png" alt="" className="h-full w-full rounded-full object-cover" />
+          <div className="grid h-14 w-14 sm:h-16 sm:w-16 -translate-y-3 place-items-center rounded-full border border-success/40 bg-background/95 p-2 shadow-2xl">
+            <CurrencyLogo currency="USD" size={40} />
           </div>
-          <div className="grid h-20 w-20 sm:h-24 sm:w-24 place-items-center rounded-full border border-success/50 bg-background/95 p-2 shadow-2xl">
-            <img
-              src="/logos/ngnc-coin.png"
-              alt=""
-              className="h-full w-full rounded-full object-cover"
-            />
+          <div className="grid h-14 w-14 sm:h-16 sm:w-16 place-items-center rounded-full border border-border bg-background/95 p-2 shadow-xl">
+            <CurrencyLogo currency="EUR" size={40} />
+          </div>
+          <div className="grid h-14 w-14 sm:h-16 sm:w-16 translate-x-3 place-items-center rounded-full border border-border bg-background/95 p-2 shadow-xl">
+            <CurrencyLogo currency="GBP" size={40} />
+          </div>
+          <div className="grid h-14 w-14 sm:h-16 sm:w-16 translate-x-3 -translate-y-2 place-items-center rounded-full border border-success/40 bg-background/95 p-2 shadow-2xl">
+            <CurrencyLogo currency="NGN" size={40} />
+          </div>
+          <div className="grid h-14 w-14 sm:h-16 sm:w-16 translate-x-3 place-items-center rounded-full border border-border bg-background/95 p-2 shadow-xl">
+            <CurrencyLogo currency="AUSD" size={40} />
           </div>
         </div>
       </div>

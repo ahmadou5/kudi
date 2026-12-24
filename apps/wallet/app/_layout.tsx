@@ -1,6 +1,6 @@
 import '../src/lib/polyfills';
 import React, { useEffect } from 'react';
-import { View, AppState } from 'react-native';
+import { View, AppState, Platform } from 'react-native';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '../src/lib/queryClient';
 import { useWalletRealtimeSync } from '../src/hooks/useKudiWallet';
@@ -182,29 +182,37 @@ export default function RootLayout() {
     );
   }
 
+  const content = (
+    <QueryClientProvider client={queryClient}>
+      <WalletRealtimeBootstrap />
+      <ThemeProvider value={buildNavigationTheme(palette)}>
+        <AppModalProvider>
+          <StatusBar style={isLight(palette.bg) ? 'dark' : 'light'} />
+          <MaintenanceOverlay />
+          <FullOverlayLoader />
+          <Stack screenOptions={{ headerShown: false }}>
+            <Stack.Screen name="(auth)" />
+            <Stack.Screen name="auth-lock" />
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen name="settings" />
+            <Stack.Screen name="qr-scanner" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="transaction-details" options={{ presentation: 'modal' }} />
+          </Stack>
+        </AppModalProvider>
+      </ThemeProvider>
+    </QueryClientProvider>
+  );
+
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <SafeAreaProvider>
-        <PrivyProvider appId={PRIVY_APP_ID} clientId={PRIVY_CLIENT_ID}>
-          <QueryClientProvider client={queryClient}>
-            <WalletRealtimeBootstrap />
-            <ThemeProvider value={buildNavigationTheme(palette)}>
-              <AppModalProvider>
-                <StatusBar style={isLight(palette.bg) ? 'dark' : 'light'} />
-                <MaintenanceOverlay />
-                <FullOverlayLoader />
-                <Stack screenOptions={{ headerShown: false }}>
-                  <Stack.Screen name="(auth)" />
-                  <Stack.Screen name="auth-lock" />
-                  <Stack.Screen name="(tabs)" />
-                  <Stack.Screen name="settings" />
-                  <Stack.Screen name="qr-scanner" options={{ presentation: 'modal' }} />
-                  <Stack.Screen name="transaction-details" options={{ presentation: 'modal' }} />
-                </Stack>
-              </AppModalProvider>
-            </ThemeProvider>
-          </QueryClientProvider>
-        </PrivyProvider>
+        {Platform.OS === 'web' ? (
+          content
+        ) : (
+          <PrivyProvider appId={PRIVY_APP_ID} clientId={PRIVY_CLIENT_ID}>
+            {content}
+          </PrivyProvider>
+        )}
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

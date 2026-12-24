@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
+import { CurrencyLogo } from '@/components/ui/CurrencyLogo';
 import { PageHeader } from '@/components/ui/skeleton';
 import {
   MorphActionButton,
@@ -195,10 +196,10 @@ export default function MultiCurrencyPage() {
             <StaggerItem key={item.asset} index={idx}>
               <Card className="p-4 space-y-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                    {item.asset} · {meta.label}
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    <CurrencyLogo currency={item.asset} size={20} />
+                    <span>{item.asset} · {meta.label}</span>
                   </span>
-                  <Globe className="h-3.5 w-3.5 text-zinc-500" />
                 </div>
                 <div className="text-xl font-semibold text-white">
                   {loading ? (
@@ -280,7 +281,15 @@ export default function MultiCurrencyPage() {
               pillClassName="bg-emerald-500/20 border border-emerald-400/30"
               options={['ALL', 'USD', 'EUR', 'GBP', 'NGN', 'USDC'].map((curr) => ({
                 value: curr,
-                label: curr,
+                label:
+                  curr === 'ALL' ? (
+                    'ALL'
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5">
+                      <CurrencyLogo currency={curr} size={14} />
+                      <span>{curr}</span>
+                    </span>
+                  ),
               }))}
             />
           </div>
@@ -329,8 +338,10 @@ export default function MultiCurrencyPage() {
                         <div className="text-[11px] text-zinc-500">{row.userEmail}</div>
                       </td>
                       <td className="py-2.5 pr-4">
-                        <Badge variant="outline">
-                          {row.fromAsset} → {row.toAsset}
+                        <Badge variant="outline" className="inline-flex items-center gap-1.5">
+                          <CurrencyLogo currency={row.fromAsset} size={14} />
+                          <span>{row.fromAsset} → {row.toAsset}</span>
+                          <CurrencyLogo currency={row.toAsset} size={14} />
                         </Badge>
                       </td>
                       <td className="py-2.5 pr-4 font-mono text-xs text-rose-300">
@@ -394,7 +405,10 @@ export default function MultiCurrencyPage() {
                         <div className="text-[11px] text-zinc-500">{row.userEmail}</div>
                       </td>
                       <td className="py-2.5 pr-4">
-                        <Badge variant="secondary">{row.currency}</Badge>
+                        <Badge variant="secondary" className="inline-flex items-center gap-1.5">
+                          <CurrencyLogo currency={row.currency} size={14} />
+                          <span>{row.currency}</span>
+                        </Badge>
                       </td>
                       <td className="py-2.5 pr-4 font-mono text-xs text-white">
                         {formatCurrencyAmount(row.amountFiat, row.currency)}
@@ -459,7 +473,10 @@ export default function MultiCurrencyPage() {
                         <div className="text-[11px] text-zinc-500">{va.userEmail}</div>
                       </td>
                       <td className="py-2.5 pr-4">
-                        <Badge variant="outline">{va.currency}</Badge>
+                        <Badge variant="outline" className="inline-flex items-center gap-1.5">
+                          <CurrencyLogo currency={va.currency} size={14} />
+                          <span>{va.currency}</span>
+                        </Badge>
                       </td>
                       <td className="py-2.5 pr-4">
                         <div className="text-xs text-white">{va.bankName}</div>

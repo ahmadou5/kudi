@@ -26,7 +26,7 @@ interface WalkthroughStep {
   title: string;
   description: string;
   metric: string;
-  screenKey: 'deposit-sheet' | 'rates' | 'bank-picker' | 'home';
+  screenKey: 'deposit-sheet' | 'rates' | 'bank-picker' | 'send-usd' | 'send-gbp' | 'home';
   screenCaption: string;
   pattern: CardPatternVariant;
   Icon: React.ElementType;
@@ -105,13 +105,27 @@ export function ScrollWalkthrough({
       },
       {
         number: '04',
-        shortLabel: 'Payout',
-        tag: 'INSTANT SETTLEMENT',
-        title: 'Naira lands in seconds',
-        description: `Routed via ${formatPayoutRailLabel(activePaymentProvider)} with instant receipts.`,
-        metric: `< ${settlementSeconds}s median`,
-        screenKey: 'home',
-        screenCaption: 'Confirmed Payout Feed',
+        shortLabel: 'USD',
+        tag: 'USD ACH & FEDWIRE',
+        title: 'Send USD via ACH & Wire',
+        description:
+          'Payout straight from your USD balance to US bank accounts via ACH or Fedwire with zero hidden markups.',
+        metric: 'USD · ACH / Fedwire',
+        screenKey: 'send-usd',
+        screenCaption: 'Send USD (ACH / Fedwire)',
+        pattern: 'fx',
+        Icon: CheckCircle2,
+      },
+      {
+        number: '05',
+        shortLabel: 'GBP',
+        tag: 'UK FASTER PAYMENTS',
+        title: 'Send GBP via Faster Payments',
+        description:
+          'Transfer Pounds to any UK sort code & account number via Faster Payments — plus EUR SEPA IBAN.',
+        metric: 'GBP · UK Faster Payments',
+        screenKey: 'send-gbp',
+        screenCaption: 'Send GBP (UK Faster Payments)',
         pattern: 'rails',
         Icon: CheckCircle2,
       },

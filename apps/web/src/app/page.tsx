@@ -37,6 +37,7 @@ import { ScrollWalkthrough } from '@/components/scroll-walkthrough';
 import { SpendCalculator } from '@/components/spend-calculator';
 import { KudiLogoPatternBackground } from '@/components/kudi-logo-pattern';
 import { CardLogoPattern, type CardPatternVariant } from '@/components/card-logo-pattern';
+import { CurrencyLogo } from '@/components/currency-logo';
 import { SiteFooter, SiteHeader } from '@/components/site-chrome';
 import { useTheme } from '@/components/theme-provider';
 import {
@@ -274,9 +275,10 @@ export default function LandingPage() {
                     {(['NGN', 'USD', 'EUR', 'GBP'] as const).map((fiat) => (
                       <span
                         key={fiat}
-                        className="inline-flex items-center rounded-full border border-success/30 bg-success/10 px-2.5 py-1 text-[11px] font-bold text-success"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-success/30 bg-success/10 px-2.5 py-1 text-[11px] font-bold text-success"
                       >
-                        {fiat}
+                        <CurrencyLogo currency={fiat} size={15} />
+                        <span>{fiat}</span>
                       </span>
                     ))}
                   </div>
