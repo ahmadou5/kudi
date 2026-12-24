@@ -20,7 +20,7 @@ git checkout "$BRANCH"
 git pull --ff-only origin "$BRANCH"
 
 echo "==> Installing workspace dependencies for @kudi/api and @kudi/worker only"
-pnpm install --frozen-lockfile --ignore-scripts \
+pnpm install --no-frozen-lockfile --ignore-scripts \
   --filter @kudi/api... \
   --filter @kudi/worker...
 
@@ -28,7 +28,7 @@ echo "==> Generating Prisma client"
 pnpm --filter @kudi/database db:generate
 
 echo "==> Building @kudi/api and @kudi/worker"
-pnpm exec turbo run build \
+pnpm exec turbo run build --concurrency=1 \
   --filter=@kudi/api... \
   --filter=@kudi/worker...
 

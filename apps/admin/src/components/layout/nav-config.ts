@@ -12,6 +12,7 @@ import {
   LifeBuoy,
   Settings2,
   Scale,
+  Terminal,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -127,6 +128,14 @@ export const NAV_ITEMS: NavItem[] = [
     Icon: Briefcase,
     exact: false,
     badgeKey: 'careers',
+  },
+  {
+    href: '/system',
+    label: 'Server Health',
+    description: 'Live VPS health, PM2 processes, worker heartbeats & logs',
+    group: 'SYSTEM',
+    Icon: Terminal,
+    exact: false,
   },
   {
     href: '/settings',

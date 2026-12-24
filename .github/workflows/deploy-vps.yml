@@ -90,7 +90,7 @@ jobs:
           pnpm --filter @kudi/database db:generate
 
           echo "==> Building @kudi/api and @kudi/worker"
-          pnpm exec turbo run build \
+          pnpm exec turbo run build --concurrency=1 \
             --filter=@kudi/api... \
             --filter=@kudi/worker...
 

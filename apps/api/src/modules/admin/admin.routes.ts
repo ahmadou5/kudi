@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { apiRoutes } from '@kudi/api-contracts';
 import { AdminController } from './admin.controller';
+import { createSystemMonitorHandlers } from './systemMonitor';
 import { requireAdmin } from '../../utils/authGuards';
 
 const fundMutationRateLimit = {
@@ -137,4 +138,10 @@ export async function adminRoutes(server: FastifyInstance, controller: AdminCont
   server.post('/api/admin/chains/:chainId/tokens', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.addChainToken);
   server.delete('/api/v1/admin/chains/:chainId/tokens/:symbol', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.removeChainToken);
   server.delete('/api/admin/chains/:chainId/tokens/:symbol', { preHandler: requireAdmin, config: fundMutationRateLimit }, controller.removeChainToken);
+
+  const systemMonitor = createSystemMonitorHandlers(server);
+  server.get('/api/v1/admin/system/status', { preHandler: requireAdmin }, systemMonitor.getSystemStatus);
+  server.get('/api/admin/system/status', { preHandler: requireAdmin }, systemMonitor.getSystemStatus);
+  server.get('/api/v1/admin/system/logs', { preHandler: requireAdmin }, systemMonitor.getSystemLogs);
+  server.get('/api/admin/system/logs', { preHandler: requireAdmin }, systemMonitor.getSystemLogs);
 }
