@@ -1,7 +1,6 @@
 'use client';
 
 import * as React from 'react';
-import Link from 'next/link';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   ArrowRight,
@@ -10,15 +9,15 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Globe,
-  Laptop,
   ShieldCheck,
   Smartphone,
 } from 'lucide-react';
 import {
   APK_CONFIG,
+  ApkDownloadModal,
   ApkQrCode,
   ApkSha256Badge,
+  type EarlyAccessPlatform,
   getScannableApkUrl,
 } from '@/components/apk-download';
 import { KudiLogoPatternBackground } from '@/components/kudi-logo-pattern';
@@ -33,14 +32,6 @@ import { SiteFooter, SiteHeader } from '@/components/site-chrome';
 import { useTheme } from '@/components/theme-provider';
 import { usePublicStats } from '@/hooks/use-public-stats';
 
-const DESKTOP_BROWSERS = [
-  { name: 'Chrome', status: 'Coming Soon' },
-  { name: 'Brave', status: 'Coming Soon' },
-  { name: 'Firefox', status: 'Coming Soon' },
-  { name: 'Edge', status: 'Coming Soon' },
-  { name: 'Opera', status: 'Coming Soon' },
-];
-
 function formatChainNames(names: string[]): string {
   if (names.length === 0) return 'Solana, Monad, or Stellar';
   if (names.length === 1) return names[0];
@@ -54,6 +45,14 @@ export function DownloadView() {
   const reduced = useReducedMotion();
   const [downloaded, setDownloaded] = React.useState(false);
   const [copied, setCopied] = React.useState(false);
+  const [earlyAccessOpen, setEarlyAccessOpen] = React.useState(false);
+  const [earlyAccessPlatform, setEarlyAccessPlatform] =
+    React.useState<EarlyAccessPlatform>('ANDROID');
+
+  const openEarlyAccess = (platform: EarlyAccessPlatform = 'ANDROID') => {
+    setEarlyAccessPlatform(platform);
+    setEarlyAccessOpen(true);
+  };
 
   const banksCount = stats.supportedBanksCount;
   const chainSummary = formatChainNames(stats.activeChains.map((c) => c.name));
@@ -144,7 +143,7 @@ export function DownloadView() {
                   className="max-w-xl text-sm sm:text-base text-muted-foreground leading-relaxed"
                 >
                   {APK_CONFIG.isApkAvailable
-                    ? 'Your multi-chain stablecoin wallet, built for instant Naira payouts. Install the verified Android APK today — iOS TestFlight and desktop extensions are next.'
+                    ? 'Your multi-chain stablecoin wallet, built for instant Naira payouts. Install the verified Android APK today — iOS TestFlight is next.'
                     : 'Your multi-chain stablecoin wallet, built for instant Naira payouts. Our signed Android release build is currently in final verification — request early access to get notified first.'}
                 </motion.p>
 
@@ -207,23 +206,25 @@ export function DownloadView() {
                           <ExternalLink className="h-4 w-4" aria-hidden="true" />
                         </a>
                       ) : (
-                        <Link
-                          href="/support#contact-support"
-                          className="inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-6 text-xs sm:text-sm font-bold hover:opacity-90 active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
+                        <button
+                          type="button"
+                          onClick={() => openEarlyAccess('ANDROID')}
+                          className="inline-flex h-12 items-center justify-center gap-2.5 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-6 text-xs sm:text-sm font-bold hover:opacity-90 active:scale-[0.97] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
                         >
                           <span>Request Early Access</span>
                           <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                        </Link>
+                        </button>
                       )}
 
                       {APK_CONFIG.githubReleasesUrl && (
-                        <Link
-                          href="/support#contact-support"
-                          className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-border bg-surface px-5 text-xs font-bold text-foreground hover:bg-muted active:scale-[0.97] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
+                        <button
+                          type="button"
+                          onClick={() => openEarlyAccess('ANDROID')}
+                          className="inline-flex h-12 items-center justify-center gap-2 rounded-full border border-border bg-surface px-5 text-xs font-bold text-foreground hover:bg-muted active:scale-[0.97] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
                         >
                           <span>Request Early Access</span>
                           <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        </Link>
+                        </button>
                       )}
                     </>
                   )}
@@ -381,21 +382,23 @@ export function DownloadView() {
                           <span>GitHub Releases</span>
                           <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                         </a>
-                        <Link
-                          href="/support#contact-support"
-                          className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-bold text-foreground hover:bg-muted transition-colors"
+                        <button
+                          type="button"
+                          onClick={() => openEarlyAccess('ANDROID')}
+                          className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface px-4 text-xs font-bold text-foreground hover:bg-muted transition-colors cursor-pointer"
                         >
                           <span>Request Early Access</span>
-                        </Link>
+                        </button>
                       </>
                     ) : (
-                      <Link
-                        href="/support#contact-support"
-                        className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 active:scale-[0.97] transition-all"
+                      <button
+                        type="button"
+                        onClick={() => openEarlyAccess('ANDROID')}
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 active:scale-[0.97] transition-all cursor-pointer"
                       >
                         <span>Request Early Access</span>
                         <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Link>
+                      </button>
                     )}
                   </div>
                 </div>
@@ -419,13 +422,14 @@ export function DownloadView() {
                   </div>
 
                   <div className="pt-4 border-t border-border">
-                    <a
-                      href="mailto:support@kudi.app?subject=Kudi%20iOS%20TestFlight%20Access"
-                      className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface px-5 text-xs font-bold text-foreground hover:bg-muted active:scale-[0.97] transition-all"
+                    <button
+                      type="button"
+                      onClick={() => openEarlyAccess('IOS')}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface px-5 text-xs font-bold text-foreground hover:bg-muted active:scale-[0.97] transition-all cursor-pointer"
                     >
                       <span>Request iOS Beta Invite</span>
                       <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </a>
+                    </button>
                   </div>
                 </div>
               </ScrollReveal>
@@ -462,56 +466,15 @@ export function DownloadView() {
           </div>
         </section>
 
-        {/* ─── KUDI ON DESKTOP ─── */}
-        <section className="border-t border-border py-16 sm:py-20 bg-surface">
-          <div className="mx-auto max-w-6xl px-5 sm:px-8">
-            <ScrollReveal className="mb-10 flex flex-wrap items-end justify-between gap-4">
-              <div>
-                <p className="text-[11px] uppercase tracking-widest text-muted-foreground font-bold mb-2">
-                  ROADMAP
-                </p>
-                <h2 className="text-2xl sm:text-3xl font-bold tracking-[-0.02em] text-foreground">
-                  Kudi on Desktop
-                </h2>
-                <p className="mt-2 text-xs sm:text-sm text-muted-foreground">
-                  Browser extensions for desktop treasury and stablecoin-to-NGN workflows.
-                </p>
-              </div>
-              <Link
-                href="/support"
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-success hover:underline"
-              >
-                <span>Need installation help?</span>
-                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
-            </ScrollReveal>
-
-            <div className="grid gap-4 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
-              {DESKTOP_BROWSERS.map((browser, idx) => (
-                <ScrollReveal key={browser.name} delay={idx * 0.04}>
-                  <div className="rounded-xl border border-border bg-background p-5 flex flex-col justify-between gap-4">
-                    <div className="grid h-9 w-9 place-items-center rounded-lg border border-border bg-surface text-muted-foreground">
-                      {idx % 2 === 0 ? (
-                        <Globe className="h-4 w-4" aria-hidden="true" />
-                      ) : (
-                        <Laptop className="h-4 w-4" aria-hidden="true" />
-                      )}
-                    </div>
-                    <div>
-                      <h3 className="text-sm font-bold text-foreground">{browser.name}</h3>
-                      <span className="mt-1 inline-block text-[10px] uppercase tracking-wider text-muted-foreground">
-                        {browser.status}
-                      </span>
-                    </div>
-                  </div>
-                </ScrollReveal>
-              ))}
-            </div>
-          </div>
-        </section>
       </main>
 
       <SiteFooter supportedBanksCount={banksCount} />
+
+      <ApkDownloadModal
+        open={earlyAccessOpen}
+        onClose={() => setEarlyAccessOpen(false)}
+        defaultPlatform={earlyAccessPlatform}
+      />
     </div>
   );
 }

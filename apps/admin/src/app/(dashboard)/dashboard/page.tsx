@@ -26,6 +26,7 @@ import {
   PageReveal,
   StaggerItem,
   AnimatedNumber,
+  MorphActionButton,
   MOTION_DURATION,
   MOTION_EASE,
 } from '@/components/motion/primitives';
@@ -193,10 +194,13 @@ export default function DashboardPage() {
               <Download className="h-3.5 w-3.5" />
               <span>Export CSV</span>
             </Button>
-            <Button variant="outline" size="sm" onClick={refreshDashboard} disabled={refreshing}>
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </Button>
+            <MorphActionButton
+              variant="outline"
+              label="Refresh"
+              successLabel="Synced"
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+              onAction={refreshDashboard}
+            />
           </div>
         </div>
 
