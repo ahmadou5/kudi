@@ -165,10 +165,11 @@ export default function MultiCurrencyPage() {
           subtitle="Track USD, EUR, GBP & NGN wallet balances, instant conversions, global payouts, and virtual accounts"
         />
         <MorphActionButton
+          variant="outline"
           label="Refresh"
           successLabel="Synced"
           retryLabel="Retry"
-          icon={<RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />}
+          icon={<RefreshCw className="h-3.5 w-3.5" />}
           onAction={loadData}
         />
       </div>

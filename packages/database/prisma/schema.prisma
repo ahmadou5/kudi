@@ -520,3 +520,19 @@ model SupportMessage {
   @@index([ticketId, createdAt])
 }
 
+model EarlyAccessSignup {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  fullName      String?
+  platform      String    @default("ANDROID") // ANDROID | IOS | BOTH
+  source        String    @default("WEB")
+  status        String    @default("WAITLISTED") // WAITLISTED | INVITED | ACTIVE
+  notes         String?
+  lastEmailedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, createdAt])
+  @@index([platform, createdAt])
+}
+

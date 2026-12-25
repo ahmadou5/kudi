@@ -20,6 +20,7 @@ import {
   StaggerItem,
   DrawerPanel,
   CopyButton,
+  MorphActionButton,
   RelativeTime,
 } from '@/components/motion/primitives';
 import { formatNGN, maskDocumentId } from '@/lib/format';
@@ -224,10 +225,13 @@ export default function KycReviewPage() {
                   : 'No provider configured'
                 : 'Loading provider...'}
             </Badge>
-            <Button variant="outline" size="sm" onClick={refreshQueue} disabled={loading}>
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </Button>
+            <MorphActionButton
+              variant="outline"
+              label="Refresh"
+              successLabel="Synced"
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+              onAction={refreshQueue}
+            />
           </>
         }
       />

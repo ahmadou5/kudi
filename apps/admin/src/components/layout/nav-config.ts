@@ -14,6 +14,7 @@ import {
   Scale,
   Terminal,
   ArrowLeftRight,
+  Sparkles,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -61,6 +62,14 @@ export const NAV_ITEMS: NavItem[] = [
     description: 'Customer directory, KYC tiers & float balances',
     group: 'PROJECT',
     Icon: Users,
+    exact: false,
+  },
+  {
+    href: '/early-access',
+    label: 'Early Access',
+    description: 'Waitlist signups & product update email campaigns',
+    group: 'PROJECT',
+    Icon: Sparkles,
     exact: false,
   },
   {

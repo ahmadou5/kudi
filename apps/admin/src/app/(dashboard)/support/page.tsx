@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageHeader } from '@/components/ui/skeleton';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
-import { PageReveal, RelativeTime } from '@/components/motion/primitives';
+import { PageReveal, MorphActionButton, RelativeTime } from '@/components/motion/primitives';
 import {
   AlertCircle,
   CheckCircle2,
@@ -272,10 +272,13 @@ function SupportDeskContent() {
           title="Support Desk"
           subtitle="Resolve customer transaction issues and reply directly to in-app support tickets"
         />
-        <Button variant="secondary" size="sm" onClick={() => void loadTickets()} disabled={loading}>
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          <span>Refresh</span>
-        </Button>
+        <MorphActionButton
+          variant="secondary"
+          label="Refresh"
+          successLabel="Synced"
+          icon={<RefreshCw className="h-3.5 w-3.5" />}
+          onAction={loadTickets}
+        />
       </div>
 
       {notice && (

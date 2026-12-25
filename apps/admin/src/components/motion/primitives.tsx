@@ -559,8 +559,15 @@ export function SharedTabGroup<T extends string>({
   );
 }
 
-// ─── MORPHING ACTION BUTTON (idle -> spinner -> check / retry+cancel) ───
+// ─── MORPHING ACTION BUTTON (idle -> spinner circle -> check / retry+cancel) ───
 export type MorphActionState = 'idle' | 'loading' | 'success' | 'error';
+
+const MORPH_SPRING = {
+  type: 'spring' as const,
+  stiffness: 440,
+  damping: 32,
+  mass: 0.72,
+};
 
 export function MorphActionButton({
   label,
@@ -570,21 +577,25 @@ export function MorphActionButton({
   onAction,
   resetDelayMs = 1500,
   disabled = false,
-  variant = 'primary',
+  variant = 'secondary',
+  size = 'sm',
   className,
 }: {
   label: string;
   icon?: React.ReactNode;
   successLabel?: string;
   retryLabel?: string;
-  onAction: () => Promise<boolean | void>;
+  onAction: () => Promise<boolean | void> | boolean | void;
   resetDelayMs?: number;
   disabled?: boolean;
-  variant?: 'primary' | 'secondary';
+  variant?: 'primary' | 'secondary' | 'outline' | 'destructive' | 'success' | 'ghost';
+  size?: 'sm' | 'md' | 'lg';
   className?: string;
 }) {
   const reduced = useReducedMotion();
   const [state, setState] = React.useState<MorphActionState>('idle');
+  const [measuredWidth, setMeasuredWidth] = React.useState<number | null>(null);
+  const contentRef = React.useRef<HTMLSpanElement | null>(null);
   const timerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   React.useEffect(() => {
@@ -592,6 +603,20 @@ export function MorphActionButton({
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
+
+  React.useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const update = () => {
+      const next = Math.ceil(el.getBoundingClientRect().width);
+      if (next > 0) setMeasuredWidth(next);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [state, label, successLabel, retryLabel]);
 
   const runAction = async () => {
     if (disabled || state === 'loading') return;
@@ -616,99 +641,198 @@ export function MorphActionButton({
     setState('idle');
   };
 
-  const baseTone =
-    variant === 'primary'
-      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500/40'
-      : 'bg-white/10 hover:bg-white/15 text-zinc-100 border-white/15';
+  const heightCls = {
+    sm: 'h-8 text-[12px]',
+    md: 'h-9 text-[12px]',
+    lg: 'h-10 text-[13px]',
+  }[size];
 
-  if (state === 'error') {
-    return (
-      <motion.div
-        layout
-        transition={reduced ? { duration: 0 } : SPRING_INTERACTIVE}
-        className={cn(
-          'inline-flex h-8 items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-1.5 text-xs font-medium text-rose-200',
-          className
-        )}
-      >
-        <AlertCircle className="ml-1 h-3.5 w-3.5 shrink-0 text-rose-400" />
-        <button
-          type="button"
-          onClick={() => void runAction()}
-          className="inline-flex items-center gap-1 rounded-full bg-rose-500/30 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500/45 transition-colors cursor-pointer"
-        >
-          <RotateCcw className="h-3 w-3" />
-          <span>{retryLabel}</span>
-        </button>
-        <button
-          type="button"
-          onClick={handleCancel}
-          aria-label="Cancel"
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-rose-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
-      </motion.div>
-    );
-  }
+  const circleSizePx = {
+    sm: 32,
+    md: 36,
+    lg: 40,
+  }[size];
+
+  const padCls = {
+    sm: 'px-3.5',
+    md: 'px-4',
+    lg: 'px-5',
+  }[size];
+
+  const idleTone = {
+    primary:
+      'bg-primary text-primary-foreground border-transparent hover:opacity-90 font-bold shadow-xs',
+    secondary:
+      'bg-secondary text-secondary-foreground border-border hover:bg-secondary/80 font-medium',
+    outline:
+      'bg-transparent text-foreground border-border hover:bg-muted font-medium',
+    destructive:
+      'bg-destructive/10 text-red-700 dark:text-destructive border-destructive/35 hover:bg-destructive/20 font-medium',
+    success:
+      'bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/35 hover:bg-emerald-500/20 font-medium',
+    ghost:
+      'bg-transparent text-muted-foreground border-transparent hover:text-foreground hover:bg-muted font-medium',
+  }[variant];
+
+  const shellTone =
+    state === 'loading'
+      ? 'border-border bg-secondary text-foreground'
+      : state === 'success'
+        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
+        : state === 'error'
+          ? 'border-destructive/45 bg-destructive/12 text-red-700 dark:text-rose-200 font-medium'
+          : idleTone;
+
+  const targetWidth =
+    state === 'loading'
+      ? circleSizePx
+      : measuredWidth !== null
+        ? measuredWidth
+        : 'auto';
+
+  const contentTransition = reduced
+    ? { duration: 0 }
+    : { duration: 0.16, ease: MOTION_EASE.standard };
 
   return (
-    <motion.button
-      layout
-      type="button"
-      disabled={disabled || state === 'loading'}
-      onClick={() => void runAction()}
-      whileTap={reduced || state === 'loading' ? undefined : { scale: 0.96 }}
-      transition={reduced ? { duration: 0 } : SPRING_INTERACTIVE}
+    <motion.div
+      animate={{ width: targetWidth }}
+      transition={reduced ? { duration: 0 } : MORPH_SPRING}
+      whileTap={
+        reduced || disabled || state === 'loading' || state === 'error'
+          ? undefined
+          : { scale: 0.96 }
+      }
       className={cn(
-        'inline-flex h-8 items-center justify-center overflow-hidden rounded-full border text-xs font-semibold transition-colors cursor-pointer disabled:opacity-70',
-        state === 'loading'
-          ? 'w-8 px-0 border-white/20 bg-white/10 text-white'
-          : state === 'success'
-            ? 'px-3 border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-            : `px-3.5 ${baseTone}`,
+        'relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border font-mono select-none transition-colors duration-200',
+        heightCls,
+        shellTone,
+        disabled && state === 'idle' && 'opacity-45 pointer-events-none',
         className
       )}
     >
-      <AnimatePresence mode="wait" initial={false}>
+      {/* Hidden/inline intrinsic sizer so width springs without FLIP text distortion */}
+      <span
+        ref={contentRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible inline-flex items-center whitespace-nowrap"
+      >
         {state === 'loading' ? (
-          <motion.span
-            key="loading"
-            initial={{ opacity: 0, scale: 0.7 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.7 }}
-            transition={reduced ? { duration: 0 } : SPRING_INTERACTIVE}
-            className="inline-flex items-center justify-center"
-          >
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-          </motion.span>
+          <span style={{ width: circleSizePx }} className="inline-block" />
         ) : state === 'success' ? (
-          <motion.span
-            key="success"
-            initial={{ opacity: 0, scale: 0.75 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.75 }}
-            transition={reduced ? { duration: 0 } : SPRING_INTERACTIVE}
-            className="inline-flex items-center gap-1.5"
-          >
-            <Check className="h-3.5 w-3.5 text-emerald-300" />
+          <span className={cn('inline-flex items-center gap-1.5', padCls)}>
+            <span className="h-3.5 w-3.5 shrink-0" />
             <span>{successLabel}</span>
-          </motion.span>
+          </span>
+        ) : state === 'error' ? (
+          <span className="inline-flex items-center gap-1 px-1.5">
+            <span className="ml-1 h-3.5 w-3.5 shrink-0" />
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold">
+              <span className="h-3 w-3 shrink-0" />
+              <span>{retryLabel}</span>
+            </span>
+            <span className="h-6 w-6 shrink-0" />
+          </span>
         ) : (
-          <motion.span
-            key="idle"
-            initial={{ opacity: 0, y: 4 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -4 }}
-            transition={reduced ? { duration: 0 } : SPRING_INTERACTIVE}
-            className="inline-flex items-center gap-1.5"
-          >
+          <span className={cn('inline-flex items-center gap-1.5', padCls)}>
             {icon}
             <span>{label}</span>
-          </motion.span>
+          </span>
         )}
-      </AnimatePresence>
-    </motion.button>
+      </span>
+
+      {/* Interactive animated foreground layer */}
+      <div className="absolute inset-0 flex items-center justify-center">
+        <AnimatePresence mode="popLayout" initial={false}>
+          {state === 'loading' ? (
+            <motion.span
+              key="loading"
+              initial={reduced ? { opacity: 1 } : { opacity: 0, scale: 0.65 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.65 }}
+              transition={contentTransition}
+              className="inline-flex items-center justify-center"
+              aria-label="Loading"
+            >
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            </motion.span>
+          ) : state === 'success' ? (
+            <motion.span
+              key="success"
+              initial={reduced ? { opacity: 1 } : { opacity: 0, scale: 0.85, y: 3 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.85, y: -3 }}
+              transition={contentTransition}
+              className={cn('inline-flex items-center gap-1.5 whitespace-nowrap', padCls)}
+            >
+              <svg
+                viewBox="0 0 16 16"
+                fill="none"
+                className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                aria-hidden="true"
+              >
+                <motion.path
+                  d="M3.2 8.4L6.4 11.6L12.8 4.8"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  initial={{ pathLength: reduced ? 1 : 0 }}
+                  animate={{ pathLength: 1 }}
+                  transition={{ duration: reduced ? 0 : 0.24, ease: MOTION_EASE.standard }}
+                />
+              </svg>
+              <span>{successLabel}</span>
+            </motion.span>
+          ) : state === 'error' ? (
+            <motion.div
+              key="error"
+              initial={reduced ? { opacity: 1 } : { opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+              transition={contentTransition}
+              className="inline-flex items-center gap-1 px-1.5 whitespace-nowrap"
+            >
+              <AlertCircle className="ml-1 h-3.5 w-3.5 shrink-0 text-red-600 dark:text-rose-400" />
+              <button
+                type="button"
+                onClick={() => void runAction()}
+                className="inline-flex items-center gap-1 rounded-full bg-destructive/20 px-2.5 py-1 text-[11px] font-semibold text-red-700 dark:text-white hover:bg-destructive/35 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>{retryLabel}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCancel}
+                aria-label="Cancel"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full text-red-600 dark:text-rose-300 hover:bg-destructive/20 transition-colors cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </motion.div>
+          ) : (
+            <motion.button
+              key="idle"
+              type="button"
+              disabled={disabled}
+              onClick={() => void runAction()}
+              initial={reduced ? { opacity: 1 } : { opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, y: -4 }}
+              transition={contentTransition}
+              className={cn(
+                'inline-flex h-full w-full items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                padCls
+              )}
+            >
+              {icon}
+              <span>{label}</span>
+            </motion.button>
+          )}
+        </AnimatePresence>
+      </div>
+    </motion.div>
   );
 }
 

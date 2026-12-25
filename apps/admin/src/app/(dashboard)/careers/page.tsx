@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { EmptyState } from '@/components/ui/empty-state';
 import { PageHeader } from '@/components/ui/skeleton';
 import { ConfirmActionModal } from '@/components/ui/ConfirmActionModal';
-import { PageReveal, RelativeTime } from '@/components/motion/primitives';
+import { PageReveal, MorphActionButton, RelativeTime } from '@/components/motion/primitives';
 import {
   Briefcase,
   ExternalLink,
@@ -380,10 +380,13 @@ export default function CareersAdminPage() {
           subtitle="Publish open roles to kudi web and review candidate introductions"
         />
         <div className="flex items-center gap-2 shrink-0">
-          <Button variant="secondary" size="sm" onClick={() => void loadAll()} disabled={loading}>
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </Button>
+          <MorphActionButton
+            variant="secondary"
+            label="Refresh"
+            successLabel="Synced"
+            icon={<RefreshCw className="h-3.5 w-3.5" />}
+            onAction={loadAll}
+          />
           <Button variant="primary" size="sm" onClick={openCreateModal}>
             <Plus className="h-3.5 w-3.5" />
             <span>Publish Position</span>

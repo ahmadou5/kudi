@@ -27,7 +27,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { DepositDetailModal } from '@/components/DepositDetailModal';
 import { SegmentedDistributionBar, ExposureGauge } from '@/components/ui/charts';
 import { PageHeader, TableSkeleton } from '@/components/ui/skeleton';
-import { PageReveal, StaggerItem, RelativeTime } from '@/components/motion/primitives';
+import { PageReveal, StaggerItem, MorphActionButton, RelativeTime } from '@/components/motion/primitives';
 import { formatUSDC, getExplorerTxUrl, truncateHash } from '@/lib/format';
 import {
   Search,
@@ -249,10 +249,13 @@ export default function DepositsPage() {
                   : needsActionDeposits.length}
               </span>
             </div>
-            <Button variant="outline" size="sm" onClick={() => void refreshDeposits()} disabled={loading}>
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </Button>
+            <MorphActionButton
+              variant="outline"
+              label="Refresh"
+              successLabel="Synced"
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+              onAction={refreshDeposits}
+            />
           </div>
         }
       />

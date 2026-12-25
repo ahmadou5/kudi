@@ -20,6 +20,7 @@ import {
   PageReveal,
   StaggerItem,
   AnimatedNumber,
+  MorphActionButton,
   RelativeTime,
 } from '@/components/motion/primitives';
 import { formatNGN } from '@/lib/format';
@@ -246,10 +247,13 @@ export default function RatesPage() {
                 </>
               )}
             </Button>
-            <Button variant="outline" size="sm" onClick={refreshRates} disabled={loading}>
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </Button>
+            <MorphActionButton
+              variant="outline"
+              label="Refresh"
+              successLabel="Synced"
+              icon={<RefreshCw className="h-3.5 w-3.5" />}
+              onAction={refreshRates}
+            />
           </>
         }
       />

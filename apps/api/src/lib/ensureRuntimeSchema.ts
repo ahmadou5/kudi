@@ -507,7 +507,23 @@ const RUNTIME_SCHEMA_STATEMENTS: string[] = [
     body TEXT NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`,
-  `CREATE INDEX IF NOT EXISTS "SupportMessage_ticketId_createdAt_idx" ON "SupportMessage" ("ticketId", "createdAt")`
+  `CREATE INDEX IF NOT EXISTS "SupportMessage_ticketId_createdAt_idx" ON "SupportMessage" ("ticketId", "createdAt")`,
+
+  // 17. Early Access Waitlist
+  `CREATE TABLE IF NOT EXISTS "EarlyAccessSignup" (
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+    email TEXT NOT NULL UNIQUE,
+    "fullName" TEXT,
+    platform TEXT NOT NULL DEFAULT 'ANDROID',
+    source TEXT NOT NULL DEFAULT 'WEB',
+    status TEXT NOT NULL DEFAULT 'WAITLISTED',
+    notes TEXT,
+    "lastEmailedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "EarlyAccessSignup_status_createdAt_idx" ON "EarlyAccessSignup" (status, "createdAt")`,
+  `CREATE INDEX IF NOT EXISTS "EarlyAccessSignup_platform_createdAt_idx" ON "EarlyAccessSignup" (platform, "createdAt")`
 ];
 
 export async function ensureRuntimeSchema(

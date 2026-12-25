@@ -4,19 +4,23 @@ import * as React from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
+  AlertCircle,
   ArrowRight,
   Check,
+  CheckCircle2,
   Clock,
   Copy,
   Download,
   ExternalLink,
+  Loader2,
+  Mail,
   ShieldCheck,
   Smartphone,
   X,
 } from 'lucide-react';
 import { MOTION_EASE } from './motion-primitives';
 import { generateQrMatrix } from '@/lib/qr-code';
-import { SITE_URL } from '@/lib/site-config';
+import { API_BASE_URL, SITE_URL } from '@/lib/site-config';
 
 const SHA256_REGEX = /^[a-fA-F0-9]{64}$/;
 
@@ -219,12 +223,181 @@ export function ApkDownloadButton({
   );
 }
 
+export type EarlyAccessPlatform = 'ANDROID' | 'IOS' | 'BOTH';
+
+export function EarlyAccessForm({
+  defaultPlatform = 'ANDROID',
+  source = 'MODAL',
+}: {
+  defaultPlatform?: EarlyAccessPlatform;
+  source?: string;
+}) {
+  const [email, setEmail] = React.useState('');
+  const [fullName, setFullName] = React.useState('');
+  const [platform, setPlatform] = React.useState<EarlyAccessPlatform>(defaultPlatform);
+  const [submitting, setSubmitting] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [submittedMsg, setSubmittedMsg] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    setPlatform(defaultPlatform);
+  }, [defaultPlatform]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      setError('Please enter a valid email address.');
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/v1/early-access`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: cleanEmail,
+          fullName: fullName.trim() || undefined,
+          platform,
+          source,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.message || 'Unable to submit right now. Please try again.');
+      }
+      setSubmittedMsg(
+        data?.message || "You're on the Early Access list! We'll email you updates soon."
+      );
+      setEmail('');
+      setFullName('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to submit right now.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (submittedMsg) {
+    return (
+      <div className="rounded-xl border border-success/40 bg-success/10 p-4 space-y-2">
+        <div className="flex items-center gap-2 text-xs font-bold text-success">
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>Spot reserved</span>
+        </div>
+        <p className="text-xs text-foreground leading-relaxed">{submittedMsg}</p>
+        <button
+          type="button"
+          onClick={() => setSubmittedMsg(null)}
+          className="text-[11px] font-bold text-muted-foreground hover:text-foreground underline cursor-pointer"
+        >
+          Register another email
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <div>
+          <label htmlFor="early-access-email" className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">
+            Email address *
+          </label>
+          <input
+            id="early-access-email"
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="you@example.com"
+            className="w-full h-10 rounded-lg border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-success/60"
+          />
+        </div>
+        <div>
+          <label htmlFor="early-access-name" className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">
+            Name (optional)
+          </label>
+          <input
+            id="early-access-name"
+            type="text"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            placeholder="Amina Yusuf"
+            className="w-full h-10 rounded-lg border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-success/60"
+          />
+        </div>
+      </div>
+
+      <div>
+        <span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1.5">
+          Platform
+        </span>
+        <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-border bg-background p-1">
+          {(
+            [
+              { value: 'ANDROID', label: 'Android' },
+              { value: 'IOS', label: 'iOS' },
+              { value: 'BOTH', label: 'Both' },
+            ] as const
+          ).map((opt) => {
+            const active = platform === opt.value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setPlatform(opt.value)}
+                className={`h-8 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))]'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 rounded-lg border border-red-500/35 bg-red-500/10 px-3 py-2 text-[11px] text-red-400">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      <button
+        type="submit"
+        disabled={submitting}
+        className="w-full inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
+      >
+        {submitting ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            <span>Joining Early Access...</span>
+          </>
+        ) : (
+          <>
+            <Mail className="h-4 w-4" aria-hidden="true" />
+            <span>Join Early Access</span>
+          </>
+        )}
+      </button>
+    </form>
+  );
+}
+
 export function ApkDownloadModal({
   open,
   onClose,
+  defaultPlatform = 'ANDROID',
 }: {
   open: boolean;
   onClose: () => void;
+  defaultPlatform?: EarlyAccessPlatform;
 }) {
   const reduced = useReducedMotion();
   const [downloaded, setDownloaded] = React.useState(false);
@@ -493,60 +666,31 @@ export function ApkDownloadModal({
                   <div className="rounded-xl border border-border bg-background p-4 space-y-2">
                     <div className="flex items-center gap-2 text-xs font-bold text-foreground">
                       <ShieldCheck className="h-4 w-4 text-success shrink-0" aria-hidden="true" />
-                      <span>Signed Production APK in Release Prep</span>
+                      <span>Get notified first</span>
                     </div>
                     <p className="text-xs text-muted-foreground leading-relaxed">
-                      We only publish cryptographically signed Android builds with verified
-                      checksums. Request early access below to receive the verified APK as soon as
-                      the release goes live.
+                      Leave your email and we&apos;ll send your signed release link and product updates as soon as early access opens.
                     </p>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row gap-2.5">
-                    {APK_CONFIG.githubReleasesUrl ? (
-                      <>
-                        <a
-                          href={APK_CONFIG.githubReleasesUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex-1 inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
-                        >
-                          <span>View GitHub Releases</span>
-                          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                        </a>
-                        <Link
-                          href="/support#contact-support"
-                          onClick={onClose}
-                          className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-border bg-background px-4 text-xs font-bold text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
-                        >
-                          <span>Request Early Access</span>
-                        </Link>
-                      </>
-                    ) : (
-                      <>
-                        <Link
-                          href="/support#contact-support"
-                          onClick={onClose}
-                          className="flex-1 inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[hsl(var(--primary-bg))] text-[hsl(var(--primary-fg))] px-5 text-xs font-bold hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
-                        >
-                          <span>Request Early Access</span>
-                          <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                        </Link>
-                        <Link
-                          href="/download"
-                          onClick={onClose}
-                          className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-border bg-background px-4 text-xs font-bold text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-success/60"
-                        >
-                          <span>All Platforms</span>
-                        </Link>
-                      </>
-                    )}
-                  </div>
+                  <EarlyAccessForm defaultPlatform={defaultPlatform} source="MODAL" />
+
+                  {APK_CONFIG.githubReleasesUrl && (
+                    <a
+                      href={APK_CONFIG.githubReleasesUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-background px-4 text-xs font-bold text-foreground hover:bg-muted transition-colors"
+                    >
+                      <span>View GitHub Releases</span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
+                  )}
                 </div>
 
                 {/* Footer */}
                 <div className="flex items-center justify-between border-t border-border bg-background px-6 py-3 text-[11px] text-muted-foreground">
-                  <span>iOS TestFlight &amp; desktop extensions also in prep</span>
+                  <span>iOS TestFlight also in prep</span>
                   <Link
                     href="/support"
                     onClick={onClose}
